@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./agent-runtime": "./src/agent-runtime.ts",
     "./model-gateway": "./src/model-gateway.ts"
   },
   "scripts": {

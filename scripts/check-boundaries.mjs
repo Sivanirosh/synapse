@@ -11,7 +11,8 @@ const RULES = {
   flashcardModelGateway: "flashcard-does-not-import-model-gateway",
   flashcardLearningCopilot: "flashcard-does-not-import-learning-copilot",
   providerSdkOnlyInAdapters: "provider-sdk-only-in-adapters",
-  statisticsModelGateway: "statistics-does-not-import-model-gateway"
+  statisticsModelGateway: "statistics-does-not-import-model-gateway",
+  langGraphOnlyInAdapters: "langgraph-only-in-adapters"
 };
 
 export async function checkBoundaries(root = process.cwd()) {
@@ -97,6 +98,17 @@ export async function checkBoundaries(root = process.cwd()) {
         );
       }
 
+      if (!relativeFile.startsWith("packages/adapters/src/") && isLangGraphSpecifier(specifier)) {
+        violations.push(
+          violation({
+            rule: RULES.langGraphOnlyInAdapters,
+            file: relativeFile,
+            specifier,
+            message: "LangGraph must stay behind Synapse Agent Runtime adapter modules."
+          })
+        );
+      }
+
       if (relativeFile.includes("/statistics/") && specifier.includes("model-gateway")) {
         violations.push(
           violation({
@@ -166,6 +178,15 @@ function importsSynapsePackage(specifier, packageNames) {
 
 function isProviderSdkSpecifier(specifier) {
   return specifier === "ai" || specifier === "@ai-sdk/react" || specifier.startsWith("@ai-sdk/");
+}
+
+function isLangGraphSpecifier(specifier) {
+  return (
+    specifier === "langgraph" ||
+    specifier.startsWith("langgraph/") ||
+    specifier === "@langchain/langgraph" ||
+    specifier.startsWith("@langchain/langgraph/")
+  );
 }
 
 function normalizePath(value) {

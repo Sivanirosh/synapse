@@ -134,4 +134,36 @@ describe("dependency boundaries", () => {
       }
     );
   });
+
+  it("keeps LangGraph behind Agent Runtime adapters", async () => {
+    await withFixture(
+      {
+        "packages/domain/src/agent-runtime-usage.ts": 'import { StateGraph } from "@langchain/langgraph";\n',
+        "packages/server/src/agent-runtime-usage.ts": 'import { StateGraph } from "@langchain/langgraph";\n',
+        "packages/adapters/src/langgraph-agent-runtime.ts": 'import { StateGraph } from "@langchain/langgraph";\n'
+      },
+      async (root) => {
+        const result = await checkBoundaries(root);
+
+        expect(result.violations).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              rule: "langgraph-only-in-adapters",
+              file: "packages/domain/src/agent-runtime-usage.ts"
+            }),
+            expect.objectContaining({
+              rule: "langgraph-only-in-adapters",
+              file: "packages/server/src/agent-runtime-usage.ts"
+            })
+          ])
+        );
+        expect(result.violations).not.toContainEqual(
+          expect.objectContaining({
+            rule: "langgraph-only-in-adapters",
+            file: "packages/adapters/src/langgraph-agent-runtime.ts"
+          })
+        );
+      }
+    );
+  });
 });
