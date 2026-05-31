@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
-import type { FeedbackVerdict, LearnerResponsePayload, PromptInstance } from "@synapse/contracts";
+import { useMemo, type FormEvent } from "react";
+import type { ChatTurnEvent, FeedbackVerdict, PromptInstance } from "@synapse/contracts";
 import {
   CALIBRATION_REASONS,
   MEMORY_RATINGS,
@@ -8,331 +8,68 @@ import {
   type MemoryRating,
   type ReviewCard,
   type ReviewFeedbackScenario,
-  type ReviewFollowUpLaunch
+  type ScaffoldTurn
 } from "../data/model";
-import { dataClient } from "../data/client";
 import { Icon } from "../components/Icon";
+import { InlineMessageText } from "../components/InlineMessageText";
+import {
+  isOpenResponsePayload,
+  summarizePayload,
+  type FeedbackDisplayState,
+  type ResponseDraft
+} from "../review/ReviewInteractionSession";
+import { useReviewInteractionSession } from "../review/useReviewInteractionSession";
 
-type FeedbackDisplayState = "idle" | "pending" | ReviewFeedbackScenario["result"];
-
-type ResponseDraft =
-  | { readonly kind: "text"; readonly text: string }
-  | { readonly kind: "choice"; readonly selectedOptionId: string | null }
-  | { readonly kind: "cloze"; readonly answers: Record<string, string> };
-
-function createDraft(prompt: PromptInstance | undefined): ResponseDraft {
-  if (!prompt) return { kind: "text", text: "" };
-  if (prompt.promptKind === "choice") return { kind: "choice", selectedOptionId: null };
-  if (prompt.promptKind === "cloze") {
-    return {
-      kind: "cloze",
-      answers: Object.fromEntries(prompt.cloze.spans.map((span) => [span.id, ""]))
-    };
-  }
-  return { kind: "text", text: "" };
-}
-
-function draftIsReady(prompt: PromptInstance, draft: ResponseDraft): boolean {
-  if (prompt.promptKind === "choice") return draft.kind === "choice" && draft.selectedOptionId != null;
-  if (prompt.promptKind === "cloze") {
-    return draft.kind === "cloze" && prompt.cloze.spans.every((span) => draft.answers[span.id]?.trim());
-  }
-  return draft.kind === "text" && draft.text.trim().length > 0;
-}
-
-function draftToPayload(prompt: PromptInstance, draft: ResponseDraft): LearnerResponsePayload {
-  if (prompt.promptKind === "choice" && draft.kind === "choice" && draft.selectedOptionId) {
-    return { kind: "choice", selectedOptionId: draft.selectedOptionId };
-  }
-  if (prompt.promptKind === "cloze" && draft.kind === "cloze") {
-    return {
-      kind: "cloze",
-      answers: prompt.cloze.spans.map((span) => ({ spanId: span.id, text: draft.answers[span.id] ?? "" }))
-    };
-  }
-  return { kind: "text", text: draft.kind === "text" ? draft.text : "" };
-}
-
-function validationMessage(prompt: PromptInstance, draft: ResponseDraft): string | null {
-  if (draftIsReady(prompt, draft)) return null;
-  if (prompt.promptKind === "choice") return "Choose one option before submitting.";
-  if (prompt.promptKind === "cloze") return "Fill every blank before submitting.";
-  return "Write an answer before submitting.";
-}
+const REVIEW_FOLLOW_UP_SUGGESTIONS = [
+  "Why was this missing?",
+  "Give me a better memory cue",
+  "Explain the gap simply"
+] as const;
 
 export function ReviewScreen({
   contextId,
-  onExit,
-  onOpenReviewChat
+  onExit
 }: {
   readonly contextId: string;
   readonly onExit: () => void;
-  readonly onOpenReviewChat?: (input: ReviewFollowUpLaunch) => void;
 }) {
-  const [contextName, setContextName] = useState("Study Context");
-  const [sessionId, setSessionId] = useState<string | null>(null);
-  const [card, setCard] = useState<ReviewCard | undefined>();
-  const [totalDue, setTotalDue] = useState(0);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [completed, setCompleted] = useState(false);
-  const [revealed, setRevealed] = useState(false);
-  const [scaffoldStep, setScaffoldStep] = useState(0);
-  const [rating, setRating] = useState<MemoryRating | null>(null);
-  const [calibration, setCalibration] = useState<CalibrationReason | null>(null);
-  const [reviewedCount, setReviewedCount] = useState(0);
-  const [feedbackState, setFeedbackState] = useState<FeedbackDisplayState>("idle");
-  const [submittedPayload, setSubmittedPayload] = useState<LearnerResponsePayload | null>(null);
-  const [draft, setDraft] = useState<ResponseDraft>(() => createDraft(undefined));
-  const [learnerResponseId, setLearnerResponseId] = useState<string | null>(null);
-  const [feedbackJobId, setFeedbackJobId] = useState<string | null>(null);
-  const [feedbackVerdict, setFeedbackVerdict] = useState<FeedbackVerdict | null>(null);
-  const [feedbackScenario, setFeedbackScenario] = useState<ReviewFeedbackScenario | null>(null);
+  const { state, view, commands, manualUnlocked } = useReviewInteractionSession({ contextId });
+  const {
+    contextName,
+    card,
+    scaffoldStep,
+    rating,
+    memoryOutcomeSource,
+    outcomeOverrideOpen,
+    promptProblemOpen,
+    calibration,
+    reviewedCount,
+    feedbackState,
+    submittedPayload,
+    draft,
+    feedbackVerdict,
+    feedbackScenario,
+    followUpTurns,
+    followUpDraft,
+    followUpSending,
+    followUpError
+  } = state;
+  const { status, done, total, responseSubmitted, phase, validation, canSubmit } = view;
 
-  const done = completed && !card;
-  const prompt = card?.promptInstance;
-  const total = Math.max(totalDue, reviewedCount + (card ? 1 : 0));
-  const responseSubmitted = submittedPayload != null;
-  const phase = rating
-    ? "Outcome selected"
-    : feedbackState === "pending"
-      ? "Feedback pending"
-      : feedbackState === "failed"
-        ? "Manual rating available"
-        : feedbackState === "completed"
-          ? "Feedback verdict ready"
-          : feedbackState === "late"
-            ? "Late feedback saved"
-            : "Prompt shown";
-
-  const validation = prompt && !responseSubmitted ? validationMessage(prompt, draft) : null;
-  const canSubmit = prompt ? !responseSubmitted && draftIsReady(prompt, draft) : false;
-
-  useEffect(() => {
-    let cancelled = false;
-
-    async function load() {
-      setLoading(true);
-      setCompleted(false);
-      setLoadError(null);
-      try {
-        const context = await dataClient.getContext(contextId);
-        if (!cancelled && context) setContextName(context.name);
-        const next = await dataClient.startReviewSession(contextId);
-        if (cancelled) return;
-        setSessionId(next.session.id);
-        setCard(next.card);
-        setTotalDue(next.dueTotal);
-        setDraft(createDraft(next.card.promptInstance));
-      } catch (caught) {
-        if (!cancelled) {
-          const message = caught instanceof Error ? caught.message : "Review session failed to start";
-          if (/No due|no_due/i.test(message)) {
-            setCard(undefined);
-            setTotalDue(0);
-          } else {
-            setLoadError(message);
-          }
-        }
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    }
-
-    void load();
-    return () => {
-      cancelled = true;
-    };
-  }, [contextId]);
-
-  useEffect(() => {
-    setRevealed(false);
-    setScaffoldStep(0);
-    setRating(null);
-    setCalibration(null);
-    setFeedbackState("idle");
-    setSubmittedPayload(null);
-    setLearnerResponseId(null);
-    setFeedbackJobId(null);
-    setFeedbackVerdict(null);
-    setFeedbackScenario(null);
-    setDraft(createDraft(card?.promptInstance));
-  }, [card?.facetId]);
-
-  useEffect(() => {
-    const activeFeedbackJobId = feedbackJobId ?? "";
-    if (!activeFeedbackJobId || feedbackState !== "pending") return undefined;
-    let cancelled = false;
-    let attempts = 0;
-
-    async function poll() {
-      attempts += 1;
-      try {
-        const snapshot = await dataClient.getFeedbackJob(activeFeedbackJobId);
-        if (cancelled) return;
-        if (snapshot.feedbackJob.status === "completed" && snapshot.verdict) {
-          setFeedbackVerdict(snapshot.verdict);
-          setFeedbackScenario({
-            result: "completed",
-            deterministic: {
-              kind: "not_available",
-              correctness: "unjudged",
-              feedbackText: "LLM verdict recorded."
-            },
-            verdict: snapshot.verdict
-          });
-          setFeedbackState("completed");
-          return;
-        }
-        if (snapshot.feedbackJob.status === "failed") {
-          setFeedbackScenario({
-            result: "failed",
-            deterministic: {
-              kind: "not_available",
-              correctness: "unjudged",
-              feedbackText: "Feedback model unavailable."
-            },
-            job: snapshot.feedbackJob
-          });
-          setFeedbackState("failed");
-          return;
-        }
-      } catch (caught) {
-        if (cancelled) return;
-        setFeedbackScenario({
-          result: "failed",
-          deterministic: {
-            kind: "not_available",
-            correctness: "unjudged",
-            feedbackText: "Feedback polling failed."
-          },
-          job: {
-            id: activeFeedbackJobId,
-            sessionId: sessionId ?? "",
-            promptInstanceId: prompt?.id ?? "",
-            learnerResponseId: learnerResponseId ?? "",
-            retrievalFacetId: card?.facetId ?? "",
-            studyContextId: contextId,
-            status: "failed",
-            createdAt: new Date().toISOString(),
-            updatedAt: new Date().toISOString(),
-            failedAt: new Date().toISOString(),
-            errorCode: "feedback_poll_failed",
-            errorMessage: caught instanceof Error ? caught.message : "Feedback polling failed"
-          }
-        });
-        setFeedbackState("failed");
-        return;
-      }
-
-      if (!cancelled && attempts < 20) {
-        window.setTimeout(() => void poll(), 180);
-      }
-    }
-
-    const timeout = window.setTimeout(() => void poll(), 180);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timeout);
-    };
-  }, [card?.facetId, contextId, feedbackJobId, feedbackState, learnerResponseId, prompt?.id, sessionId]);
-
-  useEffect(() => {
-    if (!card) return undefined;
-    function onKey(event: KeyboardEvent) {
-      const target = event.target as HTMLElement | null;
-      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
-      if (responseSubmitted && !revealed && (event.key === " " || event.key === "Enter")) {
-        event.preventDefault();
-        setRevealed(true);
-      } else if (responseSubmitted && !rating && ["1", "2", "3", "4"].includes(event.key)) {
-        setRating(MEMORY_RATINGS[Number(event.key) - 1]);
-      }
-    }
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [revealed, rating, card, responseSubmitted]);
-
-  async function submitResponse(event: FormEvent<HTMLFormElement>) {
+  function submitResponse(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!prompt || !sessionId || !draftIsReady(prompt, draft)) return;
-    const payload = draftToPayload(prompt, draft);
-    setSubmittedPayload(payload);
-    setFeedbackState("pending");
-    try {
-      const response = await dataClient.submitLearnerResponse(sessionId, prompt.id, payload);
-      setLearnerResponseId(response.id);
-      const job = await dataClient.startFeedbackJob(sessionId, response.id);
-      setFeedbackJobId(job.id);
-    } catch (caught) {
-      setFeedbackScenario({
-        result: "failed",
-        deterministic: {
-          kind: "not_available",
-          correctness: "unjudged",
-          feedbackText: "Feedback could not start."
-        },
-        job: {
-          id: "feedback_start_failed",
-          sessionId,
-          promptInstanceId: prompt.id,
-          learnerResponseId: "missing",
-          retrievalFacetId: card?.facetId ?? "",
-          studyContextId: contextId,
-          status: "failed",
-          createdAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
-          failedAt: new Date().toISOString(),
-          errorCode: "feedback_start_failed",
-          errorMessage: caught instanceof Error ? caught.message : "Feedback could not start"
-        }
-      });
-      setFeedbackState("failed");
-    }
+    void commands.submitResponse();
   }
 
-  async function advance(countsAsReview: boolean) {
-    if (!sessionId || !prompt) return;
-    try {
-      if (rating) {
-        await dataClient.submitMemoryOutcome(sessionId, prompt.id, rating);
-      } else if (calibration) {
-        await dataClient.submitCalibrationOutcome(sessionId, prompt.id, calibration);
-      }
-      if (countsAsReview) setReviewedCount((c) => c + 1);
-      const next = await dataClient.startReviewSession(contextId);
-      setSessionId(next.session.id);
-      setCard(next.card);
-      setTotalDue(next.dueTotal);
-    } catch (caught) {
-      const message = caught instanceof Error ? caught.message : "Review session could not continue";
-      if (/No due|no_due/i.test(message)) {
-        setCard(undefined);
-        setCompleted(true);
-      } else {
-        setLoadError(message);
-      }
-    }
-  }
-
-  function openReviewChat() {
-    onOpenReviewChat?.({
-      studyContextId: contextId,
-      sessionId: sessionId ?? "",
-      feedbackVerdictId: feedbackVerdict?.id,
-      learnerResponsePayload: submittedPayload ?? undefined
-    });
-  }
-
-  if (loading) {
+  if (status === "loading") {
     return <div className="panel loading-panel">Starting Review session...</div>;
   }
 
-  if (loadError) {
+  if (status === "error") {
     return (
       <div className="panel error-panel" role="alert" style={{ padding: "var(--s7)", textAlign: "center" }}>
         <h2 className="t-headline">Review unavailable</h2>
-        <p className="muted measure" style={{ margin: "10px auto 0" }}>{loadError}</p>
+        <p className="muted measure" style={{ margin: "10px auto 0" }}>{state.loadError}</p>
         <button type="button" className="btn btn--accent" style={{ marginTop: "var(--s4)" }} onClick={onExit}>
           Back to Home
         </button>
@@ -340,7 +77,7 @@ export function ReviewScreen({
     );
   }
 
-  if (total === 0 && !card) {
+  if (status === "empty") {
     return (
       <div className="panel" style={{ padding: "var(--s7)", textAlign: "center" }}>
         <h2 className="t-headline">Nothing due here</h2>
@@ -356,7 +93,7 @@ export function ReviewScreen({
 
   if (done) {
     return (
-      <div className="panel panel--raised lift" style={{ padding: "var(--s7)", textAlign: "center" }}>
+      <div className="panel panel--raised lift" style={{ padding: "var(--s7)", textAlign: "center", maxWidth: "560px", margin: "var(--s7) auto" }}>
         <span className="chip chip--accent"><Icon name="check" size={14} /> Session complete</span>
         <h2 className="t-headline" style={{ marginTop: "var(--s3)" }}>
           <span className="num">{reviewedCount}</span> {reviewedCount === 1 ? "card" : "cards"} reviewed
@@ -373,210 +110,469 @@ export function ReviewScreen({
 
   const reviewCard = card!;
   const reviewPrompt = reviewCard.promptInstance;
+  const canStartFollowUp = Boolean(
+    feedbackVerdict && submittedPayload && isOpenResponsePayload(submittedPayload)
+  );
+  // Manual evaluation is hidden while the model runs, and unlocked once the
+  // verdict lands (completed/failed/late) or the max wait passes.
+  const showOutcome = feedbackState !== "pending" || manualUnlocked;
 
   return (
     <div className="review-page">
       <div className="va-progress" style={{ width: `${(reviewedCount / total) * 100}%` }} aria-hidden="true" />
+
       <div className="review-session-bar between">
         <button type="button" className="btn btn--ghost btn--sm" onClick={onExit}>
           <Icon name="close" size={16} /> Exit session
         </button>
         <div className="row" style={{ gap: "var(--s2)", justifyContent: "flex-end", flexWrap: "wrap" }}>
-          <button type="button" className="btn btn--ghost btn--sm review-chat-affordance" onClick={openReviewChat}>
-            <Icon name="chat" size={15} /> Chat follow-up
-          </button>
           <span className="chip review-phase">{phase}</span>
-          <span className="faint num">{reviewedCount + 1} / {total} · {contextName}</span>
+          <span className="faint num" style={{ fontSize: "0.84rem" }}>{reviewedCount + 1} / {total} · {contextName}</span>
         </div>
       </div>
 
-      <div className="vb-grid">
-        <section className="rev-center stack" style={{ gap: "var(--s4)" }}>
-          <form className="panel panel--raised lift review-card" onSubmit={submitResponse}>
-            <div className="review-card__top">
-              <p className="t-label">{reviewCard.concept}</p>
-              <span className="chip">{promptKindLabel(reviewPrompt)}</span>
-            </div>
-            <h2 className="t-headline measure review-prompt">{reviewPrompt.promptText}</h2>
-            <PromptResponseControl
-              draft={draft}
-              prompt={reviewPrompt}
-              disabled={responseSubmitted}
-              onDraftChange={setDraft}
-            />
-            <div className="review-action-row">
-              <button type="submit" className="btn btn--accent review-primary-action" disabled={!canSubmit}>
-                Submit answer
-              </button>
-              {validation && <p className="faint review-validation" role="status">{validation}</p>}
-              {responseSubmitted && <span className="chip chip--accent">Learner response submitted</span>}
-            </div>
-          </form>
+      <div className="review-desk">
+        <header className="review-ask">
+          <p className="review-eyebrow">{reviewCard.concept} · {promptKindLabel(reviewPrompt)}</p>
+          <h1 className="review-question">{reviewPrompt.promptText}</h1>
+        </header>
 
-          {responseSubmitted && (
-            <div className="review-flow stack" style={{ gap: "var(--s4)" }}>
-              <FeedbackPanel
-                scenario={feedbackScenario ?? reviewCard.feedbackScenario}
-                state={feedbackState}
-                submittedPayload={submittedPayload}
-              />
-
-              <div className="panel answer-panel">
-                <div className="between" style={{ gap: "var(--s3)", alignItems: "flex-start" }}>
-                  <div>
-                    <p className="t-label">Expected answer</p>
-                    {revealed ? (
-                      <div className="reveal">
-                        <p className="t-body measure answer-text">{reviewPrompt.answerKey.expected}</p>
-                        {reviewPrompt.answerKey.acceptedVariants?.length ? (
-                          <p className="faint answer-variants">
-                            Also accepted: {reviewPrompt.answerKey.acceptedVariants.join("; ")}
-                          </p>
-                        ) : null}
-                      </div>
-                    ) : (
-                      <p className="muted answer-text">Hidden until you choose to compare your response.</p>
-                    )}
-                  </div>
-                  <button type="button" className="btn btn--sm" onClick={() => setRevealed((value) => !value)}>
-                    {revealed ? "Hide answer" : "Reveal answer"}
+        <div className="review-body">
+          <section className="review-conv">
+            {!responseSubmitted ? (
+              <form className="review-answer" onSubmit={submitResponse}>
+                <PromptResponseControl
+                  draft={draft}
+                  prompt={reviewPrompt}
+                  disabled={responseSubmitted}
+                  onDraftChange={commands.setDraft}
+                />
+                <div className="review-action-row">
+                  <button type="submit" className="btn btn--accent" disabled={!canSubmit}>
+                    Submit answer <Icon name="arrow-right" size={16} />
                   </button>
+                  {validation && <p className="faint review-validation" role="status">{validation}</p>}
                 </div>
-              </div>
+              </form>
+            ) : (
+              <>
+                <div className="review-thread" role="log" aria-live="polite">
+                  <article className="review-msg review-msg--me">
+                    <div className="review-bubble">
+                      {submittedPayload ? summarizePayload(submittedPayload) : "No response submitted."}
+                    </div>
+                  </article>
 
-              <div className="outcome-panel">
-                <div>
-                  <p className="t-label" style={{ marginBottom: "var(--s2)" }}>Memory outcome</p>
-                  <div className="rating-row">
-                    {MEMORY_RATINGS.map((r, i) => (
-                      <button
-                        key={r}
-                        type="button"
-                        className="rating"
-                        aria-pressed={rating === r}
-                        aria-label={`${r}, next review in ${reviewCard.intervals[r]}`}
-                        onClick={() => setRating(r)}
-                      >
-                        <span className="k">{r}<span className="hint">{i + 1}</span></span>
-                        <span className="iv num">{reviewCard.intervals[r]}</span>
-                      </button>
-                    ))}
-                  </div>
+                  <FeedbackMessage
+                    scenario={feedbackScenario ?? reviewCard.feedbackScenario}
+                    state={feedbackState}
+                    waitElapsed={manualUnlocked}
+                  />
+
+                  {canStartFollowUp && followUpTurns.length === 0 && (
+                    <article className="review-msg review-msg--sy">
+                      <span className="review-avatar" aria-hidden="true">Sy</span>
+                      <div className="review-bubble review-bubble--sy">
+                        <p className="chat-meta">Grounded tutor</p>
+                        <p>
+                          I work from your answer, the verdict, and the source context. Ask for a cue,
+                          a plain explanation, or a card you can ratify.
+                        </p>
+                      </div>
+                    </article>
+                  )}
+
+                  {followUpTurns.map((turn) => (
+                    <article
+                      key={turn.id}
+                      className={`review-msg review-msg--${turn.role === "learner" ? "me" : "sy"}`}
+                    >
+                      {turn.role === "assistant" && <span className="review-avatar" aria-hidden="true">Sy</span>}
+                      <div className={`review-bubble ${turn.role === "assistant" ? "review-bubble--sy" : ""}`}>
+                        <InlineMessageText text={turn.text} />
+                        {turn.events && <ChatEventChips events={turn.events} />}
+                      </div>
+                    </article>
+                  ))}
                 </div>
 
-                <div className="calibration-block">
-                  <p className="t-label" style={{ marginBottom: 4 }}>Prompt problem?</p>
-                  <p className="faint" style={{ fontSize: "0.82rem", marginBottom: "var(--s2)" }}>
-                    These record a calibration outcome and never change your memory schedule.
-                  </p>
-                  <div className="calib-list">
-                    {CALIBRATION_REASONS.map((reason) => (
-                      <button
-                        key={reason}
-                        type="button"
-                        className="calib"
-                        aria-pressed={calibration === reason}
-                        onClick={() => setCalibration(reason)}
-                      >
-                        {reason}
-                      </button>
-                    ))}
-                  </div>
-                </div>
+                {canStartFollowUp && (
+                  <FollowUpComposer
+                    turnsEmpty={followUpTurns.length === 0}
+                    draft={followUpDraft}
+                    sending={followUpSending}
+                    error={followUpError}
+                    onDraftChange={commands.setFollowUpDraft}
+                    onSend={(message) => void commands.sendReviewFollowUp(message)}
+                  />
+                )}
 
-                {(rating || calibration) && (
-                  <div className="between reveal outcome-submit" style={{ flexWrap: "wrap", gap: "var(--s3)" }}>
-                    <span className="chip chip--accent">
-                      {rating
-                        ? `Memory: ${rating} · next in ${reviewCard.intervals[rating]} (FSRS)`
-                        : `Calibration: ${calibration} · schedule unchanged`}
-                    </span>
-                    <button type="button" className="btn btn--accent" onClick={() => void advance(Boolean(rating))}>
-                      {reviewedCount + 1 >= total ? "Finish session" : "Next card"} <Icon name="arrow-right" size={16} />
-                    </button>
-                  </div>
+                {showOutcome && (
+                  <MemoryOutcomeDock
+                    card={reviewCard}
+                    rating={rating}
+                    memoryOutcomeSource={memoryOutcomeSource}
+                    calibration={calibration}
+                    overrideOpen={outcomeOverrideOpen}
+                    promptProblemOpen={promptProblemOpen}
+                    reviewedCount={reviewedCount}
+                    total={total}
+                    onToggleOverride={commands.toggleOutcomeOverride}
+                    onTogglePromptProblem={commands.togglePromptProblem}
+                    onSetRating={commands.setRating}
+                    onSetCalibration={commands.setCalibration}
+                    onAdvance={() => void commands.advance()}
+                  />
+                )}
+              </>
+            )}
+          </section>
+
+          <aside className="review-margin" aria-label="Card context">
+            <ScaffoldNote
+              card={reviewCard}
+              scaffoldStep={scaffoldStep}
+              onAdvanceScaffold={commands.advanceScaffold}
+            />
+
+            {feedbackVerdict && (
+              <div className="review-note">
+                <span className="review-note-k">Verdict</span>
+                <span className={`review-verdict review-verdict--${feedbackVerdict.correctness}`}>
+                  {formatCorrectness(feedbackVerdict.correctness)}
+                </span>
+                {feedbackVerdict.suggestedMemoryOutcome && (
+                  <p className="review-note-sub">Suggested: {feedbackVerdict.suggestedMemoryOutcome}</p>
                 )}
               </div>
-            </div>
-          )}
-        </section>
-
-        <aside className="rev-right stack" style={{ gap: "var(--s4)" }}>
-          <div className="panel support-panel" style={{ padding: "var(--s4)" }}>
-            <p className="t-label" style={{ marginBottom: "var(--s3)" }}>Tutor</p>
-            {scaffoldStep === 0 ? (
-              <p className="muted" style={{ fontSize: "0.9rem", marginBottom: "var(--s3)" }}>
-                Try to recall first. I will scaffold the path before giving the final answer.
-              </p>
-            ) : (
-              <div>
-                {reviewCard.scaffold.slice(0, scaffoldStep).map((step) => (
-                  <div key={step.move} className="scaffold-step">
-                    <span className="scaffold-lead">
-                      <span className="dot" aria-hidden="true" />
-                      <span className="t-label" style={{ color: "var(--syn-accent)" }}>{MOVE_LABEL[step.move]}</span>
-                    </span>
-                    <p className="t-body" style={{ fontSize: "0.92rem" }}>{step.text}</p>
-                  </div>
-                ))}
-              </div>
             )}
-            {scaffoldStep < reviewCard.scaffold.length && (
-              <button type="button" className="btn btn--block" style={{ marginTop: "var(--s3)" }} onClick={() => setScaffoldStep((s) => s + 1)}>
-                {scaffoldStep === 0
-                  ? "Get a hint"
-                  : scaffoldStep >= reviewCard.scaffold.length - 1
-                    ? "Reveal worked answer"
-                    : "Go one step deeper"}
-              </button>
-            )}
-          </div>
 
-          <div className="panel support-panel" style={{ padding: "var(--s4)" }}>
-            <p className="t-label" style={{ marginBottom: "var(--s2)" }}>Source</p>
-            <span className={`chip ${reviewCard.classification === "Authority Set" ? "chip--accent" : ""}`}>
-              <Icon name="source" size={14} /> {reviewCard.classification}
-            </span>
-            <p className="muted" style={{ fontSize: "0.86rem", marginTop: "var(--s2)" }}>{reviewCard.source}</p>
-          </div>
-        </aside>
-
-        <aside className="rev-left stack" style={{ gap: "var(--s4)" }}>
-          <div className="session-card">
-            <p className="t-label">Session</p>
-            <p className="t-title num" style={{ marginTop: 4 }}>{reviewedCount + 1} / {total}</p>
-            <p className="faint num" style={{ fontSize: "0.82rem" }}>{reviewedCount} reviewed</p>
-            <div className="session-dots" aria-label={`${reviewedCount + 1} of ${total} cards`}>
-              {Array.from({ length: total }).map((_, queueIndex) => (
-                <span
-                  key={queueIndex}
-                  className="session-dot"
-                  data-state={queueIndex < reviewedCount ? "done" : queueIndex === reviewedCount ? "current" : "upcoming"}
-                />
-              ))}
+            <div className="review-note">
+              <span className="review-note-k">Source</span>
+              <span className={`chip ${reviewCard.classification === "Authority Set" ? "chip--accent" : ""}`}>
+                <Icon name="source" size={14} /> {reviewCard.classification}
+              </span>
+              <p className="review-note-sub">{reviewCard.source}</p>
             </div>
-          </div>
-          <div className="panel" style={{ padding: "var(--s4)" }}>
-            <p className="t-label" style={{ marginBottom: "var(--s2)" }}>Memory state · FSRS</p>
-            {(
-              [
-                ["State", reviewCard.fsrs.state],
-                ["Due", reviewCard.fsrs.due],
-                ["Reps", reviewCard.fsrs.reps],
-                ["Lapses", reviewCard.fsrs.lapses],
-                ["Stability", reviewCard.fsrs.stability != null ? `${reviewCard.fsrs.stability}d` : "-"],
-                ["Difficulty", reviewCard.fsrs.difficulty != null ? String(reviewCard.fsrs.difficulty) : "-"]
-              ] as const
-            ).map(([k, v]) => (
-              <div key={k} className="meta-row">
-                <span className="muted" style={{ fontSize: "0.85rem" }}>{k}</span>
-                <span className="num" style={{ fontSize: "0.85rem" }}>{v}</span>
+
+            <div className="review-note">
+              <span className="review-note-k">Memory state</span>
+              <div className="review-statline"><span>State</span><span className="num">{reviewCard.fsrs.state}</span></div>
+              <div className="review-statline"><span>Due</span><span className="num">{reviewCard.fsrs.due}</span></div>
+              <div className="review-statline">
+                <span>Stability</span>
+                <span className="num">{reviewCard.fsrs.stability != null ? `${reviewCard.fsrs.stability}d` : "-"}</span>
               </div>
-            ))}
-            <p className="faint" style={{ fontSize: "0.74rem", marginTop: "var(--s2)" }}>What this card measures, made visible.</p>
-          </div>
-        </aside>
+              <div className="review-statline"><span>Session</span><span className="num">{reviewedCount + 1} / {total}</span></div>
+            </div>
+          </aside>
+        </div>
       </div>
+    </div>
+  );
+}
+
+function ScaffoldNote({
+  card,
+  scaffoldStep,
+  onAdvanceScaffold
+}: {
+  readonly card: ReviewCard;
+  readonly scaffoldStep: number;
+  readonly onAdvanceScaffold: () => void;
+}) {
+  const steps = card.scaffold.filter(isStudyScaffoldMove);
+
+  return (
+    <div className="review-note review-tutor">
+      <span className="review-note-k">Tutor</span>
+      {scaffoldStep === 0 ? (
+        <p className="review-note-sub">
+          Try to recall first. Hints scaffold the path without changing your memory rating.
+        </p>
+      ) : (
+        <div className="review-scaffold">
+          {steps.slice(0, scaffoldStep).map((step) => (
+            <div key={step.move} className="review-scaffold-step">
+              <span className="review-scaffold-lead">
+                <span className="dot" aria-hidden="true" />
+                <span className="review-note-k review-scaffold-move">{MOVE_LABEL[step.move]}</span>
+              </span>
+              <p className="review-note-sub">{step.text}</p>
+            </div>
+          ))}
+        </div>
+      )}
+      {scaffoldStep < steps.length && (
+        <button type="button" className="btn btn--block btn--sm" onClick={onAdvanceScaffold}>
+          {scaffoldStep === 0 ? "Get a hint" : "Go one step deeper"}
+        </button>
+      )}
+    </div>
+  );
+}
+
+function MemoryOutcomeDock({
+  card,
+  rating,
+  memoryOutcomeSource,
+  calibration,
+  overrideOpen,
+  promptProblemOpen,
+  reviewedCount,
+  total,
+  onToggleOverride,
+  onTogglePromptProblem,
+  onSetRating,
+  onSetCalibration,
+  onAdvance
+}: {
+  readonly card: ReviewCard;
+  readonly rating: MemoryRating | null;
+  readonly memoryOutcomeSource: "agent" | "learner" | null;
+  readonly calibration: CalibrationReason | null;
+  readonly overrideOpen: boolean;
+  readonly promptProblemOpen: boolean;
+  readonly reviewedCount: number;
+  readonly total: number;
+  readonly onToggleOverride: () => void;
+  readonly onTogglePromptProblem: () => void;
+  readonly onSetRating: (rating: MemoryRating) => void;
+  readonly onSetCalibration: (calibration: CalibrationReason) => void;
+  readonly onAdvance: () => void;
+}) {
+  const agentCall = memoryOutcomeSource === "agent" && rating ? rating : null;
+  const showOverrideControls = overrideOpen || !agentCall;
+  const nextLabel = reviewedCount + 1 >= total ? "Finish session" : "Next card";
+  const submitLabel = agentCall ? `Accept ${agentCall}` : nextLabel;
+
+  return (
+    <div className="review-outcome" aria-label="Memory outcome">
+      <div className="review-outcome__head">
+        <div>
+          <span className="review-note-k">Memory outcome</span>
+          {agentCall ? (
+            <p className="review-outcome__call">Suggested rating: <b>{agentCall}</b> · next in {card.intervals[agentCall]}</p>
+          ) : rating ? (
+            <p className="review-outcome__call">Your rating: <b>{rating}</b> · next in {card.intervals[rating]}</p>
+          ) : calibration ? (
+            <p className="review-outcome__call">Calibration: {calibration} · schedule unchanged</p>
+          ) : (
+            <p className="muted review-outcome__hint">Rate from memory, or flag a prompt problem.</p>
+          )}
+        </div>
+        {agentCall && (
+          <button type="button" className="btn btn--sm" aria-expanded={overrideOpen} onClick={onToggleOverride}>
+            {overrideOpen ? "Hide override" : "Override"}
+          </button>
+        )}
+      </div>
+
+      {showOverrideControls && (
+        <div className="review-outcome__controls">
+          <div className="review-rate-grid" role="group" aria-label="Rate from memory">
+            {MEMORY_RATINGS.map((r, i) => (
+              <button
+                key={r}
+                type="button"
+                className={`review-rate ${rating === r ? "review-rate--on" : ""}`}
+                aria-pressed={rating === r}
+                aria-label={`${r}, next review in ${card.intervals[r]}`}
+                onClick={() => onSetRating(r)}
+              >
+                <b>{r}<span className="review-rate__hint">{i + 1}</span></b>
+                <span className="num review-rate__iv">{card.intervals[r]}</span>
+              </button>
+            ))}
+          </div>
+
+          <div className="review-flag-row">
+            <button
+              type="button"
+              className="review-flag"
+              aria-expanded={promptProblemOpen}
+              onClick={onTogglePromptProblem}
+            >
+              <Icon name={promptProblemOpen ? "close" : "flag"} size={14} />
+              {promptProblemOpen ? "Hide prompt problem" : "Prompt problem?"}
+            </button>
+            {promptProblemOpen && (
+              <div className="review-calib">
+                <p className="faint">These record a calibration outcome and never change your schedule.</p>
+                <div className="review-calib-list">
+                  {CALIBRATION_REASONS.map((reason) => (
+                    <button
+                      key={reason}
+                      type="button"
+                      className={`review-calib-chip ${calibration === reason ? "review-calib-chip--on" : ""}`}
+                      aria-pressed={calibration === reason}
+                      onClick={() => onSetCalibration(reason)}
+                    >
+                      {reason}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {(rating || calibration) && (
+        <div className="review-outcome__submit">
+          <span className="faint num">
+            {rating
+              ? `${rating} · next in ${card.intervals[rating]} (FSRS)`
+              : `${calibration} · schedule unchanged`}
+          </span>
+          <button type="button" className="btn btn--accent" onClick={onAdvance}>
+            {submitLabel} <Icon name="arrow-right" size={16} />
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function FeedbackMessage({
+  scenario,
+  state,
+  waitElapsed
+}: {
+  readonly scenario: ReviewFeedbackScenario;
+  readonly state: FeedbackDisplayState;
+  readonly waitElapsed: boolean;
+}) {
+  if (state === "idle") return null;
+
+  const pending = state === "pending";
+
+  return (
+    <article className={`review-msg review-msg--sy ${pending ? "review-msg--waiting" : ""}`}>
+      <span className="review-avatar" aria-hidden="true">Sy</span>
+      <div className="review-bubble review-bubble--sy">
+        <p className="chat-meta">Grounded tutor</p>
+        {pending && (
+          <div className="review-waiting" role="status" aria-live="polite">
+            <div className="review-waiting__line">
+              <span className="review-waiting__text">
+                {waitElapsed
+                  ? "Still reading the source. Rate it from memory whenever you like, the verdict is saved when it lands."
+                  : "Reading your answer against the source"}
+              </span>
+              {!waitElapsed && (
+                <span className="review-dots" aria-hidden="true"><span /><span /><span /></span>
+              )}
+            </div>
+            <div className="review-progress" aria-hidden="true"><span className="review-progress__bar" /></div>
+          </div>
+        )}
+        {state === "failed" && scenario.result === "failed" && (
+          <>
+            <p>I could not produce a verdict. {scenario.job.errorMessage ?? "The model was unavailable."}</p>
+            <p className="faint">Manual rating stays available below.</p>
+          </>
+        )}
+        {state === "completed" && scenario.result === "completed" && <VerdictBody verdict={scenario.verdict} />}
+        {state === "late" && scenario.result === "late" && <VerdictBody verdict={scenario.verdict} late />}
+      </div>
+    </article>
+  );
+}
+
+function VerdictBody({ verdict, late = false }: { readonly verdict: FeedbackVerdict; readonly late?: boolean }) {
+  return (
+    <div className="review-verdict-body">
+      <p>{verdict.feedbackText}</p>
+      {verdict.missingPieces.length > 0 && (
+        <div className="review-verdict-section">
+          <p className="review-sublabel">Still missing</p>
+          <ul className="review-missing">
+            {verdict.missingPieces.map((piece) => <li key={piece}>{piece}</li>)}
+          </ul>
+        </div>
+      )}
+      {verdict.misconceptionTags.length > 0 && (
+        <div className="review-verdict-section">
+          <p className="review-sublabel">Misconceptions</p>
+          <div className="review-tags">
+            {verdict.misconceptionTags.map((tag) => <span key={tag} className="chip">{tag}</span>)}
+          </div>
+        </div>
+      )}
+      <div className="review-tags review-evidence">
+        <span className="chip">Evidence saved</span>
+        <span className="chip">Model: {verdict.model.model}</span>
+        {verdict.sourceAnchorIds.length > 0 && <span className="chip">{verdict.sourceAnchorIds.length} source anchors</span>}
+      </div>
+      {late && <p className="faint">This verdict arrived after manual rating and was stored as learning evidence.</p>}
+    </div>
+  );
+}
+
+function FollowUpComposer({
+  turnsEmpty,
+  draft,
+  sending,
+  error,
+  onDraftChange,
+  onSend
+}: {
+  readonly turnsEmpty: boolean;
+  readonly draft: string;
+  readonly sending: boolean;
+  readonly error: string | null;
+  readonly onDraftChange: (value: string) => void;
+  readonly onSend: (message: string) => void;
+}) {
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    onSend(draft);
+  }
+
+  return (
+    <div className="review-followup">
+      {turnsEmpty && (
+        <div className="review-suggest" aria-label="Suggested follow-up questions">
+          {REVIEW_FOLLOW_UP_SUGGESTIONS.map((suggestion) => (
+            <button
+              key={suggestion}
+              type="button"
+              className="review-suggestion"
+              disabled={sending}
+              onClick={() => onSend(suggestion)}
+            >
+              {suggestion}
+            </button>
+          ))}
+        </div>
+      )}
+      {error && <p className="review-error" role="alert">{error}</p>}
+      <form className="review-composer" onSubmit={submit}>
+        <textarea
+          aria-label="Review feedback message"
+          placeholder="Ask the tutor a follow-up..."
+          rows={2}
+          value={draft}
+          disabled={sending}
+          onChange={(event) => onDraftChange(event.target.value)}
+        />
+        <button type="submit" className="review-send" disabled={!draft.trim() || sending} aria-label="Send">
+          <Icon name="arrow-right" size={16} />
+        </button>
+      </form>
+    </div>
+  );
+}
+
+function ChatEventChips({ events }: { readonly events: readonly ChatTurnEvent[] }) {
+  const labels = events.flatMap((event) => chatEventLabels(event));
+
+  if (!labels.length) return null;
+
+  return (
+    <div className="review-tags review-turn-events">
+      {labels.map((label, index) => <span key={`${label}_${index}`} className="chip">{label}</span>)}
     </div>
   );
 }
@@ -585,6 +581,10 @@ function promptKindLabel(prompt: PromptInstance): string {
   if (prompt.promptKind === "choice") return "Choice";
   if (prompt.promptKind === "cloze") return "Cloze";
   return "Recall";
+}
+
+function isStudyScaffoldMove(step: ScaffoldTurn): boolean {
+  return step.move === "hint" || step.move === "socratic_question";
 }
 
 function PromptResponseControl({
@@ -629,11 +629,11 @@ function PromptResponseControl({
 
   return (
     <label className="answer-input">
-      <span className="t-label">Learner response</span>
+      <span className="review-note-k">Your answer</span>
       <textarea
         aria-label="Write your answer"
         disabled={disabled}
-        placeholder="Write the answer before revealing it."
+        placeholder="Write the answer from memory before checking it."
         rows={5}
         value={draft.kind === "text" ? draft.text : ""}
         onChange={(event) => onDraftChange({ kind: "text", text: event.target.value })}
@@ -684,83 +684,15 @@ function ClozeText({
   );
 }
 
-function FeedbackPanel({
-  scenario,
-  state,
-  submittedPayload
-}: {
-  readonly scenario: ReviewFeedbackScenario;
-  readonly state: FeedbackDisplayState;
-  readonly submittedPayload: LearnerResponsePayload | null;
-}) {
-  const submittedSummary = submittedPayload ? summarizePayload(submittedPayload) : "No response submitted.";
-
-  if (state === "idle") return null;
-
-  return (
-    <div className={`panel feedback-panel feedback-panel--${state}`} aria-live="polite">
-      <div className="feedback-panel__top">
-        <p className="t-label">Feedback</p>
-        <span className="chip">{state === "pending" ? "Running" : stateLabel(state)}</span>
-      </div>
-      <p className="faint feedback-response">{submittedSummary}</p>
-      {state === "pending" && (
-        <div className="feedback-copy">
-          <h3 className="t-title">Feedback pending</h3>
-          <p className="muted">The local model is checking your response. Manual rating stays available if it is slow.</p>
-        </div>
-      )}
-      {state === "failed" && scenario.result === "failed" && (
-        <div className="feedback-copy">
-          <h3 className="t-title">Feedback unavailable</h3>
-          <p className="muted">{scenario.job.errorMessage ?? "The model could not produce a verdict."}</p>
-          <span className="chip chip--accent">Manual rating available</span>
-        </div>
-      )}
-      {state === "completed" && scenario.result === "completed" && (
-        <VerdictBlock title="Feedback verdict" verdict={scenario.verdict} />
-      )}
-      {state === "late" && scenario.result === "late" && (
-        <VerdictBlock title="Late feedback saved" verdict={scenario.verdict} late />
-      )}
-    </div>
-  );
+function formatCorrectness(correctness: FeedbackVerdict["correctness"]): string {
+  if (correctness === "unjudgeable") return "Unjudgeable";
+  return correctness[0]!.toUpperCase() + correctness.slice(1);
 }
 
-function VerdictBlock({
-  title,
-  verdict,
-  late = false
-}: {
-  readonly title: string;
-  readonly verdict: FeedbackVerdict;
-  readonly late?: boolean;
-}) {
-  return (
-    <div className="feedback-copy">
-      <h3 className="t-title">{title}</h3>
-      <p className="muted">{verdict.feedbackText}</p>
-      {late && <p className="faint">The verdict arrived after manual rating and was stored as learning evidence.</p>}
-      <div className="feedback-tags">
-        <span className="chip">Correctness: {verdict.correctness}</span>
-        {verdict.suggestedMemoryOutcome && <span className="chip chip--accent">Suggested: {verdict.suggestedMemoryOutcome}</span>}
-      </div>
-      {verdict.missingPieces.length > 0 && (
-        <p className="faint">Missing: {verdict.missingPieces.join("; ")}</p>
-      )}
-    </div>
-  );
-}
-
-function stateLabel(state: Exclude<FeedbackDisplayState, "idle">): string {
-  if (state === "failed") return "Failed";
-  if (state === "completed") return "Completed";
-  if (state === "late") return "Late";
-  return "Running";
-}
-
-function summarizePayload(payload: LearnerResponsePayload): string {
-  if (payload.kind === "choice") return `Submitted option: ${payload.selectedOptionId}`;
-  if (payload.kind === "cloze") return `Submitted blanks: ${payload.answers.map((answer) => answer.text || "-").join("; ")}`;
-  return `Submitted answer: ${payload.text}`;
+function chatEventLabels(event: ChatTurnEvent): readonly string[] {
+  if (event.kind === "tool-result") return [event.toolName === "sourceContext.read" ? "Read context" : event.toolName];
+  if (event.kind === "proposal") return ["Proposal", "Ratification required"];
+  if (event.kind === "approval-request") return ["Ratification required"];
+  if (event.kind === "tutor-turn") return ["Tutor move"];
+  return [];
 }
