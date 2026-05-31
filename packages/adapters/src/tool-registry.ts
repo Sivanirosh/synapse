@@ -2,6 +2,7 @@ import {
   ToolRegistryError,
   createToolRegistry,
   type ToolDefinition,
+  type ToolApproval,
   type ToolExecutionContext,
   type ToolRegistry
 } from "@synapse/domain/tool-registry";
@@ -47,6 +48,15 @@ export type StudyActionProposalToolStore = StudyMemoryReadToolStore & {
   }) => RetrievalFacetCandidate;
 };
 
+export type StudyCommitToolStore = StudyActionProposalToolStore & {
+  readonly listConcepts: (studyContextId: string) => Concept[];
+  readonly listFacetCandidates: (conceptId: string) => RetrievalFacetCandidate[];
+  readonly ratifyRetrievalFacet: (input: {
+    readonly candidateId: string;
+    readonly ratifiedAt: string;
+  }) => RetrievalFacet;
+};
+
 export function createStudyMemoryReadToolRegistry(store: StudyMemoryReadToolStore): ToolRegistry {
   return createToolRegistry([
     createStudyContextReadTool(store),
@@ -63,6 +73,17 @@ export function createStudyActionProposalToolRegistry(store: StudyActionProposal
     createRetrievalFacetsReadTool(store),
     createStatisticsReadTool(store),
     createRetrievalFacetProposalTool(store)
+  ]);
+}
+
+export function createStudyCommitToolRegistry(store: StudyCommitToolStore): ToolRegistry {
+  return createToolRegistry([
+    createStudyContextReadTool(store),
+    createSourceContextReadTool(store),
+    createRetrievalFacetsReadTool(store),
+    createStatisticsReadTool(store),
+    createRetrievalFacetProposalTool(store),
+    createRetrievalFacetRatificationCommitTool(store)
   ]);
 }
 
@@ -204,12 +225,63 @@ function createRetrievalFacetProposalTool(store: StudyActionProposalToolStore): 
   };
 }
 
+function createRetrievalFacetRatificationCommitTool(store: StudyCommitToolStore): ToolDefinition {
+  return {
+    name: "retrievalFacet.ratify",
+    description: "Ratify a candidate Retrieval Facet into a scheduled Retrieval Facet after learner approval.",
+    mutationClass: "commit",
+    execute(context) {
+      const studyContextId = requireStudyContextId(context.scope);
+      const approval = requireLearnerApproval(context, "retrievalFacet.ratify");
+      const candidateId = requireStringArgument(context.arguments.candidateId, "candidateId", "retrievalFacet.ratify");
+      const ratifiedAt = requireStringArgument(context.arguments.ratifiedAt, "ratifiedAt", "retrievalFacet.ratify");
+
+      assertCandidateInScope({
+        store,
+        studyContextId,
+        candidateId,
+        toolName: "retrievalFacet.ratify"
+      });
+
+      const retrievalFacet = store.ratifyRetrievalFacet({
+        candidateId,
+        ratifiedAt
+      });
+
+      return {
+        commit: {
+          retrievalFacet: mapRetrievalFacet(retrievalFacet),
+          approval: mapApproval(approval)
+        }
+      };
+    }
+  };
+}
+
 function requireStudyContextId(scope: ToolExecutionContext["scope"]): string {
   if (typeof scope.studyContextId !== "string" || scope.studyContextId.trim().length === 0) {
     throw new ToolRegistryError("invalid_scope", "Tool execution requires a Study Context scope");
   }
 
   return scope.studyContextId;
+}
+
+function requireLearnerApproval(context: ToolExecutionContext, toolName: string): ToolApproval {
+  const approval = context.approval;
+
+  if (!approval) {
+    throw new ToolRegistryError("approval_required", `${toolName} requires request-level learner approval`, toolName);
+  }
+
+  if (!approval.approved) {
+    throw new ToolRegistryError("approval_rejected", `${toolName} approval was rejected`, toolName);
+  }
+
+  if (approval.approvedBy !== "learner" || approval.toolName !== toolName) {
+    throw new ToolRegistryError("approval_required", `${toolName} approval does not match the Commit tool`, toolName);
+  }
+
+  return approval;
 }
 
 function requireStringArgument(value: unknown, field: string, toolName: string): string {
@@ -262,6 +334,31 @@ function assertAuthorityEligibleSourceAnchors({
   }
 }
 
+function assertCandidateInScope({
+  store,
+  studyContextId,
+  candidateId,
+  toolName
+}: {
+  readonly store: StudyCommitToolStore;
+  readonly studyContextId: string;
+  readonly candidateId: string;
+  readonly toolName: string;
+}) {
+  const candidate = store
+    .listConcepts(studyContextId)
+    .flatMap((concept) => store.listFacetCandidates(concept.id))
+    .find((item) => item.id === candidateId);
+
+  if (!candidate) {
+    throw new ToolRegistryError("invalid_tool", `${toolName} candidate is outside the Study Context`, toolName);
+  }
+
+  if (candidate.status !== "candidate") {
+    throw new ToolRegistryError("invalid_tool", `${toolName} candidate is already ratified`, toolName);
+  }
+}
+
 function readNow(context: ToolExecutionContext): string {
   const argumentNow = readOptionalString(context.arguments.now);
   const scopeNow = context.scope.now;
@@ -292,6 +389,29 @@ function mapCandidate(candidate: RetrievalFacetCandidate): AgentRuntimeJsonObjec
     sourceAnchorIds: [...candidate.sourceAnchorIds],
     status: candidate.status,
     createdAt: candidate.createdAt
+  };
+}
+
+function mapRetrievalFacet(facet: RetrievalFacet): AgentRuntimeJsonObject {
+  return {
+    id: facet.id,
+    candidateId: facet.candidateId,
+    conceptId: facet.conceptId,
+    studyContextId: facet.studyContextId,
+    expectedRecall: facet.expectedRecall,
+    sourceAnchorIds: [...facet.sourceAnchorIds],
+    schedulerState: facet.schedulerState as unknown as AgentRuntimeJsonObject,
+    ratifiedAt: facet.ratifiedAt
+  };
+}
+
+function mapApproval(approval: ToolApproval): AgentRuntimeJsonObject {
+  return {
+    approvalRequestId: approval.approvalRequestId,
+    approved: approval.approved,
+    approvedBy: approval.approvedBy,
+    approvedAt: approval.approvedAt,
+    toolName: approval.toolName
   };
 }
 

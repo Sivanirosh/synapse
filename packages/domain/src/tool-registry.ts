@@ -10,6 +10,7 @@ export type ToolExecutionScope = {
 export type ToolExecutionRequest = {
   readonly toolName: string;
   readonly scope: ToolExecutionScope;
+  readonly approval?: ToolApproval;
   readonly arguments: AgentRuntimeJsonObject;
 };
 
@@ -21,7 +22,16 @@ export type ToolExecutionResult = {
 
 export type ToolExecutionContext = {
   readonly scope: ToolExecutionScope;
+  readonly approval?: ToolApproval;
   readonly arguments: AgentRuntimeJsonObject;
+};
+
+export type ToolApproval = {
+  readonly approvalRequestId: string;
+  readonly approved: boolean;
+  readonly approvedBy: "learner";
+  readonly approvedAt: string;
+  readonly toolName: string;
 };
 
 export type ToolDefinition = {
@@ -47,7 +57,9 @@ export type ToolRegistryErrorCode =
   | "duplicate_tool"
   | "tool_not_registered"
   | "invalid_tool"
-  | "invalid_scope";
+  | "invalid_scope"
+  | "approval_required"
+  | "approval_rejected";
 
 export class ToolRegistryError extends Error {
   constructor(
@@ -89,6 +101,7 @@ export function createToolRegistry(initialTools: readonly ToolDefinition[] = [])
         mutationClass: tool.mutationClass,
         result: await tool.execute({
           scope: request.scope,
+          approval: request.approval,
           arguments: request.arguments
         })
       };

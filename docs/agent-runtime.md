@@ -29,6 +29,10 @@ Approval requests include:
 - `proposedAction`: learner-readable action summary.
 - `arguments`: structured JSON input for the proposed action.
 
+Approved Commit-tool execution uses a Tool Registry request-level approval
+token derived from this event. Approval must not be supplied as raw model
+arguments.
+
 ## Checkpoint Boundary
 
 Checkpoints are Thread memory. They preserve workflow continuity for one Chat
