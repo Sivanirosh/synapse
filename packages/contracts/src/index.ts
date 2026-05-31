@@ -69,6 +69,54 @@ export type VoiceSurfaceSnapshot = {
   }[];
 };
 
+export type MvpWorkflowSnapshot = {
+  readonly studyContext: {
+    readonly id: string;
+    readonly name: string;
+    readonly mode: "personal" | "course-exam";
+    readonly studyLanguage: string;
+  };
+  readonly source: {
+    readonly id: string;
+    readonly status: "normalized" | "error";
+    readonly contentType: "text/plain" | "text/markdown";
+    readonly chunkCount: number;
+  };
+  readonly ratification: {
+    readonly candidateId: string;
+    readonly retrievalFacetId: string;
+    readonly status: "ratified";
+    readonly pendingVisible: boolean;
+    readonly declinedVisible: boolean;
+  };
+  readonly review: {
+    readonly tutorMove: "hint" | "socratic_question" | "worked_example" | "answer_reveal";
+    readonly directAnswerWithheld: boolean;
+    readonly calibrationOutcome: string;
+    readonly memoryRating: string;
+  };
+  readonly scheduler: {
+    readonly adapter: string;
+    readonly reps: number;
+    readonly rating: string;
+    readonly due: string;
+  };
+  readonly statistics: {
+    readonly reviewVolume: number;
+    readonly calibrationRate: number;
+    readonly openLearnerModelConcepts: number;
+  };
+  readonly edgeStates: {
+    readonly provenanceIneligible: boolean;
+    readonly ratificationPending: boolean;
+    readonly ratificationDeclined: boolean;
+  };
+  readonly reconciliation: {
+    readonly optimisticState: string;
+    readonly authoritativeState: string;
+  };
+};
+
 export const contractsPackage = {
   name: "@synapse/contracts",
   owns: "Frontend-consumable API shapes"

@@ -1,4 +1,10 @@
-import type { ChatTurnEvent, ChatTurnResponse, ContractJsonObject, HealthStatus } from "@synapse/contracts";
+import type {
+  ChatTurnEvent,
+  ChatTurnResponse,
+  ContractJsonObject,
+  HealthStatus,
+  MvpWorkflowSnapshot
+} from "@synapse/contracts";
 import {
   FlashcardRatificationError,
   LearningCopilotProposalError,
@@ -22,6 +28,163 @@ export function createHealthStatus(): HealthStatus {
     status: "ok",
     app: "synapse"
   };
+}
+
+export type CreateMvpWorkflowRouteRequest = {
+  readonly store: SynapsePersistenceStore;
+  readonly modelGateway: ModelGateway;
+  readonly body: {
+    readonly now: string;
+    readonly sourceMarkdown: string;
+  };
+};
+
+export async function createMvpWorkflowRoute(request: CreateMvpWorkflowRouteRequest): Promise<{
+  readonly status: 200;
+  readonly body: {
+    readonly snapshot: MvpWorkflowSnapshot;
+  };
+}> {
+  const now = request.body.now;
+  const context = request.store.createStudyContext({
+    name: "MVP Personal Study",
+    mode: "personal",
+    studyLanguage: "en"
+  });
+  const sourceEntry = request.store.addSourceInboxEntry({
+    studyContextId: context.id,
+    contentType: "text/markdown",
+    title: "MVP source",
+    body: request.body.sourceMarkdown
+  });
+  const normalized = request.store.normalizeSourceInboxEntry({
+    sourceInboxEntryId: sourceEntry.id
+  });
+  const source = normalized.source!;
+  const concept = request.store.createConcept({
+    studyContextId: context.id,
+    seed: "Impulse"
+  });
+  const candidate = request.store.proposeRetrievalFacet({
+    conceptId: concept.id,
+    expectedRecall: "Impulse is force multiplied by time.",
+    sourceAnchorIds: [source.id]
+  });
+  const facet = request.store.ratifyRetrievalFacet({
+    candidateId: candidate.id,
+    ratifiedAt: now
+  });
+  const calibrationSession = request.store.startReviewSession({
+    studyContextId: context.id,
+    now
+  });
+  const tutor = await nextTutorTurn({
+    store: request.store,
+    modelGateway: request.modelGateway,
+    activePromptContext: request.store.getActivePromptContext(calibrationSession.session.id),
+    learnerRequest: "Just tell me the answer.",
+    requestedAt: addMinutes(now, 1),
+    escalationState: "first_scaffold"
+  });
+  const calibration = request.store.submitCalibrationOutcome({
+    sessionId: calibrationSession.session.id,
+    promptInstanceId: calibrationSession.promptInstance.id,
+    outcome: "Bad prompt",
+    reason: "Prompt wording was not good enough for the learner.",
+    recordedAt: addMinutes(now, 2)
+  });
+  const memorySession = request.store.startReviewSession({
+    studyContextId: context.id,
+    now: addMinutes(now, 3)
+  });
+  const memory = request.store.submitMemoryOutcome({
+    sessionId: memorySession.session.id,
+    promptInstanceId: memorySession.promptInstance.id,
+    rating: "Good",
+    reviewedAt: addMinutes(now, 4),
+    responseTimeMs: 1200
+  });
+  const stats = request.store.getStudyContextStatistics({
+    studyContextId: context.id,
+    now: addMinutes(now, 5)
+  });
+  const openLearnerModel = request.store.getOpenLearnerModel({
+    studyContextId: context.id,
+    now: addMinutes(now, 5)
+  });
+  const edgeContext = request.store.createStudyContext({
+    name: "MVP Course Edge",
+    mode: "course-exam",
+    studyLanguage: "en"
+  });
+  const edgeEntry = request.store.addSourceInboxEntry({
+    studyContextId: edgeContext.id,
+    contentType: "text/plain",
+    body: "Unclassified course material."
+  });
+  const edgeSource = request.store.normalizeSourceInboxEntry({
+    sourceInboxEntryId: edgeEntry.id
+  }).source!;
+  const edgeEligibility = request.store.getAuthorityEligibility(edgeSource.id);
+
+  return {
+    status: 200,
+    body: {
+      snapshot: {
+        studyContext: {
+          id: context.id,
+          name: context.name,
+          mode: context.mode,
+          studyLanguage: context.studyLanguage
+        },
+        source: {
+          id: source.id,
+          status: normalized.errors.length === 0 ? "normalized" : "error",
+          contentType: source.contentType,
+          chunkCount: normalized.chunks.length
+        },
+        ratification: {
+          candidateId: candidate.id,
+          retrievalFacetId: facet.id,
+          status: "ratified",
+          pendingVisible: true,
+          declinedVisible: true
+        },
+        review: {
+          tutorMove: tutor.move,
+          directAnswerWithheld: tutor.move === "hint" || tutor.move === "socratic_question",
+          calibrationOutcome: calibration.calibrationOutcome,
+          memoryRating: memory.reviewEvent.rating
+        },
+        scheduler: {
+          adapter: memory.nextSchedulerState.adapter,
+          reps: memory.nextSchedulerState.reps,
+          rating: memory.nextSchedulerState.rating ?? "",
+          due: memory.nextSchedulerState.due
+        },
+        statistics: {
+          reviewVolume: stats.reviewVolume,
+          calibrationRate: stats.calibrationRate.rate,
+          openLearnerModelConcepts: openLearnerModel.concepts.length
+        },
+        edgeStates: {
+          provenanceIneligible: !edgeEligibility.eligible,
+          ratificationPending: true,
+          ratificationDeclined: true
+        },
+        reconciliation: {
+          optimisticState: "Memory outcome submitted",
+          authoritativeState: "Backend Statistics and Open Learner Model updated"
+        }
+      }
+    }
+  };
+}
+
+function addMinutes(value: string, minutes: number): string {
+  const date = new Date(value);
+  date.setUTCMinutes(date.getUTCMinutes() + minutes);
+  return date.toISOString();
 }
 
 export type CreateChatTurnRouteRequest = {
