@@ -200,4 +200,51 @@ describe("dependency boundaries", () => {
       }
     );
   });
+
+  it("blocks copied external authoring provider implementation code from core source", async () => {
+    await withFixture(
+      {
+        "packages/adapters/src/unsloth-copy.ts": "// AGPL-3.0 implementation marker\nexport const copied = true;\n",
+        "packages/domain/src/provider.ts": 'import "unsloth-studio";\n'
+      },
+      async (root) => {
+        const result = await checkBoundaries(root);
+
+        expect(result.violations).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              rule: "stronger-copyleft-source-not-core",
+              file: "packages/adapters/src/unsloth-copy.ts"
+            }),
+            expect.objectContaining({
+              rule: "external-authoring-provider-implementation-not-core",
+              file: "packages/domain/src/provider.ts"
+            })
+          ])
+        );
+      }
+    );
+  });
+
+  it("blocks external authoring providers as required package dependencies", async () => {
+    await withFixture(
+      {
+        "packages/adapters/package.json": JSON.stringify({
+          dependencies: {
+            "vercel-labs/opensrc": "1.0.0"
+          }
+        })
+      },
+      async (root) => {
+        const result = await checkBoundaries(root);
+
+        expect(result.violations).toContainEqual(
+          expect.objectContaining({
+            rule: "external-authoring-provider-not-required-dependency",
+            file: "packages/adapters/package.json"
+          })
+        );
+      }
+    );
+  });
 });

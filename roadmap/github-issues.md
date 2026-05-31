@@ -8,6 +8,7 @@ coarse roadmap-slice tickets into AFK-ready implementation leaf issues.
 | Issue | Role | Title |
 |---|---|---|
 | [#1](https://github.com/Sivanirosh/synapse/issues/1) | Tracking / coordination | PRD: Synapse AI-native local-first learning foundation |
+| [#39](https://github.com/Sivanirosh/synapse/issues/39) | Tracking / coordination | PRD: AI-native review feedback chat and authoring expansion |
 
 ## Implementation Rule
 
@@ -47,6 +48,14 @@ issues. Tracking issues preserve roadmap context and decomposition history.
 | SYN-012e | [#35](https://github.com/Sivanirosh/synapse/issues/35) | #31, #32, #33, #34, #30, #36 | Grounded Chat tab route/UI, Thread memory boundary, and Pedagogy loop reuse. |
 | SYN-013a | [#14](https://github.com/Sivanirosh/synapse/issues/14) | #24, #30 | Transport-only Voice pipeline and Review Transcript routing. |
 | SYN-013b | [#38](https://github.com/Sivanirosh/synapse/issues/38) | #14, #35 | Chat Transcript routing using the existing Voice target abstraction. |
+| SYN-014 | [#40](https://github.com/Sivanirosh/synapse/issues/40) | Current Review Orchestrator and Prompt renderer seams | Review Prompt contracts, Answer Key readiness, and Prompt format policy. |
+| SYN-015 | [#41](https://github.com/Sivanirosh/synapse/issues/41) | #40 | Learner Response, Feedback job, validated Feedback Verdict, and manual rating fallback. |
+| SYN-016 | [#42](https://github.com/Sivanirosh/synapse/issues/42) | #40, #41 | Review UI answer input, prompt formats, feedback states, and Unsloth-aligned product grammar. |
+| SYN-017 | [#43](https://github.com/Sivanirosh/synapse/issues/43) | #41 | Global Chat Dock and Review follow-up threads. |
+| SYN-018 | [#44](https://github.com/Sivanirosh/synapse/issues/44) | #41 | Semantic Memory Index projection over Study memory. |
+| SYN-019 | [#45](https://github.com/Sivanirosh/synapse/issues/45) | #40, #47 recommended | Native Authoring pipeline, Versioned skill assets, Recall/Cloze/Choice generation, and Ratification queue output. |
+| SYN-020 | [#46](https://github.com/Sivanirosh/synapse/issues/46) | #45 | Authoring workspace and Ratification queue UI. |
+| SYN-021 | [#47](https://github.com/Sivanirosh/synapse/issues/47) | None | Distribution freedom guardrails and optional Authoring Recipe Provider boundary. |
 
 ## Tracking Issues
 
@@ -60,6 +69,13 @@ issues. Tracking issues preserve roadmap context and decomposition history.
 | SYN-009 | [#10](https://github.com/Sivanirosh/synapse/issues/10) | #27, #28, #37 |
 | SYN-010 | [#11](https://github.com/Sivanirosh/synapse/issues/11) | #29, #30 |
 | SYN-012 | [#13](https://github.com/Sivanirosh/synapse/issues/13) | #31, #32, #33, #34, #35 |
+
+## Review-First Expansion
+
+The glossary update after the Unsloth Studio / review-feature discussion adds
+SYN-014 through SYN-021. These issues are published as #40 through #47 with
+[#39](https://github.com/Sivanirosh/synapse/issues/39) as their tracking PRD.
+Agents should keep `SYN-014` / #40 as the next ready implementation slice.
 
 Earliest startable tracking leaves:
 

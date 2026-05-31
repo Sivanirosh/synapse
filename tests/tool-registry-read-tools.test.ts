@@ -57,9 +57,18 @@ describe("Tool Registry read tools", () => {
       scope: { studyContextId: context.id, now: "2026-01-01T00:00:00.000Z" },
       arguments: {}
     });
+    const semanticMemory = await registry.execute({
+      toolName: "semanticMemory.query",
+      scope: { studyContextId: context.id },
+      arguments: {
+        query: "duplicated chromosomes",
+        limit: 3
+      }
+    });
 
     expect(registry.listTools().map((tool) => tool.name)).toEqual([
       "retrievalFacets.read",
+      "semanticMemory.query",
       "sourceContext.read",
       "statistics.read",
       "studyContext.read"
@@ -95,6 +104,14 @@ describe("Tool Registry read tools", () => {
         studyContextId: context.id,
         dueCount: 1,
         reviewVolume: 0
+      }
+    });
+    expect(semanticMemory.result).toMatchObject({
+      semanticMemory: {
+        status: {
+          status: "ready"
+        },
+        results: expect.arrayContaining([expect.objectContaining({ score: expect.any(Number) })])
       }
     });
   });

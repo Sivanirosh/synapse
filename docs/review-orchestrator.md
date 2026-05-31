@@ -44,6 +44,8 @@ Active prompt context contains:
 - `retrievalFacetId`
 - `promptInstance`
 - `expectedRecall`
+- `answerKey`
+- `promptFormatPolicy`
 - `sourceAnchorIds`
 
 It intentionally carries no Scheduler state. Help, tutoring, and chat behavior
@@ -77,6 +79,14 @@ not represent memory strength.
 The first Memory or Calibration outcome completes the Review session. Any later
 outcome submission for the same session is rejected with
 `code: "duplicate_outcome"`.
+
+## Learner Response And Feedback
+
+Learner Responses and Feedback jobs are adjacent to the Review Orchestrator, not
+Scheduler inputs. They may record written answers, deterministic feedback,
+model-backed Feedback Verdicts, and failed feedback attempts as Learning
+evidence. They do not update intervals. The learner still submits a Memory
+outcome through `submitMemoryOutcome` when the review should affect FSRS.
 
 AI-rendered prompts are owned by later slices.
 

@@ -1,21 +1,34 @@
 import type {
+  ChatDockScope,
+  ChatDockThread,
   ChatTurnEvent,
   ChatTurnResponse,
   ContractJsonObject,
   HealthStatus,
+  LocalModelHealthStatus,
   MvpWorkflowSnapshot
 } from "@synapse/contracts";
 import {
+  AuthoringPipelineError,
+  FeedbackJobError,
   FlashcardRatificationError,
   LearningCopilotProposalError,
   LearningCopilotTutorError,
   ReviewSessionError,
+  SemanticMemoryIndexError,
   nextTutorTurn,
   proposeLearningCopilotFromSource,
   type SynapsePersistenceStore
 } from "@synapse/adapters";
+import type { StartAuthoringRunInput } from "@synapse/adapters";
 import type { AgentRuntime, AgentRuntimeEvent } from "@synapse/domain/agent-runtime";
-import type { ModelGateway } from "@synapse/domain/model-gateway";
+import type {
+  LearnerResponsePayload,
+  PreviewAuthoringRunInput,
+  QuerySemanticMemoryIndexInput,
+  RecordFeedbackVerdictInput
+} from "@synapse/domain";
+import { ModelGatewayError, type ModelGateway } from "@synapse/domain/model-gateway";
 import type { ToolExecutionResult, ToolRegistry } from "@synapse/domain/tool-registry";
 
 export const serverPackage = {
@@ -28,6 +41,80 @@ export function createHealthStatus(): HealthStatus {
     status: "ok",
     app: "synapse"
   };
+}
+
+export type CheckLocalModelRouteRequest = {
+  readonly modelGateway: ModelGateway;
+  readonly body?: {
+    readonly model?: string;
+    readonly checkedAt?: string;
+  };
+};
+
+export async function checkLocalModelRoute(request: CheckLocalModelRouteRequest): Promise<
+  | {
+      readonly status: 200;
+      readonly body: {
+        readonly localModel: LocalModelHealthStatus;
+      };
+    }
+  | {
+      readonly status: 503;
+      readonly body: {
+        readonly localModel: LocalModelHealthStatus;
+      };
+    }
+> {
+  const checkedAt = request.body?.checkedAt ?? new Date().toISOString();
+  const startedAt = Date.now();
+
+  try {
+    const response = await request.modelGateway.run({
+      model: request.body?.model ?? "local-model-health-check",
+      messages: [
+        {
+          role: "system",
+          content: "Reply with exactly synapse-local-ok and no other words."
+        },
+        {
+          role: "user",
+          content: "Local model connection smoke test."
+        }
+      ],
+      responseFormat: "text",
+      toolCallPolicy: "none"
+    });
+
+    return {
+      status: 200,
+      body: {
+        localModel: {
+          status: "available",
+          checkedAt,
+          latencyMs: Date.now() - startedAt,
+          model: response.model,
+          finishReason: response.finishReason,
+          responseText: response.text.trim().slice(0, 200)
+        }
+      }
+    };
+  } catch (error) {
+    if (error instanceof ModelGatewayError) {
+      return {
+        status: 503,
+        body: {
+          localModel: {
+            status: "unavailable",
+            checkedAt,
+            latencyMs: Date.now() - startedAt,
+            errorMessage: error.message
+          }
+        }
+      };
+    }
+
+    throw error;
+  }
 }
 
 export type CreateMvpWorkflowRouteRequest = {
@@ -204,6 +291,160 @@ export type CreateChatTurnRouteRequest = {
   };
 };
 
+export type OpenChatDockRouteRequest = {
+  readonly studyContextId: string;
+  readonly body: {
+    readonly scope: ChatDockScope;
+    readonly openedAt?: string;
+  };
+};
+
+export function openChatDockRoute(request: OpenChatDockRouteRequest): {
+  readonly status: 200;
+  readonly body: {
+    readonly thread: ChatDockThread;
+  };
+} {
+  const openedAt = request.body.openedAt ?? new Date().toISOString();
+
+  return {
+    status: 200,
+    body: {
+      thread: {
+        id: `context_${request.studyContextId}_${openedAt}`,
+        mode: "context_only",
+        studyContextId: request.studyContextId,
+        title: "Study-context chat",
+        openedAt
+      }
+    }
+  };
+}
+
+export type StartReviewFollowUpThreadRouteRequest = {
+  readonly store: Pick<SynapsePersistenceStore, "getFeedbackVerdict" | "getFeedbackJobContext">;
+  readonly studyContextId: string;
+  readonly body: {
+    readonly sessionId: string;
+    readonly feedbackVerdictId: string;
+    readonly openedAt?: string;
+  };
+};
+
+export function startReviewFollowUpThreadRoute(request: StartReviewFollowUpThreadRouteRequest):
+  | {
+      readonly status: 201;
+      readonly body: {
+        readonly thread: ChatDockThread;
+      };
+    }
+  | ChatDockErrorResponse {
+  const verdict = request.store.getFeedbackVerdict(request.body.feedbackVerdictId);
+
+  if (!verdict) {
+    return chatDockError(
+      "feedback_verdict_required",
+      "A Review follow-up thread requires a persisted Feedback Verdict"
+    );
+  }
+
+  if (verdict.sessionId !== request.body.sessionId || verdict.studyContextId !== request.studyContextId) {
+    return chatDockError("missing_review_anchor", "Feedback Verdict does not belong to this Review session");
+  }
+
+  try {
+    const context = request.store.getFeedbackJobContext(verdict.jobId);
+
+    if (
+      context.job.verdictId !== verdict.id ||
+      context.learnerResponse.id !== verdict.learnerResponseId ||
+      context.promptInstance.id !== verdict.promptInstanceId
+    ) {
+      return chatDockError("missing_review_anchor", "Feedback Verdict anchor is inconsistent");
+    }
+
+    const openedAt = request.body.openedAt ?? new Date().toISOString();
+
+    return {
+      status: 201,
+      body: {
+        thread: {
+          id: `review_${verdict.sessionId}_${verdict.id}`,
+          mode: "review_follow_up",
+          studyContextId: request.studyContextId,
+          title: "Review follow-up",
+          openedAt,
+          anchor: {
+            sessionId: verdict.sessionId,
+            promptInstance: context.promptInstance,
+            answerKey: context.promptInstance.answerKey,
+            learnerResponse: context.learnerResponse,
+            feedbackVerdict: verdict,
+            sourceAnchorIds: verdict.sourceAnchorIds
+          }
+        }
+      }
+    };
+  } catch (error) {
+    return chatDockError("missing_review_anchor", "Feedback Verdict anchor could not be resolved");
+  }
+}
+
+export type SendChatDockTurnRouteRequest = {
+  readonly agentRuntime: AgentRuntime;
+  readonly toolRegistry: ToolRegistry;
+  readonly thread: ChatDockThread;
+  readonly body: {
+    readonly userTurn: string;
+    readonly now?: string;
+  };
+};
+
+export async function sendChatDockTurnRoute(request: SendChatDockTurnRouteRequest): Promise<{
+  readonly status: 200;
+  readonly body: ChatTurnResponse & {
+    readonly thread: ChatDockThread;
+  };
+}> {
+  const runtimeResult = await request.agentRuntime.startWorkflow({
+    workflowId: request.thread.mode === "review_follow_up" ? "review-follow-up-chat" : "study-context-chat",
+    studyContextId: request.thread.studyContextId,
+    threadId: request.thread.id,
+    userTurn: request.body.userTurn,
+    metadata: {
+      route: "chat-dock",
+      mode: request.thread.mode,
+      now: request.body.now ?? null,
+      reviewAnchor: request.thread.anchor
+        ? {
+            sessionId: request.thread.anchor.sessionId,
+            promptInstanceId: request.thread.anchor.promptInstance.id,
+            learnerResponseId: request.thread.anchor.learnerResponse.id,
+            feedbackVerdictId: request.thread.anchor.feedbackVerdict.id,
+            sourceAnchorIds: request.thread.anchor.sourceAnchorIds
+          }
+        : null
+    }
+  });
+  const events = await mapAgentRuntimeEvents({
+    runtimeEvents: runtimeResult.events,
+    toolRegistry: request.toolRegistry,
+    studyContextId: request.thread.studyContextId,
+    now: request.body.now
+  });
+
+  return {
+    status: 200,
+    body: {
+      thread: request.thread,
+      studyContextId: request.thread.studyContextId,
+      threadId: runtimeResult.threadId,
+      checkpointId: runtimeResult.checkpointId,
+      events
+    }
+  };
+}
+
 export async function createChatTurnRoute(request: CreateChatTurnRouteRequest): Promise<{
   readonly status: 200;
   readonly body: ChatTurnResponse;
@@ -222,29 +463,12 @@ export async function createChatTurnRoute(request: CreateChatTurnRouteRequest): 
       now: request.body.now ?? null
     }
   });
-  const events: ChatTurnEvent[] = [];
-
-  for (const event of runtimeResult.events) {
-    if (event.type === "output") {
-      events.push({
-        kind: "grounded-response",
-        text: event.text
-      });
-    } else if (event.type === "tool-request") {
-      const result = await request.toolRegistry.execute({
-        toolName: event.toolName,
-        scope: {
-          studyContextId: request.studyContextId,
-          now: request.body.now
-        },
-        arguments: event.arguments
-      });
-
-      events.push(mapToolResult(result));
-    } else if (event.type === "approval-request") {
-      events.push(mapApprovalRequest(event));
-    }
-  }
+  const events = await mapAgentRuntimeEvents({
+    runtimeEvents: runtimeResult.events,
+    toolRegistry: request.toolRegistry,
+    studyContextId: request.studyContextId,
+    now: request.body.now
+  });
 
   return {
     status: 200,
@@ -299,6 +523,73 @@ async function createChatTutorTurn(request: CreateChatTurnRouteRequest): Promise
       ]
     }
   };
+}
+
+type ChatDockErrorCode =
+  | "missing_review_anchor"
+  | "feedback_verdict_required"
+  | "tool_permission_denied"
+  | "model_unavailable"
+  | "thread_stale";
+
+type ChatDockErrorResponse = {
+  readonly status: 409;
+  readonly body: {
+    readonly error: {
+      readonly code: ChatDockErrorCode;
+      readonly message: string;
+    };
+  };
+};
+
+function chatDockError(code: ChatDockErrorCode, message: string): ChatDockErrorResponse {
+  return {
+    status: 409,
+    body: {
+      error: {
+        code,
+        message
+      }
+    }
+  };
+}
+
+async function mapAgentRuntimeEvents({
+  runtimeEvents,
+  toolRegistry,
+  studyContextId,
+  now
+}: {
+  readonly runtimeEvents: readonly AgentRuntimeEvent[];
+  readonly toolRegistry: ToolRegistry;
+  readonly studyContextId: string;
+  readonly now?: string;
+}): Promise<ChatTurnEvent[]> {
+  const events: ChatTurnEvent[] = [];
+
+  for (const event of runtimeEvents) {
+    if (event.type === "output") {
+      events.push({
+        kind: "grounded-response",
+        text: event.text
+      });
+    } else if (event.type === "tool-request") {
+      const result = await toolRegistry.execute({
+        toolName: event.toolName,
+        scope: {
+          studyContextId,
+          now
+        },
+        arguments: event.arguments
+      });
+
+      events.push(mapToolResult(result));
+    } else if (event.type === "approval-request") {
+      events.push(mapApprovalRequest(event));
+    }
+  }
+
+  return events;
 }
 
 function mapToolResult(result: ToolExecutionResult): ChatTurnEvent {
@@ -477,6 +768,117 @@ export function submitCalibrationOutcomeRoute(request: SubmitCalibrationOutcomeR
   }
 }
 
+export type SubmitLearnerResponseRouteRequest = {
+  readonly store: Pick<SynapsePersistenceStore, "submitLearnerResponse">;
+  readonly sessionId: string;
+  readonly body: {
+    readonly promptInstanceId: string;
+    readonly response: LearnerResponsePayload;
+    readonly submittedAt?: string;
+  };
+};
+
+export function submitLearnerResponseRoute(request: SubmitLearnerResponseRouteRequest) {
+  try {
+    const result = request.store.submitLearnerResponse({
+      sessionId: request.sessionId,
+      promptInstanceId: request.body.promptInstanceId,
+      response: request.body.response,
+      submittedAt: request.body.submittedAt ?? new Date().toISOString()
+    });
+
+    return {
+      status: 201,
+      body: {
+        result
+      }
+    };
+  } catch (error) {
+    return reviewSessionErrorResponse(error);
+  }
+}
+
+export type StartFeedbackJobRouteRequest = {
+  readonly store: Pick<SynapsePersistenceStore, "startFeedbackJob">;
+  readonly sessionId: string;
+  readonly body: {
+    readonly learnerResponseId: string;
+    readonly requestedAt?: string;
+  };
+};
+
+export function startFeedbackJobRoute(request: StartFeedbackJobRouteRequest) {
+  try {
+    const feedbackJob = request.store.startFeedbackJob({
+      sessionId: request.sessionId,
+      learnerResponseId: request.body.learnerResponseId,
+      requestedAt: request.body.requestedAt ?? new Date().toISOString()
+    });
+
+    return {
+      status: 202,
+      body: {
+        feedbackJob
+      }
+    };
+  } catch (error) {
+    return feedbackJobErrorResponse(error);
+  }
+}
+
+export type GetFeedbackJobRouteRequest = {
+  readonly store: Pick<SynapsePersistenceStore, "getFeedbackJob">;
+  readonly jobId: string;
+};
+
+export function getFeedbackJobRoute(request: GetFeedbackJobRouteRequest) {
+  const feedbackJob = request.store.getFeedbackJob(request.jobId);
+
+  if (!feedbackJob) {
+    return {
+      status: 404,
+      body: {
+        error: {
+          code: "feedback_job_not_found"
+        }
+      }
+    };
+  }
+
+  return {
+    status: 200,
+    body: {
+      feedbackJob
+    }
+  };
+}
+
+export type RecordFeedbackVerdictRouteRequest = {
+  readonly store: Pick<SynapsePersistenceStore, "recordFeedbackVerdict">;
+  readonly jobId: string;
+  readonly body: {
+    readonly verdict: Record<string, unknown>;
+  };
+};
+
+export function recordFeedbackVerdictRoute(request: RecordFeedbackVerdictRouteRequest) {
+  try {
+    const feedbackJob = request.store.recordFeedbackVerdict({
+      jobId: request.jobId,
+      verdict: request.body.verdict as RecordFeedbackVerdictInput["verdict"]
+    });
+
+    return {
+      status: 200,
+      body: {
+        feedbackJob
+      }
+    };
+  } catch (error) {
+    return feedbackJobErrorResponse(error);
+  }
+}
+
 function reviewSessionErrorResponse(error: unknown): never | {
   readonly status: 409;
   readonly body: {
@@ -492,6 +894,30 @@ function reviewSessionErrorResponse(error: unknown): never | {
       body: {
         error: {
           code: "review_session_failed",
+          issues: error.issues
+        }
+      }
+    };
+  }
+
+  throw error;
+}
+
+function feedbackJobErrorResponse(error: unknown): never | {
+  readonly status: 409;
+  readonly body: {
+    readonly error: {
+      readonly code: "feedback_job_failed";
+      readonly issues: readonly unknown[];
+    };
+  };
+} {
+  if (error instanceof FeedbackJobError) {
+    return {
+      status: 409,
+      body: {
+        error: {
+          code: "feedback_job_failed",
           issues: error.issues
         }
       }
@@ -615,6 +1041,247 @@ export async function createCopilotTutorTurnRoute(request: CreateCopilotTutorTur
 
     throw error;
   }
+}
+
+export type GetSemanticIndexStatusRouteRequest = {
+  readonly store: Pick<SynapsePersistenceStore, "getSemanticIndexStatus">;
+  readonly studyContextId: string;
+};
+
+export function getSemanticIndexStatusRoute(request: GetSemanticIndexStatusRouteRequest) {
+  return {
+    status: 200,
+    body: {
+      status: request.store.getSemanticIndexStatus(request.studyContextId)
+    }
+  };
+}
+
+export type RebuildSemanticMemoryIndexRouteRequest = {
+  readonly store: Pick<SynapsePersistenceStore, "rebuildSemanticMemoryIndex">;
+  readonly studyContextId: string;
+  readonly body?: {
+    readonly rebuiltAt?: string;
+  };
+};
+
+export function rebuildSemanticMemoryIndexRoute(request: RebuildSemanticMemoryIndexRouteRequest) {
+  try {
+    return {
+      status: 200,
+      body: {
+        status: request.store.rebuildSemanticMemoryIndex({
+          studyContextId: request.studyContextId,
+          rebuiltAt: request.body?.rebuiltAt
+        })
+      }
+    };
+  } catch (error) {
+    if (error instanceof SemanticMemoryIndexError) {
+      return semanticMemoryErrorResponse(error);
+    }
+
+    throw error;
+  }
+}
+
+export type QuerySemanticMemoryIndexRouteRequest = {
+  readonly store: Pick<SynapsePersistenceStore, "querySemanticMemoryIndex">;
+  readonly studyContextId: string;
+  readonly body: Omit<QuerySemanticMemoryIndexInput, "studyContextId">;
+};
+
+export function querySemanticMemoryIndexRoute(request: QuerySemanticMemoryIndexRouteRequest) {
+  try {
+    return {
+      status: 200,
+      body: {
+        result: request.store.querySemanticMemoryIndex({
+          ...request.body,
+          studyContextId: request.studyContextId
+        })
+      }
+    };
+  } catch (error) {
+    if (error instanceof SemanticMemoryIndexError) {
+      return semanticMemoryErrorResponse(error);
+    }
+
+    throw error;
+  }
+}
+
+function semanticMemoryErrorResponse(error: SemanticMemoryIndexError) {
+  const scopeDenied = error.issues.some((issue) => issue.code === "query_scope_denied");
+
+  return {
+    status: scopeDenied ? 403 : 409,
+    body: {
+      error: {
+        code: scopeDenied ? "query_scope_denied" : "index_rebuild_failed",
+        issues: error.issues
+      }
+    }
+  };
+}
+
+export type ListVersionedSkillAssetsRouteRequest = {
+  readonly store: Pick<SynapsePersistenceStore, "listVersionedSkillAssets">;
+};
+
+export function listVersionedSkillAssetsRoute(request: ListVersionedSkillAssetsRouteRequest) {
+  return {
+    status: 200,
+    body: {
+      skillAssets: request.store.listVersionedSkillAssets()
+    }
+  };
+}
+
+export type PreviewAuthoringRunRouteRequest = {
+  readonly store: Pick<SynapsePersistenceStore, "previewAuthoringRun">;
+  readonly studyContextId: string;
+  readonly body: Omit<PreviewAuthoringRunInput, "studyContextId">;
+};
+
+export function previewAuthoringRunRoute(request: PreviewAuthoringRunRouteRequest) {
+  try {
+    return {
+      status: 200,
+      body: {
+        preview: request.store.previewAuthoringRun({
+          ...request.body,
+          studyContextId: request.studyContextId
+        })
+      }
+    };
+  } catch (error) {
+    if (error instanceof AuthoringPipelineError) {
+      return authoringPipelineErrorResponse(error);
+    }
+
+    throw error;
+  }
+}
+
+export type StartAuthoringRunRouteRequest = {
+  readonly store: Pick<SynapsePersistenceStore, "startAuthoringRun">;
+  readonly modelGateway: ModelGateway;
+  readonly studyContextId: string;
+  readonly body: Omit<StartAuthoringRunInput, "studyContextId" | "modelGateway">;
+};
+
+export async function startAuthoringRunRoute(request: StartAuthoringRunRouteRequest) {
+  try {
+    return {
+      status: 201,
+      body: {
+        result: await request.store.startAuthoringRun({
+          ...request.body,
+          studyContextId: request.studyContextId,
+          modelGateway: request.modelGateway
+        })
+      }
+    };
+  } catch (error) {
+    if (error instanceof AuthoringPipelineError) {
+      return authoringPipelineErrorResponse(error);
+    }
+
+    throw error;
+  }
+}
+
+export type GetAuthoringRunRouteRequest = {
+  readonly store: Pick<SynapsePersistenceStore, "getAuthoringRun">;
+  readonly runId: string;
+};
+
+export function getAuthoringRunRoute(request: GetAuthoringRunRouteRequest) {
+  const run = request.store.getAuthoringRun(request.runId);
+
+  if (!run) {
+    return authoringNotFoundResponse("authoring_run_not_found", "runId");
+  }
+
+  return {
+    status: 200,
+    body: {
+      run
+    }
+  };
+}
+
+export type ListAuthoringCandidatesRouteRequest = {
+  readonly store: Pick<SynapsePersistenceStore, "getAuthoringRun" | "listAuthoringCandidates">;
+  readonly runId: string;
+};
+
+export function listAuthoringCandidatesRoute(request: ListAuthoringCandidatesRouteRequest) {
+  if (!request.store.getAuthoringRun(request.runId)) {
+    return authoringNotFoundResponse("authoring_run_not_found", "runId");
+  }
+
+  return {
+    status: 200,
+    body: {
+      candidates: request.store.listAuthoringCandidates(request.runId)
+    }
+  };
+}
+
+export type SendAuthoringCandidateToRatificationRouteRequest = {
+  readonly store: Pick<SynapsePersistenceStore, "sendCandidateToRatification">;
+  readonly candidateId: string;
+};
+
+export function sendAuthoringCandidateToRatificationRoute(
+  request: SendAuthoringCandidateToRatificationRouteRequest
+) {
+  try {
+    return {
+      status: 200,
+      body: {
+        candidate: request.store.sendCandidateToRatification(request.candidateId)
+      }
+    };
+  } catch (error) {
+    if (error instanceof AuthoringPipelineError) {
+      return authoringPipelineErrorResponse(error);
+    }
+
+    throw error;
+  }
+}
+
+function authoringPipelineErrorResponse(error: AuthoringPipelineError) {
+  return {
+    status: 409,
+    body: {
+      error: {
+        code: error.issues[0]?.code ?? "authoring_pipeline_failed",
+        issues: error.issues
+      }
+    }
+  };
+}
+
+function authoringNotFoundResponse(code: "authoring_run_not_found", field: string) {
+  return {
+    status: 404,
+    body: {
+      error: {
+        code,
+        issues: [
+          {
+            field,
+            code,
+            message: "Authoring resource was not found"
+          }
+        ]
+      }
+    }
+  };
 }
 
 export type GetStudyContextStatisticsRouteRequest = {

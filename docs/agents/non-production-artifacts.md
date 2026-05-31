@@ -4,8 +4,8 @@ Canonical inventory of repo files that support planning, audit, review,
 analysis, and documentation. They are **not** bundled into or required to run
 the Synapse app in production.
 
-Production runtime lives under `packages/` (excluding throwaway prototype code)
-plus root build config (`package.json`, `pnpm-workspace.yaml`, `tsconfig.base.json`).
+Production runtime lives under `packages/` plus root build config
+(`package.json`, `pnpm-workspace.yaml`, `tsconfig.base.json`).
 
 When you add a new audit, review, analysis, planning, or agent doc, register it
 here.
@@ -69,6 +69,7 @@ not shipped to learners.
 |---|---|
 | `docs/frontend-redesign-plan.md` | Proposed frontend wiring plan |
 | `docs/LLM-wiki/` | Research wiki, gap analysis, synthesis (see `index.md`, `log.md`) |
+| `frontend-backend-wiring-audit.html` | Generated frontend/backend functionality wiring audit |
 | `roadmap-audit.html` | Generated roadmap audit snapshot |
 | `roadmap-issue-review.html` | Generated GitHub issue review snapshot |
 
@@ -85,7 +86,6 @@ not shipped to learners.
 
 | Path | Role |
 |---|---|
-| `packages/web/src/prototype/` | Throwaway UI direction prototypes (`/prototype`) |
 | `tests/` | Unit and workflow acceptance tests |
 | `scripts/check-boundaries.mjs` | Package import boundary checker |
 | `playwright.config.ts` | Workflow test runner config |
@@ -111,5 +111,5 @@ These **are** required for the local app. Do **not** add them here.
 - `packages/domain/src/` (except docs)
 - `packages/server/src/`
 - `packages/ui-system/src/`
-- `packages/web/src/` except `prototype/`
+- `packages/web/src/`
 - `packages/web/index.html`, `packages/web/vite.config.ts`

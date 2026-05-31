@@ -61,6 +61,7 @@ export type TranslationKey =
   | "emptyStudyContext"
   | "localFirstWorkspace"
   | "navHome"
+  | "navAuthoring"
   | "navReview"
   | "navInsights"
   | "navChat"
@@ -214,6 +215,7 @@ const translations: Record<InterfaceLocale, Record<TranslationKey, string>> = {
     emptyStudyContext: "No Study Context selected.",
     localFirstWorkspace: "Local-first learning workspace",
     navHome: "Home",
+    navAuthoring: "Authoring",
     navReview: "Review",
     navInsights: "Insights",
     navChat: "Chat",
@@ -228,6 +230,7 @@ const translations: Record<InterfaceLocale, Record<TranslationKey, string>> = {
     emptyStudyContext: "Aucun contexte d'etude selectionne.",
     localFirstWorkspace: "Espace d'apprentissage local",
     navHome: "Accueil",
+    navAuthoring: "Creation",
     navReview: "Reviser",
     navInsights: "Analyses",
     navChat: "Discuter",

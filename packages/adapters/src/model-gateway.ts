@@ -18,6 +18,7 @@ export type ModelGatewayHttpRequest = {
   readonly method: "POST";
   readonly headers: Readonly<Record<string, string>>;
   readonly body: string;
+  readonly signal?: AbortSignal;
 };
 
 export type ModelGatewayHttpResponse = {
@@ -37,6 +38,7 @@ export type LlamaCppModelGatewayOptions = {
   readonly baseUrl?: string;
   readonly model?: string;
   readonly temperature?: number;
+  readonly timeoutMs?: number;
   readonly fetch?: ModelGatewayHttpFetch;
 };
 
@@ -44,6 +46,7 @@ export type OllamaModelGatewayOptions = {
   readonly baseUrl?: string;
   readonly model?: string;
   readonly temperature?: number;
+  readonly timeoutMs?: number;
   readonly fetch?: ModelGatewayHttpFetch;
 };
 
@@ -54,6 +57,7 @@ export type LocalModelGatewayOptions = {
   readonly baseUrl?: string;
   readonly model?: string;
   readonly temperature?: number;
+  readonly timeoutMs?: number;
   readonly fetch?: ModelGatewayHttpFetch;
 };
 
@@ -106,7 +110,7 @@ export function createLlamaCppModelGateway(options: LlamaCppModelGatewayOptions 
         stream: false,
         temperature: options.temperature ?? 0,
         ...(request.responseFormat === "json" ? { response_format: { type: "json_object" } } : {})
-      });
+      }, options.timeoutMs);
 
       return parseOpenAiChatCompletion("llama.cpp", payload, model, request);
     }
@@ -130,7 +134,7 @@ export function createOllamaModelGateway(options: OllamaModelGatewayOptions = {}
           temperature: options.temperature ?? 0
         },
         ...(request.responseFormat === "json" ? { format: "json" } : {})
-      });
+      }, options.timeoutMs);
 
       return parseOllamaChatResponse(payload, model);
     }
@@ -156,7 +160,8 @@ export function createConfiguredLocalModelGateway(
       env.SYNAPSE_MODEL_BASE_URL ??
       (runtime === "ollama" ? env.OLLAMA_BASE_URL ?? DEFAULT_OLLAMA_BASE_URL : env.LLAMA_CPP_BASE_URL ?? DEFAULT_LLAMA_CPP_BASE_URL),
     model: env.SYNAPSE_MODEL ?? env.LLAMA_CPP_MODEL ?? env.OLLAMA_MODEL,
-    temperature: parseTemperature(env.SYNAPSE_MODEL_TEMPERATURE)
+    temperature: parseTemperature(env.SYNAPSE_MODEL_TEMPERATURE),
+    timeoutMs: parseTimeoutMs(env.SYNAPSE_MODEL_TIMEOUT_MS)
   });
 }
 
@@ -198,7 +203,8 @@ async function postJson(
   providerName: string,
   fetcher: ModelGatewayHttpFetch,
   url: string,
-  body: unknown
+  body: unknown,
+  timeoutMs?: number
 ): Promise<unknown> {
   let response: ModelGatewayHttpResponse;
 
@@ -209,7 +215,8 @@ async function postJson(
         "content-type": "application/json",
         accept: "application/json"
       },
-      body: JSON.stringify(body)
+      body: JSON.stringify(body),
+      signal: timeoutMs ? AbortSignal.timeout(timeoutMs) : undefined
     });
   } catch (error) {
     throw new ModelGatewayError(`${providerName} request failed: ${errorMessage(error)}`);
@@ -416,4 +423,11 @@ function parseTemperature(value: string | undefined): number | undefined {
 
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : undefined;
+}
+
+function parseTimeoutMs(value: string | undefined): number | undefined {
+  if (!value) return undefined;
+
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
 }

@@ -40,6 +40,10 @@ pnpm typecheck
 pnpm check:boundaries
 pnpm test
 pnpm test:workflow
+pnpm check:model
 ```
 
 `pnpm check` runs the full local verification path.
+`pnpm check:model` verifies the configured local model runtime through the
+Model Gateway seam. On this workstation it auto-detects Ollama at
+`http://127.0.0.1:11434` and uses `gemma4:e4b`.

@@ -61,9 +61,46 @@ describe("Flashcard Concept, candidate Retrieval Facet, and Ratification", () =>
     expect(candidate).toMatchObject({
       conceptId: concept.id,
       expectedRecall: "Recall Bayes formula",
+      answerKey: {
+        expected: "Recall Bayes formula"
+      },
+      promptFormatPolicy: {
+        primary: "recall",
+        alternates: []
+      },
       sourceAnchorIds: [source.id],
       status: "candidate"
     });
+    expect(store.listScheduledRetrievalFacets(context.id)).toEqual([]);
+  });
+
+  it("blocks Ratification when Answer Key readiness is missing", () => {
+    const { store, context, source } = createStudySource();
+    const concept = store.createConcept({
+      studyContextId: context.id,
+      seed: "Bayes theorem"
+    });
+    const candidate = store.proposeRetrievalFacet({
+      conceptId: concept.id,
+      sourceAnchorIds: [source.id]
+    });
+
+    expect(candidate).toMatchObject({
+      expectedRecall: "",
+      answerKey: undefined,
+      status: "candidate"
+    });
+    expect(() =>
+      store.ratifyRetrievalFacet({
+        candidateId: candidate.id,
+        ratifiedAt
+      })
+    ).toThrowError(
+      expect.objectContaining({
+        name: "FlashcardRatificationError",
+        issues: [expect.objectContaining({ code: "answer_key_required" })]
+      })
+    );
     expect(store.listScheduledRetrievalFacets(context.id)).toEqual([]);
   });
 
@@ -88,6 +125,13 @@ describe("Flashcard Concept, candidate Retrieval Facet, and Ratification", () =>
       conceptId: concept.id,
       studyContextId: context.id,
       expectedRecall: "Recall Bayes formula",
+      answerKey: {
+        expected: "Recall Bayes formula"
+      },
+      promptFormatPolicy: {
+        primary: "recall",
+        alternates: []
+      },
       sourceAnchorIds: [source.id],
       schedulerState: {
         adapter: "fsrs",
@@ -103,6 +147,53 @@ describe("Flashcard Concept, candidate Retrieval Facet, and Ratification", () =>
       "RetrievalFacetProposed",
       "RetrievalFacetRatified"
     ]);
+  });
+
+  it("ratifies one Retrieval Facet with Recall, Cloze, and Choice formats while keeping one Scheduler state", () => {
+    const { store, context, source } = createStudySource();
+    const concept = store.createConcept({
+      studyContextId: context.id,
+      seed: "Bayes theorem"
+    });
+    const candidate = store.proposeRetrievalFacet({
+      conceptId: concept.id,
+      answerKey: {
+        expected: "Posterior is proportional to likelihood times prior.",
+        sourceAnchorIds: [source.id]
+      },
+      promptFormatPolicy: {
+        primary: "recall",
+        alternates: ["cloze", "choice"],
+        cloze: {
+          text: "Posterior is proportional to likelihood times prior.",
+          spans: [{ id: "posterior", start: 0, end: 9, answer: "Posterior" }]
+        },
+        choice: {
+          options: [
+            { id: "correct", text: "Likelihood times prior.", isCorrect: true },
+            {
+              id: "distractor",
+              text: "Prior only.",
+              isCorrect: false,
+              rationale: "This ignores how evidence changes belief."
+            }
+          ]
+        }
+      },
+      sourceAnchorIds: [source.id]
+    });
+
+    const facet = store.ratifyRetrievalFacet({
+      candidateId: candidate.id,
+      ratifiedAt
+    });
+
+    expect(facet.promptFormatPolicy).toMatchObject({
+      primary: "recall",
+      alternates: ["cloze", "choice"]
+    });
+    expect(store.listScheduledRetrievalFacets(context.id)).toHaveLength(1);
+    expect(store.listScheduledRetrievalFacets(context.id)[0]!.schedulerState.retrievalFacetId).toBe(facet.id);
   });
 
   it("rejects duplicate Ratification clearly", () => {

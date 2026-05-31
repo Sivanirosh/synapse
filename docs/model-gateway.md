@@ -65,7 +65,18 @@ Recommended local settings for this workstation right now:
 SYNAPSE_MODEL_RUNTIME=ollama
 SYNAPSE_MODEL_BASE_URL=http://127.0.0.1:11434
 SYNAPSE_MODEL=gemma4:e4b
+SYNAPSE_MODEL_TIMEOUT_MS=120000
 ```
+
+Run the local connection smoke check with:
+
+```bash
+pnpm check:model
+```
+
+On this workstation, the smoke check auto-detects Ollama at
+`http://127.0.0.1:11434` and selects the local `gemma4:e4b` model when the
+environment is not set.
 
 For llama.cpp, start a compatible local server, then point Synapse at it:
 

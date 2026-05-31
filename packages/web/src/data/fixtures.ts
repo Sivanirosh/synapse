@@ -1,7 +1,37 @@
 // Fixture-backed data client. This is the SEAM that the local HTTP client will
 // replace (plan Phase 1 / ADR-0022). The UI talks to `dataClient`; only this
 // file knows the data is in-memory. No persistence, no real scheduler.
-import type { Dashboard, ReviewCard, StudyContextSummary } from "./model";
+import type {
+  AnswerKey,
+  AuthoringCandidate,
+  AuthoringLanguagePolicy,
+  AuthoringRecipeProviderCapability,
+  AuthoringRunPreview,
+  AuthoringRunResult,
+  AuthoringSkillAsset,
+  ChatDockThread,
+  ChatTurnResponse,
+  ChoicePromptOption,
+  ClozePromptSpec,
+  DeterministicFeedback,
+  FeedbackJob,
+  FeedbackVerdict,
+  LearnerResponsePayload,
+  PromptInstance,
+  PromptInstanceBase,
+  PreviewAuthoringRunRequest,
+  StartAuthoringRunRequest
+} from "@synapse/contracts";
+import type {
+  AuthoringSourceItem,
+  AuthoringWorkspaceState,
+  ChatDockOpenResult,
+  Dashboard,
+  ReviewCard,
+  ReviewFollowUpLaunch,
+  StudyContextSummary
+} from "./model";
+import type { DataClient, FeedbackJobSnapshot, ReviewSessionView, VoiceTranscriptRouteResult } from "./types";
 
 const CONTEXTS: StudyContextSummary[] = [
   { id: "ctx-bayes", name: "Bayes revision", mode: "personal", studyLanguage: "EN", due: 5, facets: 48, retention: 0.86 },
@@ -26,6 +56,93 @@ const DASHBOARD: Dashboard = {
   ]
 };
 
+const AUTHORING_SOURCES: readonly AuthoringSourceItem[] = [
+  {
+    id: "src-prob-lecture-4",
+    studyContextId: "ctx-bayes",
+    title: "Lecture 4 - Conditional probability",
+    contentType: "text/markdown",
+    status: "normalized",
+    sourceLanguage: "en",
+    chunkCount: 1,
+    classification: "Authority Set",
+    updatedAt: "2026-05-31T12:00:00.000Z"
+  },
+  {
+    id: "src-prob-lecture-5",
+    studyContextId: "ctx-bayes",
+    title: "Lecture 5 - Independence",
+    contentType: "application/pdf",
+    status: "normalized",
+    sourceLanguage: "en",
+    chunkCount: 2,
+    classification: "Authority Set",
+    updatedAt: "2026-05-30T14:10:00.000Z"
+  },
+  {
+    id: "src-cfa-derivatives",
+    studyContextId: "ctx-cfa",
+    title: "CFA derivatives notes",
+    contentType: "text/csv",
+    status: "normalized",
+    sourceLanguage: "en",
+    chunkCount: 3,
+    classification: "Authority Set",
+    updatedAt: "2026-05-29T09:45:00.000Z"
+  }
+];
+
+const AUTHORING_SKILL_ASSETS: readonly AuthoringSkillAsset[] = [
+  {
+    id: "builtin.recall-from-source",
+    version: "2026-05-31.1",
+    promptKind: "recall",
+    title: "Recall from source",
+    description: "Generate direct written-answer prompts grounded in selected chunks.",
+    developerEditable: true
+  },
+  {
+    id: "builtin.cloze-from-source",
+    version: "2026-05-31.1",
+    promptKind: "cloze",
+    title: "Cloze from source",
+    description: "Generate fillable spans for exact formulas and definitions.",
+    developerEditable: true
+  },
+  {
+    id: "builtin.choice-from-source",
+    version: "2026-05-31.1",
+    promptKind: "choice",
+    title: "Choice from source",
+    description: "Generate MCQ candidates with grounded distractor rationales.",
+    developerEditable: true
+  }
+];
+
+const AUTHORING_PROVIDER_CAPABILITIES: readonly AuthoringRecipeProviderCapability[] = [
+  {
+    id: "native.synapse-authoring",
+    title: "Synapse native Authoring",
+    execution: "local",
+    supportedContentTypes: ["text/plain", "text/markdown"],
+    promptFormats: ["recall", "cloze", "choice"],
+    license: {
+      spdx: "MIT-compatible",
+      strongerCopyleft: false,
+      implementationRequired: true,
+      note: "Synapse-owned native pipeline."
+    },
+    availability: {
+      status: "available"
+    }
+  }
+];
+
+const DEFAULT_AUTHORING_LANGUAGE_POLICY: AuthoringLanguagePolicy = {
+  sourceLanguage: "en",
+  outputLanguage: "en"
+};
+
 const LADDER = (concept: string, hint: string, socratic: string, worked: string, answer: string): ReviewCard["scaffold"] => [
   { move: "hint", text: hint },
   { move: "socratic_question", text: socratic },
@@ -33,12 +150,267 @@ const LADDER = (concept: string, hint: string, socratic: string, worked: string,
   { move: "answer_reveal", text: `${answer} (${concept})` }
 ];
 
+const RENDERED_AT = "2026-05-31T12:00:00.000Z";
+
+function answerKey(expected: string, acceptedVariants: readonly string[] = []): AnswerKey {
+  return {
+    expected,
+    acceptedVariants,
+    rubric: ["Correct core relationship", "Uses the right probability objects", "Avoids unsupported extra claims"],
+    commonExclusions: ["Do not reward a formula with the likelihood and prior reversed."],
+    sourceAnchorIds: ["src-prob-lecture-4"]
+  };
+}
+
+function promptBase({
+  id,
+  promptKind,
+  facetId,
+  promptText,
+  expectedRecall,
+  answer
+}: {
+  readonly id: string;
+  readonly promptKind: PromptInstance["promptKind"];
+  readonly facetId: string;
+  readonly promptText: string;
+  readonly expectedRecall: string;
+  readonly answer: AnswerKey;
+}): PromptInstanceBase {
+  return {
+    id,
+    renderer: "deterministic",
+    promptKind,
+    retrievalFacetId: facetId,
+    studyContextId: "ctx-bayes",
+    promptText,
+    expectedRecall,
+    answerKey: answer,
+    references: {
+      retrievalFacetId: facetId,
+      candidateId: `${facetId}-candidate`,
+      conceptId: `${facetId}-concept`,
+      sourceAnchorIds: answer.sourceAnchorIds ?? []
+    },
+    scopeAnchor: {
+      kind: "retrieval-facet",
+      retrievalFacetId: facetId,
+      sourceAnchorIds: answer.sourceAnchorIds ?? []
+    },
+    renderedAt: RENDERED_AT
+  };
+}
+
+function recallPrompt({
+  id,
+  facetId,
+  promptText,
+  expectedRecall,
+  acceptedVariants = []
+}: {
+  readonly id: string;
+  readonly facetId: string;
+  readonly promptText: string;
+  readonly expectedRecall: string;
+  readonly acceptedVariants?: readonly string[];
+}): PromptInstance {
+  return {
+    ...promptBase({
+      id,
+      promptKind: "recall",
+      facetId,
+      promptText,
+      expectedRecall,
+      answer: answerKey(expectedRecall, acceptedVariants)
+    }),
+    promptKind: "recall"
+  };
+}
+
+function clozeSpec(text: string, targets: readonly { readonly id: string; readonly answer: string }[]): ClozePromptSpec {
+  let cursor = 0;
+  return {
+    text,
+    spans: targets.map((target) => {
+      const start = text.indexOf(target.answer, cursor);
+      if (start < 0) throw new Error(`Fixture cloze span not found: ${target.answer}`);
+      const end = start + target.answer.length;
+      cursor = end;
+      return { id: target.id, start, end, answer: target.answer };
+    })
+  };
+}
+
+function clozePrompt({
+  id,
+  facetId,
+  promptText,
+  expectedRecall,
+  cloze
+}: {
+  readonly id: string;
+  readonly facetId: string;
+  readonly promptText: string;
+  readonly expectedRecall: string;
+  readonly cloze: ClozePromptSpec;
+}): PromptInstance {
+  return {
+    ...promptBase({
+      id,
+      promptKind: "cloze",
+      facetId,
+      promptText,
+      expectedRecall,
+      answer: answerKey(expectedRecall)
+    }),
+    promptKind: "cloze",
+    cloze
+  };
+}
+
+function choicePrompt({
+  id,
+  facetId,
+  promptText,
+  expectedRecall,
+  choices
+}: {
+  readonly id: string;
+  readonly facetId: string;
+  readonly promptText: string;
+  readonly expectedRecall: string;
+  readonly choices: readonly ChoicePromptOption[];
+}): PromptInstance {
+  return {
+    ...promptBase({
+      id,
+      promptKind: "choice",
+      facetId,
+      promptText,
+      expectedRecall,
+      answer: answerKey(expectedRecall)
+    }),
+    promptKind: "choice",
+    choices
+  };
+}
+
+function deterministic(kind: DeterministicFeedback["kind"]): DeterministicFeedback {
+  if (kind === "accepted_answer_match") {
+    return {
+      kind,
+      correctness: "correct",
+      feedbackText: "Your answer matches an accepted answer key variant.",
+      suggestedMemoryOutcome: "Good"
+    };
+  }
+
+  return {
+    kind,
+    correctness: "unjudged",
+    feedbackText: "The deterministic checker cannot judge this response. Manual rating remains available."
+  };
+}
+
+function failedJob(id: string, promptInstance: PromptInstance): FeedbackJob {
+  return {
+    id: `${id}-job`,
+    sessionId: "session-fixture-review",
+    promptInstanceId: promptInstance.id,
+    learnerResponseId: `${id}-learner-response`,
+    retrievalFacetId: promptInstance.retrievalFacetId,
+    studyContextId: promptInstance.studyContextId,
+    status: "failed",
+    createdAt: RENDERED_AT,
+    updatedAt: RENDERED_AT,
+    failedAt: RENDERED_AT,
+    errorCode: "feedback_model_unavailable",
+    errorMessage: "Local llama.cpp feedback model is unavailable."
+  };
+}
+
+function verdict(id: string, promptInstance: PromptInstance, correctness: FeedbackVerdict["correctness"]): FeedbackVerdict {
+  return {
+    id: `${id}-verdict`,
+    jobId: `${id}-job`,
+    sessionId: "session-fixture-review",
+    promptInstanceId: promptInstance.id,
+    learnerResponseId: `${id}-learner-response`,
+    retrievalFacetId: promptInstance.retrievalFacetId,
+    studyContextId: promptInstance.studyContextId,
+    correctness,
+    missingPieces: correctness === "correct" ? [] : ["State the denominator condition explicitly."],
+    misconceptionTags: correctness === "incorrect" ? ["joint-vs-conditional"] : [],
+    sourceAnchorIds: promptInstance.scopeAnchor.sourceAnchorIds,
+    suggestedMemoryOutcome: correctness === "correct" ? "Good" : "Hard",
+    feedbackText:
+      correctness === "correct"
+        ? "The answer is complete and grounded in the expected source."
+        : "You have the right object, but the condition for the denominator needs to be made explicit.",
+    model: {
+      responseId: `${id}-local-response`,
+      model: "llama.cpp local fixture"
+    },
+    createdAt: RENDERED_AT
+  };
+}
+
+const BAYES_PROMPT = recallPrompt({
+  id: "pi-bayes-1",
+  facetId: "f-bayes-1",
+  promptText: "How does the posterior relate to the likelihood and the prior?",
+  expectedRecall: "The posterior is proportional to the likelihood times the prior: P(H|E) ∝ P(E|H)·P(H).",
+  acceptedVariants: ["Posterior ∝ likelihood × prior", "P(H|E) is proportional to P(E|H) times P(H)."]
+});
+
+const CONDITIONAL_PROMPT = clozePrompt({
+  id: "pi-cond-1",
+  facetId: "f-cond-1",
+  promptText: "Complete the conditional probability definition.",
+  expectedRecall: "P(A | B) = P(A ∩ B) / P(B), defined when P(B) > 0.",
+  cloze: clozeSpec("P(A | B) = P(A ∩ B) / P(B), defined when P(B) > 0.", [
+    { id: "joint", answer: "P(A ∩ B)" },
+    { id: "marginal", answer: "P(B)" },
+    { id: "condition", answer: "P(B) > 0" }
+  ])
+});
+
+const INDEPENDENCE_PROMPT = choicePrompt({
+  id: "pi-indep-1",
+  facetId: "f-indep-1",
+  promptText: "Which statement is the strongest definition of independence for events A and B?",
+  expectedRecall: "P(A ∩ B) = P(A)·P(B).",
+  choices: [
+    { id: "joint-product", text: "P(A ∩ B) = P(A)·P(B)", isCorrect: true, rationale: "The joint factors into the marginals." },
+    { id: "equal-events", text: "P(A) = P(B)", isCorrect: false, rationale: "Equal marginal probabilities do not imply independence." },
+    { id: "mutually-exclusive", text: "P(A ∩ B) = 0", isCorrect: false, rationale: "Mutual exclusivity is usually the opposite of independence unless an event is impossible." }
+  ]
+});
+
+const TOTAL_PROBABILITY_PROMPT = clozePrompt({
+  id: "pi-total-1",
+  facetId: "f-total-1",
+  promptText: "Complete the law of total probability over a partition.",
+  expectedRecall: "P(E) = Σ P(E | Hᵢ)·P(Hᵢ) over the partition.",
+  cloze: clozeSpec("P(E) = Σ P(E | Hᵢ)·P(Hᵢ) over the partition.", [
+    { id: "conditional", answer: "P(E | Hᵢ)" },
+    { id: "prior", answer: "P(Hᵢ)" }
+  ])
+});
+
+const PRIOR_PROMPT = recallPrompt({
+  id: "pi-prior-1",
+  facetId: "f-prior-1",
+  promptText: "What changes between a prior and a posterior, and what causes the change?",
+  expectedRecall: "The prior is belief before evidence; the posterior is belief after, updated by the likelihood of the observed evidence.",
+  acceptedVariants: ["Prior before evidence, posterior after evidence."]
+});
+
 const BAYES_QUEUE: ReviewCard[] = [
   {
     facetId: "f-bayes-1",
     concept: "Bayes' theorem",
-    promptText: "How does the posterior relate to the likelihood and the prior?",
-    expectedRecall: "The posterior is proportional to the likelihood times the prior: P(H|E) ∝ P(E|H)·P(H).",
+    promptInstance: BAYES_PROMPT,
     source: "Lecture 4 — Conditional probability",
     classification: "Authority Set",
     fsrs: { state: "Review", reps: 4, lapses: 1, stability: 12.3, difficulty: 5.2, due: "today" },
@@ -49,13 +421,17 @@ const BAYES_QUEUE: ReviewCard[] = [
       "P(H|E) = P(E|H)·P(H) / P(E). The denominator is constant across hypotheses, so it only rescales.",
       "Posterior ∝ likelihood × prior"
     ),
+    feedbackScenario: {
+      result: "failed",
+      deterministic: deterministic("not_available"),
+      job: failedJob("bayes", BAYES_PROMPT)
+    },
     intervals: { Again: "<10m", Hard: "3d", Good: "9d", Easy: "21d" }
   },
   {
     facetId: "f-cond-1",
     concept: "Conditional probability",
-    promptText: "Define P(A | B) in terms of joint and marginal probability.",
-    expectedRecall: "P(A | B) = P(A ∩ B) / P(B), defined when P(B) > 0.",
+    promptInstance: CONDITIONAL_PROMPT,
     source: "Lecture 4 — Conditional probability",
     classification: "Authority Set",
     fsrs: { state: "Review", reps: 6, lapses: 0, stability: 28.0, difficulty: 4.1, due: "today" },
@@ -66,13 +442,17 @@ const BAYES_QUEUE: ReviewCard[] = [
       "Restrict the sample space to B, then measure how much of B is also A.",
       "P(A | B) = P(A ∩ B) / P(B)"
     ),
+    feedbackScenario: {
+      result: "completed",
+      deterministic: deterministic("accepted_answer_match"),
+      verdict: verdict("conditional", CONDITIONAL_PROMPT, "correct")
+    },
     intervals: { Again: "<10m", Hard: "8d", Good: "24d", Easy: "55d" }
   },
   {
     facetId: "f-indep-1",
     concept: "Independence",
-    promptText: "When are two events A and B independent?",
-    expectedRecall: "When P(A ∩ B) = P(A)·P(B), equivalently P(A | B) = P(A).",
+    promptInstance: INDEPENDENCE_PROMPT,
     source: "Lecture 5 — Independence",
     classification: "Authority Set",
     fsrs: { state: "Learning", reps: 2, lapses: 1, stability: 3.4, difficulty: 6.7, due: "today" },
@@ -83,13 +463,17 @@ const BAYES_QUEUE: ReviewCard[] = [
       "Independence means the joint factors into the product of marginals.",
       "P(A ∩ B) = P(A)·P(B)"
     ),
+    feedbackScenario: {
+      result: "late",
+      deterministic: deterministic("not_available"),
+      verdict: verdict("independence", INDEPENDENCE_PROMPT, "partial")
+    },
     intervals: { Again: "<10m", Hard: "1d", Good: "3d", Easy: "6d" }
   },
   {
     facetId: "f-total-1",
     concept: "Law of total probability",
-    promptText: "How do you compute P(E) from a partition {H₁ … Hₙ}?",
-    expectedRecall: "P(E) = Σ P(E | Hᵢ)·P(Hᵢ) over the partition.",
+    promptInstance: TOTAL_PROBABILITY_PROMPT,
     source: "Lecture 5 — Independence",
     classification: "Authority Set",
     fsrs: { state: "Review", reps: 3, lapses: 0, stability: 9.1, difficulty: 5.0, due: "today" },
@@ -100,13 +484,17 @@ const BAYES_QUEUE: ReviewCard[] = [
       "Weight each conditional P(E | Hᵢ) by how likely that branch P(Hᵢ) is, then sum.",
       "P(E) = Σ P(E | Hᵢ)·P(Hᵢ)"
     ),
+    feedbackScenario: {
+      result: "completed",
+      deterministic: deterministic("accepted_answer_match"),
+      verdict: verdict("total", TOTAL_PROBABILITY_PROMPT, "correct")
+    },
     intervals: { Again: "<10m", Hard: "4d", Good: "11d", Easy: "26d" }
   },
   {
     facetId: "f-prior-1",
     concept: "Prior vs posterior",
-    promptText: "What changes between a prior and a posterior, and what causes the change?",
-    expectedRecall: "The prior is belief before evidence; the posterior is belief after, updated by the likelihood of the observed evidence.",
+    promptInstance: PRIOR_PROMPT,
     source: "Lecture 4 — Conditional probability",
     classification: "Learner Overlay",
     fsrs: { state: "New", reps: 0, lapses: 0, stability: null, difficulty: null, due: "today" },
@@ -117,6 +505,11 @@ const BAYES_QUEUE: ReviewCard[] = [
       "The likelihood reweights the prior in light of what was actually observed.",
       "Prior = pre-evidence belief; posterior = prior updated by the likelihood"
     ),
+    feedbackScenario: {
+      result: "failed",
+      deterministic: deterministic("not_available"),
+      job: failedJob("prior", PRIOR_PROMPT)
+    },
     intervals: { Again: "<10m", Hard: "10m", Good: "1d", Easy: "4d" }
   }
 ];
@@ -127,7 +520,354 @@ const QUEUES: Record<string, ReviewCard[]> = {
   "ctx-de": []
 };
 
-export const dataClient = {
+let latestAuthoringRun: AuthoringRunResult | undefined;
+
+function listAuthoringSources(studyContextId: string): readonly AuthoringSourceItem[] {
+  return AUTHORING_SOURCES.filter((source) => source.studyContextId === studyContextId);
+}
+
+function previewAuthoring(studyContextId: string, input: PreviewAuthoringRunRequest): AuthoringRunPreview {
+  const selectedSources = listAuthoringSources(studyContextId).filter((source) => input.sourceIds.includes(source.id));
+  const selectedSkills = AUTHORING_SKILL_ASSETS.filter((asset) => input.skillAssetIds.includes(asset.id));
+
+  if (!input.languagePolicy) {
+    throw new Error("Authoring language policy is required");
+  }
+
+  return {
+    studyContextId,
+    sourceIds: selectedSources.map((source) => source.id),
+    languagePolicy: input.languagePolicy,
+    skillAssets: selectedSkills,
+    sourceChunkCount: selectedSources.reduce((total, source) => total + source.chunkCount, 0)
+  };
+}
+
+function startAuthoring(studyContextId: string, input: StartAuthoringRunRequest): AuthoringRunResult {
+  const preview = previewAuthoring(studyContextId, input);
+  const candidates = createAuthoringCandidates(preview, input.requestedAt);
+  latestAuthoringRun = {
+    run: {
+      id: "authoring-run-bayes-1",
+      studyContextId,
+      sourceIds: preview.sourceIds,
+      languagePolicy: preview.languagePolicy,
+      skillAssetRefs: preview.skillAssets.map((asset) => ({ id: asset.id, version: asset.version })),
+      status: candidates.some((candidate) => candidate.status === "rejected") ? "completed_with_rejections" : "completed",
+      requestedAt: input.requestedAt,
+      completedAt: input.requestedAt,
+      modelResponseId: "local-authoring-fixture-1"
+    },
+    candidates,
+    createdConceptIds: candidates
+      .filter((candidate) => candidate.status === "queued_for_ratification")
+      .map((candidate) => `${candidate.id}-concept`)
+  };
+
+  return latestAuthoringRun;
+}
+
+function createAuthoringCandidates(preview: AuthoringRunPreview, createdAt: string): readonly AuthoringCandidate[] {
+  const sourceAnchorIds = preview.sourceIds.length > 0 ? [preview.sourceIds[0]!] : [];
+  const includes = (skillId: string) => preview.skillAssets.some((asset) => asset.id === skillId);
+  const candidates: AuthoringCandidate[] = [];
+
+  if (includes("builtin.recall-from-source")) {
+    candidates.push({
+      id: "auth-candidate-recall-1",
+      runId: "authoring-run-bayes-1",
+      status: "queued_for_ratification",
+      conceptLabel: "Bayes theorem",
+      expectedRecall: "The posterior is proportional to the likelihood times the prior.",
+      answerKey: {
+        expected: "The posterior is proportional to the likelihood times the prior.",
+        acceptedVariants: ["Posterior is proportional to likelihood times prior."],
+        rubric: ["Mentions posterior", "Mentions likelihood", "Mentions prior"],
+        sourceAnchorIds
+      },
+      promptFormatPolicy: {
+        primary: "recall",
+        alternates: ["cloze", "choice"],
+        cloze: {
+          text: "The posterior is proportional to the likelihood times the prior.",
+          spans: [{ id: "posterior", start: 4, end: 13, answer: "posterior" }]
+        },
+        choice: {
+          options: [
+            { id: "correct", text: "Posterior is proportional to likelihood times prior.", isCorrect: true, rationale: "Correct." },
+            { id: "reversed", text: "Prior is proportional to likelihood times posterior.", isCorrect: false, rationale: "This reverses the update direction." }
+          ]
+        }
+      },
+      sourceAnchorIds,
+      ratificationCandidateId: "facet-candidate-recall-1",
+      validationIssues: [],
+      createdAt
+    });
+  }
+
+  if (includes("builtin.cloze-from-source")) {
+    candidates.push({
+      id: "auth-candidate-cloze-1",
+      runId: "authoring-run-bayes-1",
+      status: "queued_for_ratification",
+      conceptLabel: "Evidence normalizer",
+      expectedRecall: "P(E) normalizes the posterior.",
+      answerKey: {
+        expected: "P(E) normalizes the posterior.",
+        rubric: ["Identifies P(E)", "Describes normalization"],
+        sourceAnchorIds
+      },
+      promptFormatPolicy: {
+        primary: "cloze",
+        alternates: ["recall"],
+        cloze: {
+          text: "P(E) normalizes the posterior.",
+          spans: [{ id: "normalizer", start: 0, end: 4, answer: "P(E)" }]
+        }
+      },
+      sourceAnchorIds,
+      ratificationCandidateId: "facet-candidate-cloze-1",
+      validationIssues: [],
+      createdAt
+    });
+  }
+
+  if (includes("builtin.choice-from-source")) {
+    candidates.push(
+      {
+        id: "auth-candidate-choice-1",
+        runId: "authoring-run-bayes-1",
+        status: "queued_for_ratification",
+        conceptLabel: "Bayes update",
+        expectedRecall: "Likelihood updates the prior into the posterior.",
+        answerKey: {
+          expected: "Likelihood updates the prior into the posterior.",
+          sourceAnchorIds
+        },
+        promptFormatPolicy: {
+          primary: "choice",
+          alternates: ["recall"],
+          choice: {
+            options: [
+              {
+                id: "a",
+                text: "Likelihood updates the prior into the posterior.",
+                isCorrect: true,
+                rationale: "Correct."
+              },
+              {
+                id: "b",
+                text: "The prior updates the likelihood.",
+                isCorrect: false,
+                rationale: "The likelihood is evidence under a hypothesis, not the updated belief."
+              }
+            ]
+          }
+        },
+        sourceAnchorIds,
+        ratificationCandidateId: "facet-candidate-choice-1",
+        validationIssues: [],
+        createdAt
+      },
+      {
+        id: "auth-candidate-choice-rejected",
+        runId: "authoring-run-bayes-1",
+        status: "rejected",
+        conceptLabel: "Invalid distractor",
+        expectedRecall: "Likelihood updates the prior.",
+        answerKey: {
+          expected: "Likelihood updates the prior.",
+          sourceAnchorIds
+        },
+        promptFormatPolicy: {
+          primary: "choice",
+          alternates: ["recall"],
+          choice: {
+            options: [
+              { id: "a", text: "Likelihood updates prior", isCorrect: true, rationale: "Correct." },
+              { id: "b", text: "Prior updates likelihood", isCorrect: false }
+            ]
+          }
+        },
+        sourceAnchorIds,
+        validationIssues: [
+          {
+            field: "promptFormatPolicy.choice.options[1].rationale",
+            code: "choice_distractor_rationale_required",
+            message: "Choice distractors require a rationale before Ratification."
+          }
+        ],
+        createdAt
+      }
+    );
+  }
+
+  return candidates;
+}
+
+function buildAuthoringWorkspace(studyContextId: string): AuthoringWorkspaceState {
+  return {
+    sources: listAuthoringSources(studyContextId),
+    skillAssets: AUTHORING_SKILL_ASSETS,
+    providerCapabilities: AUTHORING_PROVIDER_CAPABILITIES,
+    defaultLanguagePolicy: DEFAULT_AUTHORING_LANGUAGE_POLICY,
+    latestPreview: latestAuthoringRun
+      ? {
+          studyContextId,
+          sourceIds: latestAuthoringRun.run.sourceIds,
+          languagePolicy: latestAuthoringRun.run.languagePolicy,
+          skillAssets: AUTHORING_SKILL_ASSETS.filter((asset) =>
+            latestAuthoringRun!.run.skillAssetRefs.some((ref) => ref.id === asset.id)
+          ),
+          sourceChunkCount: listAuthoringSources(studyContextId)
+            .filter((source) => latestAuthoringRun!.run.sourceIds.includes(source.id))
+            .reduce((total, source) => total + source.chunkCount, 0)
+        }
+      : undefined,
+    latestRun: latestAuthoringRun,
+    candidates: latestAuthoringRun?.candidates ?? []
+  };
+}
+
+function contextThread(studyContextId: string, notice?: string): ChatDockOpenResult {
+  const context = CONTEXTS.find((item) => item.id === studyContextId);
+  return {
+    ok: true,
+    notice,
+    thread: {
+      id: `context_${studyContextId}`,
+      mode: "context_only",
+      studyContextId,
+      title: context ? `${context.name} chat` : "Study-context chat",
+      openedAt: RENDERED_AT
+    }
+  };
+}
+
+function learnerResponseForLaunch(card: ReviewCard, payload: LearnerResponsePayload) {
+  return {
+    id: `${card.facetId}-dock-response`,
+    sessionId: "session-fixture-review",
+    promptInstanceId: card.promptInstance.id,
+    retrievalFacetId: card.promptInstance.retrievalFacetId,
+    studyContextId: card.promptInstance.studyContextId,
+    payload,
+    submittedAt: RENDERED_AT
+  };
+}
+
+function reviewThread(input: ReviewFollowUpLaunch): ChatDockOpenResult {
+  if (!input.feedbackVerdictId || !input.learnerResponsePayload) {
+    return {
+      ok: false,
+      errorCode: "feedback_verdict_required",
+      notice: "Review follow-up needs a Feedback Verdict first. Opening context chat instead.",
+      thread: contextThread(input.studyContextId).thread
+    };
+  }
+
+  const card = (QUEUES[input.studyContextId] ?? []).find((item) => {
+    const scenario = item.feedbackScenario;
+    return scenario.result !== "failed" && scenario.verdict.id === input.feedbackVerdictId;
+  });
+
+  if (!card || card.feedbackScenario.result === "failed") {
+    return {
+      ok: false,
+      errorCode: "missing_review_anchor",
+      notice: "The Review follow-up anchor is stale. Opening context chat instead.",
+      thread: contextThread(input.studyContextId).thread
+    };
+  }
+
+  const verdict = card.feedbackScenario.verdict;
+  const learnerResponse = learnerResponseForLaunch(card, input.learnerResponsePayload);
+
+  return {
+    ok: true,
+    thread: {
+      id: `review_${input.sessionId}_${verdict.id}`,
+      mode: "review_follow_up",
+      studyContextId: input.studyContextId,
+      title: "Review follow-up",
+      openedAt: RENDERED_AT,
+      anchor: {
+        sessionId: input.sessionId,
+        promptInstance: card.promptInstance,
+        answerKey: card.promptInstance.answerKey,
+        learnerResponse,
+        feedbackVerdict: verdict,
+        sourceAnchorIds: verdict.sourceAnchorIds
+      }
+    }
+  };
+}
+
+function sendChatTurn(thread: ChatDockThread, userTurn: string): ChatTurnResponse {
+  const asksForCard = /\b(card|save|turn|make)\b/i.test(userTurn);
+  const reviewAnchor = thread.anchor;
+
+  return {
+    studyContextId: thread.studyContextId,
+    threadId: thread.id,
+    checkpointId: `${thread.id}_checkpoint`,
+    events: [
+      {
+        kind: "grounded-response",
+        text: reviewAnchor
+          ? `I am using the Prompt Instance, Answer Key, Learner Response, Feedback Verdict, and source anchors for this follow-up. ${reviewAnchor.feedbackVerdict.feedbackText}`
+          : "I can read this Study Context and help prepare proposals, but I cannot change your schedule directly."
+      },
+      ...(asksForCard
+        ? [
+            {
+              kind: "proposal" as const,
+              toolName: "retrievalFacet.propose",
+              mutationClass: "proposal" as const,
+              result: {
+                proposal: {
+                  title: "Possible Retrieval Facet",
+                  scheduled: false,
+                  requiresRatification: true
+                }
+              }
+            },
+            {
+              kind: "approval-request" as const,
+              approval: {
+                id: "approval_dock_fixture",
+                requiredFor: "ratification" as const,
+                toolCallId: "tool_dock_fixture",
+                toolName: "retrievalFacet.ratify",
+                proposedAction: "Send this candidate to Ratification, not directly to the Scheduler",
+                arguments: {
+                  candidateId: "pending-from-chat-dock"
+                }
+              }
+            }
+          ]
+        : [])
+    ]
+  };
+}
+
+export const fixtureDataClient: DataClient & {
+  readonly getDashboard: () => Dashboard;
+  readonly listContexts: () => readonly StudyContextSummary[];
+  readonly getContext: (id: string) => StudyContextSummary | undefined;
+  readonly getReviewQueue: (contextId: string) => readonly ReviewCard[];
+} = {
+  checkLocalModel() {
+    return {
+      status: "available",
+      checkedAt: RENDERED_AT,
+      latencyMs: 1,
+      model: "fixture-local-model",
+      finishReason: "stop",
+      responseText: "synapse-local-ok"
+    };
+  },
   getDashboard(): Dashboard {
     return DASHBOARD;
   },
@@ -137,9 +877,187 @@ export const dataClient = {
   getContext(id: string): StudyContextSummary | undefined {
     return CONTEXTS.find((c) => c.id === id);
   },
+  updateStudyContextLanguage(id: string, studyLanguage: string): StudyContextSummary {
+    const context = CONTEXTS.find((c) => c.id === id);
+    if (!context) throw new Error("Study Context not found");
+    return { ...context, studyLanguage: studyLanguage.toUpperCase() };
+  },
   getReviewQueue(contextId: string): readonly ReviewCard[] {
     return QUEUES[contextId] ?? [];
+  },
+  startReviewSession(contextId: string): ReviewSessionView {
+    const card = (QUEUES[contextId] ?? [])[0];
+    if (!card) throw new Error("No due Retrieval Facets exist for this Study Context");
+    return {
+      session: {
+        id: "session-fixture-review",
+        studyContextId: contextId,
+        promptInstanceId: card.promptInstance.id
+      },
+      card,
+      dueTotal: QUEUES[contextId]?.length ?? 0
+    };
+  },
+  submitLearnerResponse(sessionId: string, promptInstanceId: string, response: LearnerResponsePayload) {
+    const card = Object.values(QUEUES).flat().find((item) => item.promptInstance.id === promptInstanceId);
+    if (!card) throw new Error("Prompt Instance not found");
+    return {
+      id: `learner_response_${promptInstanceId}`,
+      sessionId,
+      promptInstanceId,
+      retrievalFacetId: card.facetId,
+      studyContextId: card.promptInstance.studyContextId,
+      payload: response,
+      submittedAt: RENDERED_AT
+    };
+  },
+  startFeedbackJob(sessionId: string, learnerResponseId: string) {
+    return {
+      id: `feedback_job_${learnerResponseId}`,
+      sessionId,
+      promptInstanceId: "fixture-prompt",
+      learnerResponseId,
+      retrievalFacetId: "fixture-facet",
+      studyContextId: "ctx-bayes",
+      status: "pending",
+      createdAt: RENDERED_AT,
+      updatedAt: RENDERED_AT
+    };
+  },
+  getFeedbackJob(jobId: string): FeedbackJobSnapshot {
+    const completed = BAYES_QUEUE.find((card) => card.feedbackScenario.result === "completed")!.feedbackScenario;
+    return {
+      feedbackJob: {
+        id: jobId,
+        sessionId: "session-fixture-review",
+        promptInstanceId: "fixture-prompt",
+        learnerResponseId: "learner_response_fixture",
+        retrievalFacetId: "fixture-facet",
+        studyContextId: "ctx-bayes",
+        status: "completed",
+        createdAt: RENDERED_AT,
+        updatedAt: RENDERED_AT,
+        completedAt: RENDERED_AT,
+        verdictId: completed.result === "completed" ? completed.verdict.id : undefined
+      },
+      verdict: completed.result === "completed" ? completed.verdict : undefined
+    };
+  },
+  submitMemoryOutcome() {
+    return { ok: true };
+  },
+  submitCalibrationOutcome() {
+    return { ok: true };
+  },
+  getAuthoringWorkspace(studyContextId: string): AuthoringWorkspaceState {
+    return buildAuthoringWorkspace(studyContextId);
+  },
+  addSourceToInbox(studyContextId: string, input: { readonly title?: string; readonly body: string; readonly contentType?: "text/plain" | "text/markdown" }): AuthoringSourceItem {
+    return {
+      id: `src-fixture-${input.body.length}`,
+      studyContextId,
+      title: input.title ?? "Pasted source",
+      contentType: input.contentType ?? "text/markdown",
+      status: "normalized",
+      sourceLanguage: "en",
+      chunkCount: 1,
+      classification: "Authority Set",
+      updatedAt: RENDERED_AT
+    };
+  },
+  listVersionedSkillAssets(): readonly AuthoringSkillAsset[] {
+    return AUTHORING_SKILL_ASSETS;
+  },
+  listAuthoringRecipeProviders(): readonly AuthoringRecipeProviderCapability[] {
+    return AUTHORING_PROVIDER_CAPABILITIES;
+  },
+  previewAuthoringRun(studyContextId: string, input: PreviewAuthoringRunRequest): AuthoringRunPreview {
+    return previewAuthoring(studyContextId, input);
+  },
+  startAuthoringRun(studyContextId: string, input: StartAuthoringRunRequest): AuthoringRunResult {
+    return startAuthoring(studyContextId, input);
+  },
+  sendAuthoringCandidateToRatification(candidateId: string): AuthoringCandidate {
+    const candidate = latestAuthoringRun?.candidates.find((item) => item.id === candidateId);
+
+    if (!candidate) {
+      throw new Error("Authoring candidate not found");
+    }
+
+    return candidate;
+  },
+  ratifyRetrievalFacet(candidateId: string) {
+    return { candidateId, scheduled: true };
+  },
+  openContextChatThread(studyContextId: string, notice?: string): ChatDockOpenResult {
+    return contextThread(studyContextId, notice);
+  },
+  startReviewFollowUpThread(input: ReviewFollowUpLaunch): ChatDockOpenResult {
+    return reviewThread(input);
+  },
+  sendChatDockTurn(thread: ChatDockThread, userTurn: string): ChatTurnResponse {
+    return sendChatTurn(thread, userTurn);
+  },
+  sendChatTurn(studyContextId: string, userTurn: string): ChatTurnResponse {
+    return sendChatTurn(contextThread(studyContextId).thread, userTurn);
+  },
+  getInsights(studyContextId: string) {
+    return {
+      statistics: {
+        studyContextId,
+        dueCount: 3,
+        reviewVolume: 2,
+        observedRetention: { remembered: 1, total: 2, rate: 0.5 },
+        calibrationRate: { calibrationOutcomes: 1, totalReviewOutcomes: 2, rate: 0.5 },
+        weakRetrievalFacets: [{ retrievalFacetId: "facet-bayes", reasons: ["recent lapse"] }]
+      },
+      openLearnerModel: {
+        studyContextId,
+        concepts: [
+          {
+            conceptId: "concept-bayes",
+            label: "Bayes theorem",
+            masteryScore: 0.62,
+            ratifiedFacetCount: 1,
+            evidenceTraceIds: {
+              memory: ["memory_1"],
+              calibration: [],
+              efficacy: [],
+              scopeConfidence: []
+            }
+          }
+        ]
+      },
+      semanticIndex: {
+        studyContextId,
+        status: "ready",
+        recordCount: 4,
+        lastSequence: 4,
+        rebuiltAt: RENDERED_AT
+      }
+    };
+  },
+  rebuildSemanticMemory(studyContextId: string) {
+    return { studyContextId, status: "ready" };
+  },
+  routeVoiceTranscript(input: {
+    readonly target: "review" | "chat";
+    readonly text: string;
+    readonly sessionId?: string;
+    readonly promptInstanceId?: string;
+    readonly threadId?: string;
+    readonly studyContextId?: string;
+  }): VoiceTranscriptRouteResult {
+    return {
+      status: "routed",
+      target: input.target,
+      transcriptId: "transcript_fixture",
+      sessionId: input.sessionId,
+      promptInstanceId: input.promptInstanceId,
+      threadId: input.threadId,
+      studyContextId: input.studyContextId
+    };
   }
 };
 
-export type DataClient = typeof dataClient;
+export const dataClient = fixtureDataClient;

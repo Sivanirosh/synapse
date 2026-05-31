@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import type { LocalModelHealthStatus } from "@synapse/contracts";
 import { translate, type InterfaceLocale, type ResolvedAppearanceMode } from "@synapse/ui-system";
 import { NAV, type Screen } from "../app/nav";
 import { Icon } from "./Icon";
@@ -9,8 +10,11 @@ export type ShellProps = {
   readonly locale: InterfaceLocale;
   readonly resolvedMode: ResolvedAppearanceMode;
   readonly onToggleMode: () => void;
+  readonly onOpenChatDock: () => void;
   readonly contextName: string;
   readonly due: number;
+  readonly localModel?: LocalModelHealthStatus | null;
+  readonly localModelChecking?: boolean;
   readonly children: ReactNode;
 };
 
@@ -47,7 +51,22 @@ export function Shell(props: ShellProps) {
           {props.due > 0 && (
             <span className="chip chip--accent num">{props.due} {translate("dueNow", props.locale)}</span>
           )}
+          <span
+            className={`chip ${props.localModel?.status === "available" ? "chip--accent" : ""}`}
+            aria-label="Local model status"
+            title={props.localModel?.errorMessage ?? props.localModel?.responseText ?? undefined}
+          >
+            {formatLocalModelStatus(props.localModel, props.localModelChecking)}
+          </span>
           <div className="row" style={{ marginLeft: "auto", gap: "var(--s2)" }}>
+            <button
+              type="button"
+              className="btn btn--ghost btn--sm"
+              aria-label="Open chat dock"
+              onClick={props.onOpenChatDock}
+            >
+              <Icon name="chat" size={18} />
+            </button>
             <button
               type="button"
               className="btn btn--ghost btn--sm"
@@ -76,4 +95,11 @@ export function Shell(props: ShellProps) {
       </nav>
     </div>
   );
+}
+
+function formatLocalModelStatus(model: LocalModelHealthStatus | null | undefined, checking: boolean | undefined): string {
+  if (checking && !model) return "Local model checking";
+  if (model?.status === "available") return `Local model live · ${model.model ?? "configured"}`;
+  if (model?.status === "unavailable") return "Local model offline";
+  return "Local model unknown";
 }

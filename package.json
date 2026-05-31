@@ -6,8 +6,10 @@
   "packageManager": "pnpm@11.3.0",
   "scripts": {
     "typecheck": "pnpm -r typecheck",
+    "dev:api": "node --experimental-transform-types scripts/start-local-api.mjs",
     "test": "vitest run",
     "test:workflow": "playwright test",
+    "check:model": "node scripts/check-local-model.mjs",
     "check:boundaries": "node scripts/check-boundaries.mjs",
     "check": "pnpm typecheck && pnpm check:boundaries && pnpm test && pnpm test:workflow"
   },

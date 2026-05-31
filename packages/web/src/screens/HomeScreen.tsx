@@ -1,16 +1,17 @@
 import { translate, type InterfaceLocale } from "@synapse/ui-system";
-import { dataClient } from "../data/fixtures";
 import { Icon } from "../components/Icon";
+import type { Dashboard } from "../data/model";
 
 export function HomeScreen({
+  dashboard,
   locale,
   onStartReview
 }: {
+  readonly dashboard: Dashboard;
   readonly locale: InterfaceLocale;
   readonly onStartReview: (contextId: string) => void;
 }) {
-  const dashboard = dataClient.getDashboard();
-  const primary = dataClient.getContext(dashboard.primaryContextId);
+  const primary = dashboard.contexts.find((context) => context.id === dashboard.primaryContextId);
 
   return (
     <div className="stack">

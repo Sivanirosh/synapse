@@ -1,10 +1,16 @@
 # Frontend redesign plan
 
-Status: proposed (2026-05-31). Companion to `PRODUCT.md`, `DESIGN.md`,
+Status: amended (2026-05-31). Companion to `PRODUCT.md`, `DESIGN.md`,
 `CONTEXT.md`, the roadmap, and `docs/LLM-wiki/`. This plan covers wiring the
 existing raw feature implementations into a redesigned, on-brand web frontend.
 It supersedes SYN-011's "thin web flow" and extends SYN-010 (ui-system),
 SYN-012 (chat), and SYN-013 (voice).
+
+Amendment: the user accepted the restrained product UI grammar but rejected the
+current warm graphite/ochre palette. Current frontend work should follow
+`docs/frontend-unsloth-alignment-audit.md` and roadmap slices SYN-014 through
+SYN-021: Review + Chat Dock first, then native Authoring. Palette changes must
+flow through semantic Appearance tokens rather than hard-coded screen styles.
 
 ## A. Ground truth (what exists today)
 
@@ -51,9 +57,15 @@ retention, calibration burden, efficacy-evidence counts, evidence trace ids).
    `@synapse/contracts` + `@synapse/ui-system` (enforced by
    `scripts/check-boundaries.mjs` and `tests/dependency-boundaries.test.ts`).
    Promote the wire DTOs into `@synapse/contracts`.
-3. **Tokens.** Re-skin `ui-system` to `DESIGN.md` (warm graphite + ochre) and
-   expand the token set (data-viz, elevation, motion, focus ring, spacing).
-4. **No screens.** The web app is a static gallery; real screens below.
+3. **Tokens.** Re-skin `ui-system` through semantic Appearance tokens. The old
+   warm graphite/ochre set is no longer final; palette replacement is allowed
+   as long as light/night, contrast, and token boundaries hold.
+4. **Review-first screens.** The web app has a fixture-backed review desk, but
+   it still lacks Recall/Cloze/Choice prompt rendering, written answer input,
+   Feedback jobs, Feedback Verdicts, and Chat Dock.
+5. **Authoring.** Source Inbox exists conceptually, but the native Authoring
+   pipeline, Authoring workspace, Ratification queue, and versioned question
+   skills need execution slices.
 
 ### Reference: sre-engine (the "something similar")
 
@@ -68,20 +80,24 @@ Wiki, Language tutoring, Curriculum authoring, Docs, legacy import.
 
 ### Guiding constraints
 
-`DESIGN.md` "Public Reading Room" (committed warm-graphite surface, single ochre
-lamp, neo-grotesque type, flat tonal depth, Responsive motion, reduced-motion
-honored); `PRODUCT.md` (the interface disappears during study; mobile-first;
-low-bandwidth; WCAG 2.2 AA; multilingual); foundation scope only; web import
-boundary (contracts + ui-system).
+`DESIGN.md` remains the restraint/accessibility reference, but the palette is
+reopened. Use the Unsloth Studio reference only as product/interaction grammar:
+compact app shell, clear status strip, dense calm controls, accessible chat
+dock, recipe cards, preview-before-run, validation states, editable rows, and
+run history. Do not copy Unsloth code, branding, exact palette, assets, or AGPL
+implementation. `PRODUCT.md` still governs: the interface disappears during
+study; mobile-first; low-bandwidth; WCAG 2.2 AA; multilingual. Web import
+boundary remains contracts + ui-system.
 
 ### Information architecture (Study-Context-centric)
 
-- **Home**: across Study Contexts. What's due, recent activity, "Study now" as
-  the primary ochre CTA, create/open a context.
+- **Home**: across Study Contexts. What's due, recent activity, primary study
+  action, create/open a context.
 - **Study Context workspace** (the domain's unit of nesting), sections:
-  **Sources** (Inbox + ingestion + provenance), **Concepts & Facets** (browse +
-  Copilot proposals + Ratification), **Review** (the loop), **Insights**
-  (Statistics + Open Learner Model), **Chat** (context-aware).
+  **Sources** (Inbox + ingestion + provenance), **Authoring** (native
+  source-to-question recipe runs + Ratification queue), **Concepts & Facets**
+  (browse + Ratification), **Review** (the loop), **Insights** (Statistics +
+  Open Learner Model), **Chat** (full tab) plus **Chat Dock** (always reachable).
 - **Settings** (global): Appearance (light/night/system), Interface locale,
   default Study language.
 - **Voice**: an affordance inside Review and Chat, not a nav destination.
@@ -93,14 +109,15 @@ boundary (contracts + ui-system).
 
 | Phase | Goal | Key work |
 |---|---|---|
-| 0 · Foundations | On-brand tokens + shareable types | Re-skin `ui-system` to `DESIGN.md`; expand tokens (data-viz, elevation, motion, focus ring, spacing); CSS-variable token bridge; promote API DTOs into `@synapse/contracts`. |
+| 0 · Foundations | Semantic tokens + shareable types | Expand `ui-system` tokens (data-viz, elevation, motion, focus ring, spacing); keep palette replaceable; CSS-variable token bridge; promote API DTOs into `@synapse/contracts`. |
 | 1 · Transport | Browser can call backend | Local Node HTTP server (Hono recommended) instantiating the file-backed store + deterministic AI adapters, exposing the 12 routes; typed `apiClient` in web; Vite dev proxy; health check. |
 | 2 · Shell + Home + Settings | App frame, disappearing UI | App shell, responsive nav, Appearance/locale/study-language wired to existing preference stores, Home with due/contexts, real empty/loading/error states. |
 | 3 · Capture loop | Sources -> proposals -> ratified facets | Source Inbox + ingestion result + provenance; Copilot proposals; Ratification gate; Concepts & Facets browse. |
-| 4 · Review loop (the heart) | Study that teaches | Review session, Prompt Instance, Memory (Again/Hard/Good/Easy) + 5 Calibration reasons, scaffolded tutor turn (hint -> Socratic -> worked example -> answer, withheld first), voice answer, FSRS due/interval feedback. |
+| 4 · Review loop (the heart) | Study that teaches | Review session, Recall/Cloze/Choice Prompt Instances, written Learner Response, async Feedback job, Feedback Verdict, Memory (Again/Hard/Good/Easy) + 5 Calibration reasons, scaffolded tutor turn, voice transcript as response, FSRS due/interval feedback. |
 | 5 · Insight | Quiet, inspectable mastery | Statistics + Open Learner Model with evidence trace; colorblind-safe data viz (hue + shape/label); never a hero-metric dashboard. |
-| 6 · Chat tab | Grounded, tool-governed | Grounded responses via Read tools, Proposal surfacing, pending Commit approval, Thread != Study memory, reuse of the Copilot pedagogy loop. |
-| 7 · Harden | Production-grade | WCAG 2.2 AA + keyboard + focus-visible, mobile pass, offline/low-bandwidth, reduced-motion, i18n expansion, refresh Playwright workflow, rerun `/impeccable document`. |
+| 6 · Chat tab + Dock | Grounded, tool-governed | Full Chat tab plus global Chat Dock, Review follow-up thread anchors, grounded responses via Read tools, Proposal surfacing, pending Commit approval, Thread != Study memory, reuse of the Copilot pedagogy loop. |
+| 7 · Authoring | Native source-to-question | Native Authoring pipeline, Versioned skill assets, Recall/Cloze/Choice candidate generation, Authoring language policy, Ratification queue, Authoring workspace with recipe-style interaction grammar. |
+| 8 · Harden | Production-grade | WCAG 2.2 AA + keyboard + focus-visible, mobile pass, offline/low-bandwidth, reduced-motion, i18n expansion, refresh Playwright workflow, rerun `/impeccable document`. |
 
 ### Decisions (recommended defaults)
 
@@ -108,8 +125,9 @@ boundary (contracts + ui-system).
    Fastify.
 2. **Data layer**: minimal typed fetch hooks (no TanStack Query) to honor the
    free/open/low-dep/offline-tolerant principle; revisit if caching grows.
-3. **First milestone**: live end-to-end **review loop** = Phases 0, 1, 2, 4
-   first; defer Capture/Insight/Chat polish so the heart works soonest.
+3. **First milestone**: live end-to-end **AI-native review loop** = SYN-014,
+   SYN-015, SYN-016, and SYN-017 first; defer Authoring workspace polish until
+   the review contracts can consume generated material correctly.
 
 ### Cross-cutting
 
@@ -118,6 +136,7 @@ boundary (contracts + ui-system).
 - Respect deferrals; do not build Exam/Graph/Wiki/Language/Curricula/Docs.
 - Ollama and real Whisper stay behind the Model Gateway / Voice seams; the
   redesign wires to deterministic adapters first.
-- A design prototype (via `/prototype`) explores UI directions before
-  committing screens; this plan governs what gets wired, the prototype governs
-  how it looks.
+- A throwaway design prototype explored UI directions before committing screens;
+  it resolved to the two-pane "Study Desk" (Variant B), now folded into
+  `packages/web/src/` (`app/`, `components/`, `screens/`) and removed. This plan
+  governs what gets wired; those screens govern how it looks.

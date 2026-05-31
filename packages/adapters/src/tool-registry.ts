@@ -11,6 +11,9 @@ import type {
   NormalizedSourceRecord,
   RetrievalFacet,
   RetrievalFacetCandidate,
+  QuerySemanticMemoryIndexInput,
+  SemanticMemoryIndexQueryResult,
+  SemanticMemoryRecordKind,
   SourceAuthorityEligibility,
   SourceClassification,
   Concept,
@@ -37,6 +40,7 @@ export type StudyMemoryReadToolStore = {
   readonly getAuthorityEligibility: (sourceId: string) => SourceAuthorityEligibility;
   readonly listScheduledRetrievalFacets: (studyContextId: string) => RetrievalFacet[];
   readonly getStudyContextStatistics: (input: GetStudyContextStatisticsInput) => StudyContextStatistics;
+  readonly querySemanticMemoryIndex: (input: QuerySemanticMemoryIndexInput) => SemanticMemoryIndexQueryResult;
 };
 
 export type StudyActionProposalToolStore = StudyMemoryReadToolStore & {
@@ -62,6 +66,7 @@ export function createStudyMemoryReadToolRegistry(store: StudyMemoryReadToolStor
     createStudyContextReadTool(store),
     createSourceContextReadTool(store),
     createRetrievalFacetsReadTool(store),
+    createSemanticMemoryQueryTool(store),
     createStatisticsReadTool(store)
   ]);
 }
@@ -71,6 +76,7 @@ export function createStudyActionProposalToolRegistry(store: StudyActionProposal
     createStudyContextReadTool(store),
     createSourceContextReadTool(store),
     createRetrievalFacetsReadTool(store),
+    createSemanticMemoryQueryTool(store),
     createStatisticsReadTool(store),
     createRetrievalFacetProposalTool(store)
   ]);
@@ -81,6 +87,7 @@ export function createStudyCommitToolRegistry(store: StudyCommitToolStore): Tool
     createStudyContextReadTool(store),
     createSourceContextReadTool(store),
     createRetrievalFacetsReadTool(store),
+    createSemanticMemoryQueryTool(store),
     createStatisticsReadTool(store),
     createRetrievalFacetProposalTool(store),
     createRetrievalFacetRatificationCommitTool(store)
@@ -147,6 +154,8 @@ function createRetrievalFacetsReadTool(store: StudyMemoryReadToolStore): ToolDef
           conceptId: facet.conceptId,
           studyContextId: facet.studyContextId,
           expectedRecall: facet.expectedRecall,
+          answerKey: facet.answerKey as unknown as AgentRuntimeJsonObject,
+          promptFormatPolicy: facet.promptFormatPolicy as unknown as AgentRuntimeJsonObject,
           sourceAnchorIds: [...facet.sourceAnchorIds],
           schedulerState: facet.schedulerState as unknown as AgentRuntimeJsonObject,
           ratifiedAt: facet.ratifiedAt
@@ -171,6 +180,26 @@ function createStatisticsReadTool(store: StudyMemoryReadToolStore): ToolDefiniti
           now,
           windowStart: readOptionalString(context.arguments.windowStart),
           windowEnd: readOptionalString(context.arguments.windowEnd)
+        }) as unknown as AgentRuntimeJsonObject
+      };
+    }
+  };
+}
+
+function createSemanticMemoryQueryTool(store: StudyMemoryReadToolStore): ToolDefinition {
+  return {
+    name: "semanticMemory.query",
+    description: "Read related source, answer, learner response, and feedback evidence from the rebuildable Semantic Memory Index.",
+    mutationClass: "read",
+    execute(context) {
+      const studyContextId = requireStudyContextId(context.scope);
+
+      return {
+        semanticMemory: store.querySemanticMemoryIndex({
+          studyContextId,
+          query: requireStringArgument(context.arguments.query, "query", "semanticMemory.query"),
+          filters: readSemanticMemoryFilters(context.arguments.filters),
+          limit: readOptionalNumber(context.arguments.limit)
         }) as unknown as AgentRuntimeJsonObject
       };
     }
@@ -359,6 +388,28 @@ function assertCandidateInScope({
   }
 }
 
+function readSemanticMemoryFilters(value: unknown): QuerySemanticMemoryIndexInput["filters"] | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+
+  const record = value as Record<string, unknown>;
+
+  return {
+    kinds: readOptionalStringArray(record.kinds) as readonly SemanticMemoryRecordKind[] | undefined,
+    sourceAnchorIds: readOptionalStringArray(record.sourceAnchorIds),
+    retrievalFacetId: readOptionalString(record.retrievalFacetId)
+  };
+}
+
+function readOptionalStringArray(value: unknown): readonly string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const strings = value.filter((item): item is string => typeof item === "string" && item.trim().length > 0);
+  return strings.length > 0 ? strings.map((item) => item.trim()) : undefined;
+}
+
+function readOptionalNumber(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined;
+}
+
 function readNow(context: ToolExecutionContext): string {
   const argumentNow = readOptionalString(context.arguments.now);
   const scopeNow = context.scope.now;
@@ -386,6 +437,8 @@ function mapCandidate(candidate: RetrievalFacetCandidate): AgentRuntimeJsonObjec
     conceptId: candidate.conceptId,
     studyContextId: candidate.studyContextId,
     expectedRecall: candidate.expectedRecall,
+    answerKey: (candidate.answerKey ?? null) as AgentRuntimeJsonObject | null,
+    promptFormatPolicy: candidate.promptFormatPolicy as unknown as AgentRuntimeJsonObject,
     sourceAnchorIds: [...candidate.sourceAnchorIds],
     status: candidate.status,
     createdAt: candidate.createdAt
@@ -399,6 +452,8 @@ function mapRetrievalFacet(facet: RetrievalFacet): AgentRuntimeJsonObject {
     conceptId: facet.conceptId,
     studyContextId: facet.studyContextId,
     expectedRecall: facet.expectedRecall,
+    answerKey: facet.answerKey as unknown as AgentRuntimeJsonObject,
+    promptFormatPolicy: facet.promptFormatPolicy as unknown as AgentRuntimeJsonObject,
     sourceAnchorIds: [...facet.sourceAnchorIds],
     schedulerState: facet.schedulerState as unknown as AgentRuntimeJsonObject,
     ratifiedAt: facet.ratifiedAt

@@ -13,7 +13,10 @@ const RULES = {
   providerSdkOnlyInAdapters: "provider-sdk-only-in-adapters",
   statisticsModelGateway: "statistics-does-not-import-model-gateway",
   langGraphOnlyInAdapters: "langgraph-only-in-adapters",
-  voiceTransportOnly: "voice-pipeline-transport-only"
+  voiceTransportOnly: "voice-pipeline-transport-only",
+  externalProviderImplementation: "external-authoring-provider-implementation-not-core",
+  strongerCopyleftSource: "stronger-copyleft-source-not-core",
+  requiredExternalProviderDependency: "external-authoring-provider-not-required-dependency"
 };
 
 export async function checkBoundaries(root = process.cwd()) {
@@ -23,9 +26,32 @@ export async function checkBoundaries(root = process.cwd()) {
 
   for (const file of files) {
     const relativeFile = normalizePath(path.relative(root, file));
-    const imports = extractImportSpecifiers(await readFile(file, "utf8"));
+    const source = await readFile(file, "utf8");
+    const imports = extractImportSpecifiers(source);
+
+    if (hasStrongerCopyleftMarker(source)) {
+      violations.push(
+        violation({
+          rule: RULES.strongerCopyleftSource,
+          file: relativeFile,
+          specifier: "source-license-marker",
+          message: "AGPL/GPL implementation markers are blocked from Synapse core source."
+        })
+      );
+    }
 
     for (const specifier of imports) {
+      if (isExternalAuthoringProviderImplementationSpecifier(specifier)) {
+        violations.push(
+          violation({
+            rule: RULES.externalProviderImplementation,
+            file: relativeFile,
+            specifier,
+            message: "External authoring provider implementation code must stay optional and out of core packages."
+          })
+        );
+      }
+
       if (
         relativeFile.startsWith("packages/domain/src/") &&
         importsSynapsePackage(specifier, ["@synapse/adapters", "@synapse/server", "@synapse/web"])
@@ -134,6 +160,27 @@ export async function checkBoundaries(root = process.cwd()) {
     }
   }
 
+  const packageManifests = await collectPackageManifests(packagesRoot);
+
+  for (const manifest of packageManifests) {
+    const relativeFile = normalizePath(path.relative(root, manifest));
+    const data = JSON.parse(await readFile(manifest, "utf8"));
+    const dependencies = data.dependencies ?? {};
+
+    for (const dependencyName of Object.keys(dependencies)) {
+      if (isExternalAuthoringProviderImplementationSpecifier(dependencyName)) {
+        violations.push(
+          violation({
+            rule: RULES.requiredExternalProviderDependency,
+            file: relativeFile,
+            specifier: dependencyName,
+            message: "External authoring providers must not be required package dependencies."
+          })
+        );
+      }
+    }
+  }
+
   return { violations };
 }
 
@@ -153,6 +200,31 @@ async function collectSourceFiles(directory) {
     }
 
     return files;
+  } catch (error) {
+    if (error && error.code === "ENOENT") {
+      return [];
+    }
+
+    throw error;
+  }
+}
+
+async function collectPackageManifests(directory) {
+  try {
+    const entries = await readdir(directory, { withFileTypes: true });
+    const manifests = [];
+
+    for (const entry of entries) {
+      const entryPath = path.join(directory, entry.name);
+
+      if (entry.isDirectory()) {
+        manifests.push(...(await collectPackageManifests(entryPath)));
+      } else if (entry.name === "package.json") {
+        manifests.push(entryPath);
+      }
+    }
+
+    return manifests;
   } catch (error) {
     if (error && error.code === "ENOENT") {
       return [];
@@ -199,6 +271,21 @@ function isLangGraphSpecifier(specifier) {
     specifier === "@langchain/langgraph" ||
     specifier.startsWith("@langchain/langgraph/")
   );
+}
+
+function isExternalAuthoringProviderImplementationSpecifier(specifier) {
+  const normalized = specifier.toLowerCase();
+
+  return (
+    normalized.includes("unsloth") ||
+    normalized.includes("vercel-labs/opensrc") ||
+    normalized.includes("@vercel/opensrc") ||
+    normalized.includes("opensrc")
+  );
+}
+
+function hasStrongerCopyleftMarker(source) {
+  return /\b(?:AGPL|Affero|GPL-3\.0|GPLv3)\b/i.test(source);
 }
 
 function isVoiceFile(relativeFile) {

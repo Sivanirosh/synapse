@@ -5,6 +5,13 @@ description: Free, open, local-first spaced-retrieval learning, built like a pub
 
 <!-- SEED: re-run /impeccable document once there's code, to extract real tokens (hex, fonts, components) and generate the .impeccable/design.json sidecar. Values below are direction, not final tokens. -->
 
+> 2026-05-31 update: the restrained product grammar remains valid, but the
+> warm graphite/ochre palette is no longer accepted as final. Treat the color
+> section as historical direction until a replacement semantic token palette is
+> chosen. Current frontend planning is governed by
+> `docs/frontend-unsloth-alignment-audit.md` and roadmap slices SYN-014 through
+> SYN-021.
+
 # Design System: Synapse
 
 ## Overview

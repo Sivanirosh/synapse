@@ -58,7 +58,8 @@ describe("Review Orchestrator route contracts", () => {
         activePromptContext: {
           sessionId,
           promptInstance: {
-            id: promptInstanceId
+            id: promptInstanceId,
+            promptKind: "recall"
           }
         }
       }

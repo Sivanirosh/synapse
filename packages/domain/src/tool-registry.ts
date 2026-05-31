@@ -1,4 +1,4 @@
-import type { AgentRuntimeJsonObject } from "./agent-runtime";
+import type { AgentRuntimeJsonObject } from "./agent-runtime.ts";
 
 export type ToolMutationClass = "read" | "proposal" | "commit";
 

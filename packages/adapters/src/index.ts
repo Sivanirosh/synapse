@@ -1,10 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-export * from "./agent-runtime";
-export * from "./learning-copilot";
-export * from "./model-gateway";
-export * from "./tool-registry";
-export * from "./voice";
+export * from "./agent-runtime.ts";
+export * from "./learning-copilot.ts";
+export * from "./model-gateway.ts";
+export * from "./tool-registry.ts";
+export * from "./voice.ts";
 import {
   createInitialSchedulerState,
   createReviewEvent,
@@ -14,8 +14,20 @@ import {
   renderDeterministicPromptInstance,
   schedule
 } from "@synapse/domain";
+import { ModelGatewayError, type ModelGateway } from "@synapse/domain/model-gateway";
 import type {
   ActivePromptContext,
+  AnswerKey,
+	  AuthoringCandidate,
+	  AuthoringLanguagePolicy,
+	  AuthoringRecipeProvider,
+	  AuthoringRecipeProviderCapability,
+	  AuthoringRecipeProviderInput,
+	  AuthoringRecipeProviderResult,
+	  AuthoringRun,
+  AuthoringRunPreview,
+  AuthoringSkillAsset,
+  AuthoringValidationIssue,
   CalibrationOutcomeResult,
   GetStudyContextStatisticsInput,
   JsonObject,
@@ -25,21 +37,37 @@ import type {
   Concept,
   CreateConceptInput,
   CreateStudyContextInput,
+  FeedbackJob,
+  FeedbackJobContext,
+  FeedbackVerdict,
   LearningEventInput,
   LearningEvidenceProjection,
+  LearnerResponse,
+  LearnerResponsePayload,
   NormalizeSourceInboxEntryInput,
   NormalizedSourceRecord,
+  MarkFeedbackJobFailedInput,
   MemoryOutcomeResult,
   OpenLearnerModel,
+  PromptFormat,
+  PromptFormatPolicy,
   PromoteSourceInput,
   PromptInstance,
   ProposeRetrievalFacetInput,
   ProjectionCheckpoint,
+  RecordFeedbackVerdictInput,
+  RebuildSemanticMemoryIndexInput,
+  PreviewAuthoringRunInput,
   RatifyRetrievalFacetInput,
   RetrievalFacet,
   RetrievalFacetCandidate,
   ReviewSession,
   ReviewSessionStartResult,
+  QuerySemanticMemoryIndexInput,
+  SemanticMemoryIndexQueryResult,
+  SemanticMemoryIndexRecord,
+  SemanticMemoryIndexStatus,
+  SemanticMemoryRecordKind,
   StudyContextStatistics,
   SubmitCalibrationOutcomeInput,
   StartReviewSessionInput,
@@ -55,6 +83,9 @@ import type {
   StudyContext,
   StudyContextMode,
   StoredLearningEvent,
+  StartFeedbackJobInput,
+  SubmitLearnerResponseInput,
+  SubmitLearnerResponseResult,
   UpdateStudyContextLanguageInput
 } from "@synapse/domain";
 
@@ -140,6 +171,42 @@ export class ReviewSessionError extends Error {
   }
 }
 
+export class FeedbackJobError extends Error {
+  constructor(readonly issues: readonly ValidationIssue[]) {
+    super("Feedback job request is invalid");
+    this.name = "FeedbackJobError";
+  }
+}
+
+export class SemanticMemoryIndexError extends Error {
+  constructor(readonly issues: readonly ValidationIssue[]) {
+    super("Semantic Memory Index request is invalid");
+    this.name = "SemanticMemoryIndexError";
+  }
+}
+
+export class AuthoringPipelineError extends Error {
+  constructor(readonly issues: readonly AuthoringValidationIssue[]) {
+    super("Authoring pipeline request is invalid");
+    this.name = "AuthoringPipelineError";
+  }
+}
+
+export type AuthoringRecipeProviderErrorCode =
+  | "provider_unavailable"
+  | "provider_license_blocked"
+  | "provider_output_invalid";
+
+export class AuthoringRecipeProviderError extends Error {
+  constructor(
+    readonly code: AuthoringRecipeProviderErrorCode,
+    readonly issues: readonly ValidationIssue[]
+  ) {
+    super("Authoring recipe provider request failed");
+    this.name = "AuthoringRecipeProviderError";
+  }
+}
+
 export type LearningEventFilter = {
   readonly studyContextId?: string;
   readonly aggregateId?: string;
@@ -197,6 +264,17 @@ export type ReviewOrchestratorStore = {
   readonly submitCalibrationOutcome: (input: SubmitCalibrationOutcomeInput) => CalibrationOutcomeResult;
 };
 
+export type FeedbackStore = {
+  readonly submitLearnerResponse: (input: SubmitLearnerResponseInput) => SubmitLearnerResponseResult;
+  readonly getLearnerResponse: (id: string) => LearnerResponse | undefined;
+  readonly startFeedbackJob: (input: StartFeedbackJobInput) => FeedbackJob;
+  readonly getFeedbackJob: (id: string) => FeedbackJob | undefined;
+  readonly getFeedbackVerdict: (id: string) => FeedbackVerdict | undefined;
+  readonly getFeedbackJobContext: (id: string) => FeedbackJobContext;
+  readonly recordFeedbackVerdict: (input: RecordFeedbackVerdictInput) => FeedbackJob;
+  readonly markFeedbackJobFailed: (input: MarkFeedbackJobFailedInput) => FeedbackJob;
+};
+
 export type StatisticsStore = {
   readonly getStudyContextStatistics: (input: GetStudyContextStatisticsInput) => StudyContextStatistics;
   readonly rebuildStatistics: (input: GetStudyContextStatisticsInput) => StudyContextStatistics;
@@ -204,13 +282,130 @@ export type StatisticsStore = {
   readonly rebuildOpenLearnerModel: (input: GetStudyContextStatisticsInput) => OpenLearnerModel;
 };
 
+export type SemanticMemoryIndexStore = {
+  readonly rebuildSemanticMemoryIndex: (input: RebuildSemanticMemoryIndexInput) => SemanticMemoryIndexStatus;
+  readonly querySemanticMemoryIndex: (input: QuerySemanticMemoryIndexInput) => SemanticMemoryIndexQueryResult;
+  readonly getSemanticIndexStatus: (studyContextId: string) => SemanticMemoryIndexStatus;
+  readonly deleteSemanticMemoryIndex: (studyContextId: string) => SemanticMemoryIndexStatus;
+};
+
+export type StartAuthoringRunInput = PreviewAuthoringRunInput & {
+  readonly modelGateway: ModelGateway;
+  readonly requestedAt: string;
+  readonly model?: string;
+};
+
+export type AuthoringRunResult = {
+  readonly run: AuthoringRun;
+  readonly candidates: readonly AuthoringCandidate[];
+  readonly createdConceptIds: readonly string[];
+};
+
+export type AuthoringStore = {
+  readonly listVersionedSkillAssets: () => AuthoringSkillAsset[];
+  readonly previewAuthoringRun: (input: PreviewAuthoringRunInput) => AuthoringRunPreview;
+  readonly startAuthoringRun: (input: StartAuthoringRunInput) => Promise<AuthoringRunResult>;
+  readonly getAuthoringRun: (runId: string) => AuthoringRun | undefined;
+  readonly listAuthoringCandidates: (runId: string) => AuthoringCandidate[];
+  readonly sendCandidateToRatification: (candidateId: string) => AuthoringCandidate;
+};
+
+export type AuthoringRecipeProviderPolicy = {
+  readonly allowCloudProviders?: boolean;
+  readonly blockStrongerCopyleft?: boolean;
+};
+
+export type NativeAuthoringRecipeProviderInput = {
+  readonly store: Pick<AuthoringStore, "startAuthoringRun">;
+  readonly modelGateway: ModelGateway;
+};
+
+export function createNativeAuthoringRecipeProvider(
+  input: NativeAuthoringRecipeProviderInput
+): AuthoringRecipeProvider {
+  return {
+    capability: nativeAuthoringRecipeProviderCapability(),
+    async generate(request: AuthoringRecipeProviderInput): Promise<AuthoringRecipeProviderResult> {
+      const result = await input.store.startAuthoringRun({
+        ...request,
+        modelGateway: input.modelGateway
+      });
+
+      return {
+        providerId: NATIVE_AUTHORING_PROVIDER_ID,
+        run: result.run,
+        candidates: result.candidates
+      };
+    }
+  };
+}
+
+export function listAuthoringRecipeProviderCapabilities(
+  providers: readonly AuthoringRecipeProvider[] = [],
+  policy: AuthoringRecipeProviderPolicy = {}
+): AuthoringRecipeProviderCapability[] {
+  return [nativeAuthoringRecipeProviderCapability(), ...providers.map((provider) => provider.capability)].map((capability) =>
+    applyAuthoringProviderPolicy(capability, policy)
+  );
+}
+
+export async function runAuthoringRecipeProvider(
+  provider: AuthoringRecipeProvider,
+  input: AuthoringRecipeProviderInput,
+  policy: AuthoringRecipeProviderPolicy = {}
+): Promise<AuthoringRecipeProviderResult> {
+  const capability = applyAuthoringProviderPolicy(provider.capability, policy);
+
+  if (capability.availability.status === "blocked_by_policy") {
+    throw new AuthoringRecipeProviderError("provider_license_blocked", [
+      {
+        field: "providerId",
+        code: "provider_license_blocked",
+        message: capability.availability.reason
+      }
+    ]);
+  }
+
+  if (capability.availability.status === "unavailable") {
+    throw new AuthoringRecipeProviderError("provider_unavailable", [
+      {
+        field: "providerId",
+        code: "provider_unavailable",
+        message: capability.availability.reason
+      }
+    ]);
+  }
+
+  const result = await provider.generate(input);
+
+  if (
+    result.providerId !== provider.capability.id ||
+    !result.run ||
+    !Array.isArray(result.candidates) ||
+    result.candidates.some((candidate) => !candidate.id || !candidate.runId)
+  ) {
+    throw new AuthoringRecipeProviderError("provider_output_invalid", [
+      {
+        field: "providerResult",
+        code: "provider_output_invalid",
+        message: "Authoring provider output did not match the provider contract"
+      }
+    ]);
+  }
+
+  return result;
+}
+
 export type SynapsePersistenceStore = LearningEvidenceStore &
   StudyContextStore &
   SourceInboxStore &
   ProvenanceLedgerStore &
   FlashcardStore &
   ReviewOrchestratorStore &
-  StatisticsStore;
+  FeedbackStore &
+  StatisticsStore &
+  SemanticMemoryIndexStore &
+  AuthoringStore;
 
 export function createInMemoryLearningEvidenceStore(): SynapsePersistenceStore {
   return createLearningEvidenceStore(":memory:");
@@ -220,6 +415,148 @@ export function createLearningEvidenceStore(location: string): SynapsePersistenc
   const database = new DatabaseSync(location);
   applyMigrations(database);
   return new SqliteLearningEvidenceStore(database);
+}
+
+export type RunFeedbackJobInput = {
+  readonly store: Pick<
+    FeedbackStore,
+    "getFeedbackJobContext" | "recordFeedbackVerdict" | "markFeedbackJobFailed"
+  >;
+  readonly modelGateway: ModelGateway;
+  readonly jobId: string;
+  readonly model?: string;
+  readonly requestedAt: string;
+};
+
+export async function runFeedbackJob(input: RunFeedbackJobInput): Promise<FeedbackJob> {
+  const context = input.store.getFeedbackJobContext(input.jobId);
+
+  try {
+    const response = await input.modelGateway.run({
+      model: input.model ?? "local-feedback-judge",
+      messages: [
+        {
+          role: "system",
+          content:
+            "Return JSON with correctness, missingPieces, misconceptionTags, sourceAnchorIds, suggestedMemoryOutcome, and feedbackText. Do not change scheduling."
+        },
+        {
+          role: "user",
+          content: JSON.stringify({
+            promptInstance: context.promptInstance,
+            answerKey: context.promptInstance.answerKey,
+            learnerResponse: context.learnerResponse.payload
+          })
+        }
+      ],
+      responseFormat: "json",
+      toolCallPolicy: "none",
+      metadata: {
+        studyContextId: context.job.studyContextId,
+        sessionId: context.job.sessionId,
+        promptInstanceId: context.job.promptInstanceId,
+        learnerResponseId: context.job.learnerResponseId,
+        retrievalFacetId: context.job.retrievalFacetId
+      }
+    });
+
+    return input.store.recordFeedbackVerdict({
+      jobId: input.jobId,
+      verdict: {
+        ...parseFeedbackVerdictModelOutput(response.text),
+        model: {
+          responseId: response.id,
+          model: response.model
+        },
+        createdAt: input.requestedAt
+      }
+    });
+  } catch (error) {
+    if (error instanceof ModelGatewayError) {
+      return input.store.markFeedbackJobFailed({
+        jobId: input.jobId,
+        failedAt: input.requestedAt,
+        errorCode: "feedback_model_unavailable",
+        errorMessage: error.message
+      });
+    }
+
+    if (error instanceof FeedbackJobError) {
+      return input.store.markFeedbackJobFailed({
+        jobId: input.jobId,
+        failedAt: input.requestedAt,
+        errorCode: "invalid_feedback_verdict",
+        errorMessage: error.issues.map((issue) => issue.message).join("; ")
+      });
+    }
+
+    throw error;
+  }
+}
+
+function parseFeedbackVerdictModelOutput(
+  text: string
+): Omit<RecordFeedbackVerdictInput["verdict"], "model"> {
+  let value: unknown;
+
+  try {
+    value = JSON.parse(text);
+  } catch {
+    throw new FeedbackJobError([
+      {
+        field: "modelResponse",
+        code: "invalid_feedback_verdict",
+        message: "Feedback model response must be valid JSON"
+      }
+    ]);
+  }
+
+  if (!isPlainJsonObject(value)) {
+    throw new FeedbackJobError([
+      {
+        field: "modelResponse",
+        code: "invalid_feedback_verdict",
+        message: "Feedback model response must be an object"
+      }
+    ]);
+  }
+
+  const correctness = value.correctness;
+  const feedbackText = typeof value.feedbackText === "string" ? value.feedbackText.trim() : "";
+
+  if (!["correct", "partial", "incorrect", "unjudgeable"].includes(correctness as string) || feedbackText.length === 0) {
+    throw new FeedbackJobError([
+      {
+        field: "modelResponse",
+        code: "invalid_feedback_verdict",
+        message: "Feedback model response does not match the Feedback Verdict schema"
+      }
+    ]);
+  }
+
+  const suggestedMemoryOutcome =
+    value.suggestedMemoryOutcome === undefined || value.suggestedMemoryOutcome === null
+      ? undefined
+      : value.suggestedMemoryOutcome;
+
+  if (suggestedMemoryOutcome !== undefined && !isMemoryRating(suggestedMemoryOutcome)) {
+    throw new FeedbackJobError([
+      {
+        field: "suggestedMemoryOutcome",
+        code: "invalid_feedback_verdict",
+        message: "Feedback model suggested Memory outcome is unsupported"
+      }
+    ]);
+  }
+
+  return {
+    correctness: correctness as "correct" | "partial" | "incorrect" | "unjudgeable",
+    missingPieces: normalizeStringArray(readUnknownArray(value.missingPieces)) ?? [],
+    misconceptionTags: normalizeStringArray(readUnknownArray(value.misconceptionTags)) ?? [],
+    sourceAnchorIds: normalizeStringArray(readUnknownArray(value.sourceAnchorIds)) ?? [],
+    suggestedMemoryOutcome: suggestedMemoryOutcome as "Again" | "Hard" | "Good" | "Easy" | undefined,
+    feedbackText
+  };
 }
 
 class SqliteLearningEvidenceStore implements SynapsePersistenceStore {
@@ -875,16 +1212,20 @@ class SqliteLearningEvidenceStore implements SynapsePersistenceStore {
             concept_id,
             study_context_id,
             expected_recall,
+            answer_key_json,
+            prompt_format_policy_json,
             source_anchor_ids_json,
             status,
             created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?)`
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
         .run(
           candidate.id,
           candidate.conceptId,
           candidate.studyContextId,
           candidate.expectedRecall,
+          serializeJsonOrNull(candidate.answerKey),
+          stableStringify(candidate.promptFormatPolicy as unknown as JsonObject),
           stableStringify(candidate.sourceAnchorIds),
           candidate.status,
           candidate.createdAt
@@ -898,6 +1239,8 @@ class SqliteLearningEvidenceStore implements SynapsePersistenceStore {
           candidateId: candidate.id,
           conceptId: candidate.conceptId,
           expectedRecall: candidate.expectedRecall,
+          answerKey: (candidate.answerKey ?? null) as JsonValue,
+          promptFormatPolicy: candidate.promptFormatPolicy as unknown as JsonObject,
           sourceAnchorIds: candidate.sourceAnchorIds
         }
       });
@@ -913,7 +1256,8 @@ class SqliteLearningEvidenceStore implements SynapsePersistenceStore {
   listFacetCandidates(conceptId: string): RetrievalFacetCandidate[] {
     const rows = this.database
       .prepare(
-        `SELECT id, concept_id, study_context_id, expected_recall, source_anchor_ids_json, status, created_at
+        `SELECT id, concept_id, study_context_id, expected_recall, answer_key_json,
+          prompt_format_policy_json, source_anchor_ids_json, status, created_at
         FROM facet_candidates
         WHERE concept_id = ?
         ORDER BY sequence ASC`
@@ -953,6 +1297,8 @@ class SqliteLearningEvidenceStore implements SynapsePersistenceStore {
       conceptId: candidate.conceptId,
       studyContextId: candidate.studyContextId,
       expectedRecall: candidate.expectedRecall,
+      answerKey: candidate.answerKey!,
+      promptFormatPolicy: candidate.promptFormatPolicy,
       sourceAnchorIds: candidate.sourceAnchorIds,
       schedulerState,
       ratifiedAt: new Date(input.ratifiedAt).toISOString()
@@ -969,9 +1315,11 @@ class SqliteLearningEvidenceStore implements SynapsePersistenceStore {
             concept_id,
             study_context_id,
             expected_recall,
+            answer_key_json,
+            prompt_format_policy_json,
             source_anchor_ids_json,
             ratified_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?)`
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
         .run(
           facet.id,
@@ -979,6 +1327,8 @@ class SqliteLearningEvidenceStore implements SynapsePersistenceStore {
           facet.conceptId,
           facet.studyContextId,
           facet.expectedRecall,
+          stableStringify(facet.answerKey as unknown as JsonObject),
+          stableStringify(facet.promptFormatPolicy as unknown as JsonObject),
           stableStringify(facet.sourceAnchorIds),
           facet.ratifiedAt
         );
@@ -1000,6 +1350,8 @@ class SqliteLearningEvidenceStore implements SynapsePersistenceStore {
           retrievalFacetId: facet.id,
           candidateId: facet.candidateId,
           conceptId: facet.conceptId,
+          answerKey: facet.answerKey as unknown as JsonObject,
+          promptFormatPolicy: facet.promptFormatPolicy as unknown as JsonObject,
           schedulerState: facet.schedulerState as unknown as JsonObject
         }
       });
@@ -1021,6 +1373,8 @@ class SqliteLearningEvidenceStore implements SynapsePersistenceStore {
           rf.concept_id,
           rf.study_context_id,
           rf.expected_recall,
+          rf.answer_key_json,
+          rf.prompt_format_policy_json,
           rf.source_anchor_ids_json,
           rf.ratified_at,
           fss.scheduler_state_json
@@ -1137,6 +1491,7 @@ class SqliteLearningEvidenceStore implements SynapsePersistenceStore {
           promptInstanceId: promptInstance.id,
           reviewSessionId: session.id,
           retrievalFacetId: promptInstance.retrievalFacetId,
+          promptKind: promptInstance.promptKind,
           references: promptInstance.references as unknown as JsonObject,
           scopeAnchor: promptInstance.scopeAnchor as unknown as JsonObject
         }
@@ -1163,8 +1518,9 @@ class SqliteLearningEvidenceStore implements SynapsePersistenceStore {
   getActivePromptContext(sessionId: string): ActivePromptContext {
     const session = this.getReviewSession(sessionId);
     const promptInstance = session ? this.getPromptInstance(session.promptInstanceId) : undefined;
+    const facet = session ? this.getRetrievalFacet(session.retrievalFacetId) : undefined;
 
-    if (!session || session.status !== "active" || !promptInstance) {
+    if (!session || session.status !== "active" || !promptInstance || !facet) {
       throw new ReviewSessionError([
         {
           field: "sessionId",
@@ -1180,6 +1536,8 @@ class SqliteLearningEvidenceStore implements SynapsePersistenceStore {
       retrievalFacetId: session.retrievalFacetId,
       promptInstance,
       expectedRecall: promptInstance.expectedRecall,
+      answerKey: promptInstance.answerKey,
+      promptFormatPolicy: facet.promptFormatPolicy,
       sourceAnchorIds: promptInstance.references.sourceAnchorIds
     };
   }
@@ -1362,6 +1720,434 @@ class SqliteLearningEvidenceStore implements SynapsePersistenceStore {
     };
   }
 
+  submitLearnerResponse(input: SubmitLearnerResponseInput): SubmitLearnerResponseResult {
+    const session = this.getReviewSession(input.sessionId);
+    const promptInstance = session ? this.getPromptInstance(session.promptInstanceId) : undefined;
+    const facet = session ? this.getRetrievalFacet(session.retrievalFacetId) : undefined;
+    const submittedAt = normalizeReviewDate(input.submittedAt, "submittedAt");
+
+    if (!session || session.status !== "active" || !promptInstance || !facet) {
+      throw new ReviewSessionError([
+        {
+          field: "sessionId",
+          code: "stale_or_missing",
+          message: "Review session is not active"
+        }
+      ]);
+    }
+
+    if (input.promptInstanceId !== session.promptInstanceId) {
+      throw new ReviewSessionError([
+        {
+          field: "promptInstanceId",
+          code: "mismatch",
+          message: "Learner Response Prompt Instance does not match the active session prompt"
+        }
+      ]);
+    }
+
+    if (this.getLearnerResponseByPromptInstance(input.promptInstanceId)) {
+      throw new ReviewSessionError([
+        {
+          field: "promptInstanceId",
+          code: "duplicate_response",
+          message: "Learner Response already exists for this Prompt Instance"
+        }
+      ]);
+    }
+
+    const payload = normalizeLearnerResponsePayload(input.response, promptInstance);
+    const learnerResponse: LearnerResponse = {
+      id: input.id ?? randomUUID(),
+      sessionId: session.id,
+      promptInstanceId: promptInstance.id,
+      retrievalFacetId: facet.id,
+      studyContextId: session.studyContextId,
+      payload,
+      submittedAt
+    };
+
+    if (!LEARNING_EVENT_ID_PATTERN.test(learnerResponse.id)) {
+      throw new ReviewSessionError([
+        {
+          field: "id",
+          code: "invalid",
+          message: "Learner Response id must be a UUID string"
+        }
+      ]);
+    }
+
+    const deterministicFeedback = computeDeterministicFeedback(promptInstance, payload);
+
+    this.database.exec("BEGIN IMMEDIATE");
+
+    try {
+      this.database
+        .prepare(
+          `INSERT INTO learner_responses (
+            id,
+            session_id,
+            prompt_instance_id,
+            retrieval_facet_id,
+            study_context_id,
+            payload_json,
+            submitted_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          learnerResponse.id,
+          learnerResponse.sessionId,
+          learnerResponse.promptInstanceId,
+          learnerResponse.retrievalFacetId,
+          learnerResponse.studyContextId,
+          stableStringify(learnerResponse.payload as unknown as JsonObject),
+          learnerResponse.submittedAt
+        );
+      this.appendLearningEvent({
+        type: "LearnerResponseRecorded",
+        category: "memory",
+        aggregateId: learnerResponse.id,
+        studyContextId: learnerResponse.studyContextId,
+        payload: {
+          learnerResponseId: learnerResponse.id,
+          reviewSessionId: learnerResponse.sessionId,
+          promptInstanceId: learnerResponse.promptInstanceId,
+          retrievalFacetId: learnerResponse.retrievalFacetId,
+          response: learnerResponse.payload as unknown as JsonObject,
+          deterministicFeedback: deterministicFeedback as unknown as JsonObject
+        },
+        occurredAt: learnerResponse.submittedAt
+      });
+      this.database.exec("COMMIT");
+    } catch (error) {
+      this.database.exec("ROLLBACK");
+      throw error;
+    }
+
+    return {
+      learnerResponse,
+      deterministicFeedback
+    };
+  }
+
+  getLearnerResponse(id: string): LearnerResponse | undefined {
+    const row = this.database
+      .prepare(
+        `SELECT id, session_id, prompt_instance_id, retrieval_facet_id, study_context_id, payload_json, submitted_at
+        FROM learner_responses
+        WHERE id = ?`
+      )
+      .get(id) as SqliteLearnerResponseRow | undefined;
+
+    return row ? mapLearnerResponseRow(row) : undefined;
+  }
+
+  startFeedbackJob(input: StartFeedbackJobInput): FeedbackJob {
+    const learnerResponse = this.getLearnerResponse(input.learnerResponseId);
+    const requestedAt = normalizeFeedbackDate(input.requestedAt, "requestedAt");
+
+    if (!learnerResponse || learnerResponse.sessionId !== input.sessionId) {
+      throw new FeedbackJobError([
+        {
+          field: "learnerResponseId",
+          code: "not_found",
+          message: "Learner Response does not exist for this Review session"
+        }
+      ]);
+    }
+
+    const job: FeedbackJob = {
+      id: input.id ?? randomUUID(),
+      sessionId: learnerResponse.sessionId,
+      promptInstanceId: learnerResponse.promptInstanceId,
+      learnerResponseId: learnerResponse.id,
+      retrievalFacetId: learnerResponse.retrievalFacetId,
+      studyContextId: learnerResponse.studyContextId,
+      status: "pending",
+      createdAt: requestedAt,
+      updatedAt: requestedAt
+    };
+
+    if (!LEARNING_EVENT_ID_PATTERN.test(job.id)) {
+      throw new FeedbackJobError([
+        {
+          field: "id",
+          code: "invalid",
+          message: "Feedback job id must be a UUID string"
+        }
+      ]);
+    }
+
+    this.database.exec("BEGIN IMMEDIATE");
+
+    try {
+      this.database
+        .prepare(
+          `INSERT INTO feedback_jobs (
+            id,
+            session_id,
+            prompt_instance_id,
+            learner_response_id,
+            retrieval_facet_id,
+            study_context_id,
+            status,
+            created_at,
+            updated_at,
+            completed_at,
+            failed_at,
+            error_code,
+            error_message,
+            verdict_id
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          job.id,
+          job.sessionId,
+          job.promptInstanceId,
+          job.learnerResponseId,
+          job.retrievalFacetId,
+          job.studyContextId,
+          job.status,
+          job.createdAt,
+          job.updatedAt,
+          null,
+          null,
+          null,
+          null,
+          null
+        );
+      this.appendLearningEvent({
+        type: "FeedbackJobStarted",
+        category: "efficacy",
+        aggregateId: job.id,
+        studyContextId: job.studyContextId,
+        payload: {
+          jobId: job.id,
+          learnerResponseId: job.learnerResponseId,
+          promptInstanceId: job.promptInstanceId,
+          retrievalFacetId: job.retrievalFacetId
+        },
+        occurredAt: job.createdAt
+      });
+      this.database.exec("COMMIT");
+    } catch (error) {
+      this.database.exec("ROLLBACK");
+      throw error;
+    }
+
+    return job;
+  }
+
+  getFeedbackJob(id: string): FeedbackJob | undefined {
+    const row = this.database
+      .prepare(
+        `SELECT id, session_id, prompt_instance_id, learner_response_id, retrieval_facet_id,
+          study_context_id, status, created_at, updated_at, completed_at, failed_at,
+          error_code, error_message, verdict_id
+        FROM feedback_jobs
+        WHERE id = ?`
+      )
+      .get(id) as SqliteFeedbackJobRow | undefined;
+
+    return row ? mapFeedbackJobRow(row) : undefined;
+  }
+
+  getFeedbackVerdict(id: string): FeedbackVerdict | undefined {
+    const row = this.database
+      .prepare(
+        `SELECT id, job_id, verdict_json, created_at
+        FROM feedback_verdicts
+        WHERE id = ?`
+      )
+      .get(id) as SqliteFeedbackVerdictRow | undefined;
+
+    return row ? mapFeedbackVerdictRow(row) : undefined;
+  }
+
+  getFeedbackJobContext(id: string): FeedbackJobContext {
+    const job = this.getFeedbackJob(id);
+    const learnerResponse = job ? this.getLearnerResponse(job.learnerResponseId) : undefined;
+    const promptInstance = job ? this.getPromptInstance(job.promptInstanceId) : undefined;
+
+    if (!job || !learnerResponse || !promptInstance) {
+      throw new FeedbackJobError([
+        {
+          field: "jobId",
+          code: "not_found",
+          message: "Feedback job context does not exist"
+        }
+      ]);
+    }
+
+    return {
+      job,
+      learnerResponse,
+      promptInstance
+    };
+  }
+
+  recordFeedbackVerdict(input: RecordFeedbackVerdictInput): FeedbackJob {
+    const context = this.getFeedbackJobContext(input.jobId);
+    const issues = validateFeedbackVerdictInput(input, context);
+
+    if (context.job.status !== "pending" && context.job.status !== "streaming") {
+      issues.push({
+        field: "jobId",
+        code: "feedback_job_stale",
+        message: "Feedback job is not pending"
+      });
+    }
+
+    if (issues.length > 0) {
+      throw new FeedbackJobError(issues);
+    }
+
+    const createdAt = input.verdict.createdAt
+      ? normalizeFeedbackDate(input.verdict.createdAt, "createdAt")
+      : new Date().toISOString();
+    const verdict = removeUndefinedObjectFields({
+      id: input.verdict.id ?? randomUUID(),
+      jobId: context.job.id,
+      sessionId: context.job.sessionId,
+      promptInstanceId: context.job.promptInstanceId,
+      learnerResponseId: context.job.learnerResponseId,
+      retrievalFacetId: context.job.retrievalFacetId,
+      studyContextId: context.job.studyContextId,
+      correctness: input.verdict.correctness,
+      missingPieces: normalizeStringArray(input.verdict.missingPieces) ?? [],
+      misconceptionTags: normalizeStringArray(input.verdict.misconceptionTags) ?? [],
+      sourceAnchorIds: normalizeStringArray(input.verdict.sourceAnchorIds) ?? [],
+      suggestedMemoryOutcome: input.verdict.suggestedMemoryOutcome,
+      feedbackText: input.verdict.feedbackText.trim(),
+      model: input.verdict.model,
+      createdAt
+    }) as FeedbackVerdict;
+
+    const completedJob: FeedbackJob = {
+      ...context.job,
+      status: "completed",
+      updatedAt: verdict.createdAt,
+      completedAt: verdict.createdAt,
+      verdictId: verdict.id
+    };
+
+    this.database.exec("BEGIN IMMEDIATE");
+
+    try {
+      this.database
+        .prepare(
+          `INSERT INTO feedback_verdicts (
+            id,
+            job_id,
+            verdict_json,
+            created_at
+          ) VALUES (?, ?, ?, ?)`
+        )
+        .run(verdict.id, verdict.jobId, stableStringify(verdict as unknown as JsonObject), verdict.createdAt);
+      this.database
+        .prepare(
+          `UPDATE feedback_jobs
+          SET status = 'completed',
+            updated_at = ?,
+            completed_at = ?,
+            failed_at = NULL,
+            error_code = NULL,
+            error_message = NULL,
+            verdict_id = ?
+          WHERE id = ?`
+        )
+        .run(completedJob.updatedAt, verdict.createdAt, verdict.id, completedJob.id);
+      this.appendLearningEvent({
+        type: "FeedbackVerdictRecorded",
+        category: "efficacy",
+        aggregateId: verdict.id,
+        studyContextId: verdict.studyContextId,
+        payload: {
+          ...feedbackVerdictPayload(verdict),
+          rawModelOutputStored: false
+        },
+        occurredAt: verdict.createdAt
+      });
+      this.database.exec("COMMIT");
+    } catch (error) {
+      this.database.exec("ROLLBACK");
+      throw error;
+    }
+
+    return completedJob;
+  }
+
+  markFeedbackJobFailed(input: MarkFeedbackJobFailedInput): FeedbackJob {
+    const job = this.getFeedbackJob(input.jobId);
+    const failedAt = normalizeFeedbackDate(input.failedAt, "failedAt");
+
+    if (!job) {
+      throw new FeedbackJobError([
+        {
+          field: "jobId",
+          code: "not_found",
+          message: "Feedback job does not exist"
+        }
+      ]);
+    }
+
+    if (job.status === "completed") {
+      throw new FeedbackJobError([
+        {
+          field: "jobId",
+          code: "feedback_job_stale",
+          message: "Completed Feedback jobs cannot be failed"
+        }
+      ]);
+    }
+
+    const failedJob: FeedbackJob = {
+      ...job,
+      status: "failed",
+      updatedAt: failedAt,
+      failedAt,
+      errorCode: input.errorCode,
+      errorMessage: input.errorMessage
+    };
+
+    this.database.exec("BEGIN IMMEDIATE");
+
+    try {
+      this.database
+        .prepare(
+          `UPDATE feedback_jobs
+          SET status = 'failed',
+            updated_at = ?,
+            failed_at = ?,
+            error_code = ?,
+            error_message = ?
+          WHERE id = ?`
+        )
+        .run(failedJob.updatedAt, failedAt, input.errorCode, input.errorMessage, failedJob.id);
+      this.appendLearningEvent({
+        type: "FeedbackJobFailed",
+        category: "efficacy",
+        aggregateId: failedJob.id,
+        studyContextId: failedJob.studyContextId,
+        payload: {
+          jobId: failedJob.id,
+          learnerResponseId: failedJob.learnerResponseId,
+          promptInstanceId: failedJob.promptInstanceId,
+          retrievalFacetId: failedJob.retrievalFacetId,
+          errorCode: failedJob.errorCode ?? "feedback_model_unavailable",
+          errorMessage: failedJob.errorMessage ?? ""
+        },
+        occurredAt: failedAt
+      });
+      this.database.exec("COMMIT");
+    } catch (error) {
+      this.database.exec("ROLLBACK");
+      throw error;
+    }
+
+    return failedJob;
+  }
+
   getStudyContextStatistics(input: GetStudyContextStatisticsInput): StudyContextStatistics {
     const now = normalizeReviewDate(input.now, "now");
     const windowStart = input.windowStart ? normalizeReviewDate(input.windowStart, "windowStart") : undefined;
@@ -1521,6 +2307,431 @@ class SqliteLearningEvidenceStore implements SynapsePersistenceStore {
     return this.getOpenLearnerModel(input);
   }
 
+  rebuildSemanticMemoryIndex(input: RebuildSemanticMemoryIndexInput): SemanticMemoryIndexStatus {
+    const context = this.getStudyContext(input.studyContextId);
+
+    if (!context) {
+      throw new SemanticMemoryIndexError([
+        {
+          field: "studyContextId",
+          code: "query_scope_denied",
+          message: "Study Context does not exist"
+        }
+      ]);
+    }
+
+    const rebuiltAt = input.rebuiltAt ? normalizeReviewDate(input.rebuiltAt, "rebuiltAt") : new Date().toISOString();
+    const records = buildSemanticMemoryIndexRecords({
+      store: this,
+      studyContextId: input.studyContextId,
+      createdAt: rebuiltAt
+    });
+    const lastSequence = latestLearningEventSequence(this.readLearningEvents({ studyContextId: input.studyContextId }));
+    const status: SemanticMemoryIndexStatus = {
+      studyContextId: input.studyContextId,
+      status: records.length === 0 ? "empty" : "ready",
+      version: "deterministic-hybrid-v1",
+      recordCount: records.length,
+      lastSequence,
+      rebuiltAt
+    };
+
+    this.database.exec("BEGIN IMMEDIATE");
+
+    try {
+      this.database
+        .prepare("DELETE FROM semantic_memory_index_records WHERE study_context_id = ?")
+        .run(input.studyContextId);
+      this.database
+        .prepare("DELETE FROM semantic_memory_index_status WHERE study_context_id = ?")
+        .run(input.studyContextId);
+
+      const insertRecord = this.database.prepare(
+        `INSERT INTO semantic_memory_index_records (
+          id,
+          study_context_id,
+          kind,
+          owner_id,
+          text,
+          source_anchor_ids_json,
+          retrieval_facet_id,
+          prompt_instance_id,
+          learner_response_id,
+          feedback_verdict_id,
+          event_sequence,
+          created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      );
+
+      for (const record of records) {
+        insertRecord.run(
+          record.id,
+          record.studyContextId,
+          record.kind,
+          record.ownerId,
+          record.text,
+          stableStringify(record.sourceAnchorIds),
+          record.retrievalFacetId ?? null,
+          record.promptInstanceId ?? null,
+          record.learnerResponseId ?? null,
+          record.feedbackVerdictId ?? null,
+          record.eventSequence ?? null,
+          record.createdAt
+        );
+      }
+
+      this.database
+        .prepare(
+          `INSERT INTO semantic_memory_index_status (
+            study_context_id,
+            status,
+            version,
+            record_count,
+            last_sequence,
+            rebuilt_at,
+            error_code,
+            error_message
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          status.studyContextId,
+          status.status,
+          status.version,
+          status.recordCount,
+          status.lastSequence,
+          status.rebuiltAt ?? null,
+          status.errorCode ?? null,
+          status.errorMessage ?? null
+        );
+
+      this.database.exec("COMMIT");
+    } catch (error) {
+      this.database.exec("ROLLBACK");
+      throw error;
+    }
+
+    return status;
+  }
+
+  querySemanticMemoryIndex(input: QuerySemanticMemoryIndexInput): SemanticMemoryIndexQueryResult {
+    this.validateSemanticMemoryQueryScope(input);
+    let status = this.getSemanticIndexStatus(input.studyContextId);
+
+    if (status.status === "missing" || status.status === "stale") {
+      status = this.rebuildSemanticMemoryIndex({
+        studyContextId: input.studyContextId
+      });
+    }
+
+    const queryTerms = tokenizeSemanticText(input.query);
+    const allowedKinds = new Set(input.filters?.kinds ?? []);
+    const allowedSourceAnchors = new Set(input.filters?.sourceAnchorIds ?? []);
+    const records = this.listSemanticMemoryIndexRecords(input.studyContextId)
+      .filter((record) => allowedKinds.size === 0 || allowedKinds.has(record.kind))
+      .filter((record) => !input.filters?.retrievalFacetId || record.retrievalFacetId === input.filters.retrievalFacetId)
+      .filter(
+        (record) =>
+          allowedSourceAnchors.size === 0 ||
+          record.sourceAnchorIds.some((sourceAnchorId) => allowedSourceAnchors.has(sourceAnchorId))
+      )
+      .map((record) => {
+        const matchedTerms = semanticMatchedTerms(queryTerms, record.text);
+        return {
+          record,
+          matchedTerms,
+          score: semanticScore(queryTerms, record.text, matchedTerms)
+        };
+      })
+      .filter((result) => result.score > 0 || queryTerms.length === 0)
+      .sort((left, right) => right.score - left.score || left.record.kind.localeCompare(right.record.kind))
+      .slice(0, input.limit ?? 10);
+
+    return {
+      status,
+      results: records
+    };
+  }
+
+  getSemanticIndexStatus(studyContextId: string): SemanticMemoryIndexStatus {
+    const row = this.database
+      .prepare(
+        `SELECT study_context_id, status, version, record_count, last_sequence, rebuilt_at, error_code, error_message
+        FROM semantic_memory_index_status
+        WHERE study_context_id = ?`
+      )
+      .get(studyContextId) as SqliteSemanticMemoryStatusRow | undefined;
+
+    if (!row) {
+      return {
+        studyContextId,
+        status: "missing",
+        version: "deterministic-hybrid-v1",
+        recordCount: 0,
+        lastSequence: 0
+      };
+    }
+
+    const status = mapSemanticMemoryStatusRow(row);
+    const latestSequence = latestLearningEventSequence(this.readLearningEvents({ studyContextId }));
+
+    if (latestSequence > status.lastSequence) {
+      return {
+        ...status,
+        status: "stale",
+        errorCode: "index_stale",
+        errorMessage: "Semantic Memory Index is behind canonical Learning evidence"
+      };
+    }
+
+    return status;
+  }
+
+  deleteSemanticMemoryIndex(studyContextId: string): SemanticMemoryIndexStatus {
+    this.database.exec("BEGIN IMMEDIATE");
+
+    try {
+      this.database.prepare("DELETE FROM semantic_memory_index_records WHERE study_context_id = ?").run(studyContextId);
+      this.database.prepare("DELETE FROM semantic_memory_index_status WHERE study_context_id = ?").run(studyContextId);
+      this.database.exec("COMMIT");
+    } catch (error) {
+      this.database.exec("ROLLBACK");
+      throw error;
+    }
+
+    return this.getSemanticIndexStatus(studyContextId);
+  }
+
+  private listSemanticMemoryIndexRecords(studyContextId: string): SemanticMemoryIndexRecord[] {
+    const rows = this.database
+      .prepare(
+        `SELECT id, study_context_id, kind, owner_id, text, source_anchor_ids_json,
+          retrieval_facet_id, prompt_instance_id, learner_response_id, feedback_verdict_id,
+          event_sequence, created_at
+        FROM semantic_memory_index_records
+        WHERE study_context_id = ?`
+      )
+      .all(studyContextId) as SqliteSemanticMemoryIndexRow[];
+
+    return rows.map(mapSemanticMemoryIndexRow);
+  }
+
+  private validateSemanticMemoryQueryScope(input: QuerySemanticMemoryIndexInput) {
+    const sourceAnchorIds = input.filters?.sourceAnchorIds ?? [];
+
+    if (sourceAnchorIds.length === 0) return;
+
+    const contextSourceIds = new Set(this.listNormalizedSources(input.studyContextId).map((source) => source.id));
+    const outside = sourceAnchorIds.filter((sourceAnchorId) => !contextSourceIds.has(sourceAnchorId));
+
+    if (outside.length > 0) {
+      throw new SemanticMemoryIndexError([
+        {
+          field: "filters.sourceAnchorIds",
+          code: "query_scope_denied",
+          message: "Semantic Memory query attempted to cross Study Context source scope"
+        }
+      ]);
+    }
+  }
+
+  listVersionedSkillAssets(): AuthoringSkillAsset[] {
+    return BUILTIN_AUTHORING_SKILL_ASSETS;
+  }
+
+  previewAuthoringRun(input: PreviewAuthoringRunInput): AuthoringRunPreview {
+    const issues = validateAuthoringRunRequest(this, input);
+
+    if (issues.length > 0) {
+      throw new AuthoringPipelineError(issues);
+    }
+
+    return {
+      studyContextId: input.studyContextId,
+      sourceIds: input.sourceIds,
+      languagePolicy: input.languagePolicy!,
+      skillAssets: resolveAuthoringSkillAssets(input.skillAssetIds),
+      sourceChunkCount: input.sourceIds.flatMap((sourceId) => this.listSourceChunks(sourceId)).length
+    };
+  }
+
+  async startAuthoringRun(input: StartAuthoringRunInput): Promise<AuthoringRunResult> {
+    const preview = this.previewAuthoringRun(input);
+    const requestedAt = normalizeReviewDate(input.requestedAt, "requestedAt");
+    const sourceText = input.sourceIds
+      .flatMap((sourceId) => this.listSourceChunks(sourceId).map((chunk) => chunk.text))
+      .join("\n\n");
+    const response = await input.modelGateway.run({
+      model: input.model ?? "local-authoring",
+      messages: [
+        {
+          role: "system",
+          content:
+            "Return JSON with candidates. Each candidate needs conceptLabel, expectedRecall, answerKey, promptFormatPolicy, and sourceAnchorIds. Generate recall, cloze, and choice when requested."
+        },
+        {
+          role: "user",
+          content: JSON.stringify({
+            sourceText,
+            languagePolicy: preview.languagePolicy,
+            skillAssets: preview.skillAssets.map((asset) => ({ id: asset.id, version: asset.version }))
+          })
+        }
+      ],
+      responseFormat: "json",
+      toolCallPolicy: "none",
+      metadata: {
+        studyContextId: input.studyContextId,
+        sourceIds: input.sourceIds
+      }
+    });
+    const parsedCandidates = parseAuthoringModelOutput(response.text);
+    const runId = randomUUID();
+    const createdConceptIds: string[] = [];
+    const candidates: AuthoringCandidate[] = [];
+
+    for (const parsed of parsedCandidates) {
+      const validationIssues = validateGeneratedAuthoringCandidate(parsed, input.sourceIds);
+
+      if (validationIssues.length > 0) {
+        candidates.push({
+          id: randomUUID(),
+          runId,
+          status: "rejected",
+          conceptLabel: parsed.conceptLabel ?? "",
+          expectedRecall: parsed.expectedRecall ?? "",
+          answerKey: parsed.answerKey,
+          promptFormatPolicy: parsed.promptFormatPolicy,
+          sourceAnchorIds: parsed.sourceAnchorIds ?? [],
+          validationIssues,
+          createdAt: requestedAt
+        });
+        continue;
+      }
+
+      const concept = this.createConcept({
+        studyContextId: input.studyContextId,
+        seed: parsed.conceptLabel!
+      });
+      const candidate = this.proposeRetrievalFacet({
+        conceptId: concept.id,
+        expectedRecall: parsed.expectedRecall!,
+        answerKey: parsed.answerKey,
+        promptFormatPolicy: parsed.promptFormatPolicy,
+        sourceAnchorIds: parsed.sourceAnchorIds!
+      });
+      createdConceptIds.push(concept.id);
+      candidates.push({
+        id: randomUUID(),
+        runId,
+        status: "queued_for_ratification",
+        conceptLabel: parsed.conceptLabel!,
+        expectedRecall: parsed.expectedRecall!,
+        answerKey: parsed.answerKey,
+        promptFormatPolicy: parsed.promptFormatPolicy,
+        sourceAnchorIds: parsed.sourceAnchorIds!,
+        ratificationCandidateId: candidate.id,
+        validationIssues: [],
+        createdAt: requestedAt
+      });
+    }
+
+    const run: AuthoringRun = {
+      id: runId,
+      studyContextId: input.studyContextId,
+      sourceIds: input.sourceIds,
+      languagePolicy: preview.languagePolicy,
+      skillAssetRefs: preview.skillAssets.map((asset) => ({ id: asset.id, version: asset.version })),
+      status: candidates.some((candidate) => candidate.status === "rejected") ? "completed_with_rejections" : "completed",
+      requestedAt,
+      completedAt: requestedAt,
+      modelResponseId: response.id
+    };
+
+    this.database.exec("BEGIN IMMEDIATE");
+
+    try {
+      this.database
+        .prepare(
+          `INSERT INTO authoring_runs (id, study_context_id, run_json, created_at)
+          VALUES (?, ?, ?, ?)`
+        )
+        .run(run.id, run.studyContextId, stableStringify(run as unknown as JsonObject), requestedAt);
+
+      const insertCandidate = this.database.prepare(
+        `INSERT INTO authoring_candidates (id, run_id, candidate_json, created_at)
+        VALUES (?, ?, ?, ?)`
+      );
+
+      for (const candidate of candidates) {
+        insertCandidate.run(
+          candidate.id,
+          candidate.runId,
+          stableStringify(candidate as unknown as JsonObject),
+          candidate.createdAt
+        );
+      }
+
+      this.appendLearningEvent({
+        type: "AuthoringRunCompleted",
+        category: "overlay",
+        aggregateId: run.id,
+        studyContextId: run.studyContextId,
+        payload: {
+          runId: run.id,
+          sourceIds: run.sourceIds,
+          skillAssetRefs: run.skillAssetRefs as unknown as JsonValue,
+          queuedCandidateIds: candidates
+            .filter((candidate) => candidate.status === "queued_for_ratification")
+            .map((candidate) => candidate.id),
+          rejectedCandidateIds: candidates.filter((candidate) => candidate.status === "rejected").map((candidate) => candidate.id)
+        },
+        occurredAt: requestedAt
+      });
+
+      this.database.exec("COMMIT");
+    } catch (error) {
+      this.database.exec("ROLLBACK");
+      throw error;
+    }
+
+    return { run, candidates, createdConceptIds };
+  }
+
+  getAuthoringRun(runId: string): AuthoringRun | undefined {
+    const row = this.database
+      .prepare("SELECT id, run_json FROM authoring_runs WHERE id = ?")
+      .get(runId) as SqliteAuthoringRunRow | undefined;
+
+    return row ? (JSON.parse(row.run_json) as AuthoringRun) : undefined;
+  }
+
+  listAuthoringCandidates(runId: string): AuthoringCandidate[] {
+    const rows = this.database
+      .prepare("SELECT id, run_id, candidate_json FROM authoring_candidates WHERE run_id = ?")
+      .all(runId) as SqliteAuthoringCandidateRow[];
+
+    return rows.map((row) => JSON.parse(row.candidate_json) as AuthoringCandidate);
+  }
+
+  sendCandidateToRatification(candidateId: string): AuthoringCandidate {
+    const row = this.database
+      .prepare("SELECT id, run_id, candidate_json FROM authoring_candidates WHERE id = ?")
+      .get(candidateId) as SqliteAuthoringCandidateRow | undefined;
+    const candidate = row ? (JSON.parse(row.candidate_json) as AuthoringCandidate) : undefined;
+
+    if (!candidate || candidate.status !== "queued_for_ratification") {
+      throw new AuthoringPipelineError([
+        {
+          field: "candidateId",
+          code: "ratification_queue_write_failed",
+          message: "Authoring candidate is not available for Ratification"
+        }
+      ]);
+    }
+
+    return candidate;
+  }
+
   private getSourceInboxEntry(id: string): SourceInboxEntry | undefined {
     const row = this.database
       .prepare(
@@ -1586,7 +2797,8 @@ class SqliteLearningEvidenceStore implements SynapsePersistenceStore {
   private getRetrievalFacetCandidate(id: string): RetrievalFacetCandidate | undefined {
     const row = this.database
       .prepare(
-        `SELECT id, concept_id, study_context_id, expected_recall, source_anchor_ids_json, status, created_at
+        `SELECT id, concept_id, study_context_id, expected_recall, answer_key_json,
+          prompt_format_policy_json, source_anchor_ids_json, status, created_at
         FROM facet_candidates
         WHERE id = ?`
       )
@@ -1604,6 +2816,8 @@ class SqliteLearningEvidenceStore implements SynapsePersistenceStore {
           rf.concept_id,
           rf.study_context_id,
           rf.expected_recall,
+          rf.answer_key_json,
+          rf.prompt_format_policy_json,
           rf.source_anchor_ids_json,
           rf.ratified_at,
           fss.scheduler_state_json
@@ -1625,6 +2839,8 @@ class SqliteLearningEvidenceStore implements SynapsePersistenceStore {
           rf.concept_id,
           rf.study_context_id,
           rf.expected_recall,
+          rf.answer_key_json,
+          rf.prompt_format_policy_json,
           rf.source_anchor_ids_json,
           rf.ratified_at,
           fss.scheduler_state_json
@@ -1659,6 +2875,18 @@ class SqliteLearningEvidenceStore implements SynapsePersistenceStore {
       .get(id) as SqlitePromptInstanceRow | undefined;
 
     return row ? mapPromptInstanceRow(row) : undefined;
+  }
+
+  private getLearnerResponseByPromptInstance(promptInstanceId: string): LearnerResponse | undefined {
+    const row = this.database
+      .prepare(
+        `SELECT id, session_id, prompt_instance_id, retrieval_facet_id, study_context_id, payload_json, submitted_at
+        FROM learner_responses
+        WHERE prompt_instance_id = ?`
+      )
+      .get(promptInstanceId) as SqliteLearnerResponseRow | undefined;
+
+    return row ? mapLearnerResponseRow(row) : undefined;
   }
 
   private insertSourceChunk(chunk: SourceChunk) {
@@ -1816,6 +3044,8 @@ type SqliteRetrievalFacetCandidateRow = {
   readonly concept_id: string;
   readonly study_context_id: string;
   readonly expected_recall: string;
+  readonly answer_key_json: string | null;
+  readonly prompt_format_policy_json: string | null;
   readonly source_anchor_ids_json: string;
   readonly status: RetrievalFacetCandidate["status"];
   readonly created_at: string;
@@ -1827,6 +3057,8 @@ type SqliteRetrievalFacetRow = {
   readonly concept_id: string;
   readonly study_context_id: string;
   readonly expected_recall: string;
+  readonly answer_key_json: string | null;
+  readonly prompt_format_policy_json: string | null;
   readonly source_anchor_ids_json: string;
   readonly ratified_at: string;
   readonly scheduler_state_json: string;
@@ -1849,6 +3081,77 @@ type SqlitePromptInstanceRow = {
   readonly study_context_id: string;
   readonly prompt_json: string;
   readonly rendered_at: string;
+};
+
+type SqliteLearnerResponseRow = {
+  readonly id: string;
+  readonly session_id: string;
+  readonly prompt_instance_id: string;
+  readonly retrieval_facet_id: string;
+  readonly study_context_id: string;
+  readonly payload_json: string;
+  readonly submitted_at: string;
+};
+
+type SqliteFeedbackJobRow = {
+  readonly id: string;
+  readonly session_id: string;
+  readonly prompt_instance_id: string;
+  readonly learner_response_id: string;
+  readonly retrieval_facet_id: string;
+  readonly study_context_id: string;
+  readonly status: FeedbackJob["status"];
+  readonly created_at: string;
+  readonly updated_at: string;
+  readonly completed_at: string | null;
+  readonly failed_at: string | null;
+  readonly error_code: string | null;
+  readonly error_message: string | null;
+  readonly verdict_id: string | null;
+};
+
+type SqliteFeedbackVerdictRow = {
+  readonly id: string;
+  readonly job_id: string;
+  readonly verdict_json: string;
+  readonly created_at: string;
+};
+
+type SqliteSemanticMemoryIndexRow = {
+  readonly id: string;
+  readonly study_context_id: string;
+  readonly kind: SemanticMemoryRecordKind;
+  readonly owner_id: string;
+  readonly text: string;
+  readonly source_anchor_ids_json: string;
+  readonly retrieval_facet_id: string | null;
+  readonly prompt_instance_id: string | null;
+  readonly learner_response_id: string | null;
+  readonly feedback_verdict_id: string | null;
+  readonly event_sequence: number | null;
+  readonly created_at: string;
+};
+
+type SqliteSemanticMemoryStatusRow = {
+  readonly study_context_id: string;
+  readonly status: SemanticMemoryIndexStatus["status"];
+  readonly version: SemanticMemoryIndexStatus["version"];
+  readonly record_count: number;
+  readonly last_sequence: number;
+  readonly rebuilt_at: string | null;
+  readonly error_code: string | null;
+  readonly error_message: string | null;
+};
+
+type SqliteAuthoringRunRow = {
+  readonly id: string;
+  readonly run_json: string;
+};
+
+type SqliteAuthoringCandidateRow = {
+  readonly id: string;
+  readonly run_id: string;
+  readonly candidate_json: string;
 };
 
 function applyMigrations(database: DatabaseSync) {
@@ -1978,6 +3281,8 @@ function applyMigrations(database: DatabaseSync) {
       concept_id TEXT NOT NULL REFERENCES concepts(id) ON DELETE CASCADE,
       study_context_id TEXT NOT NULL REFERENCES study_contexts(id) ON DELETE CASCADE,
       expected_recall TEXT NOT NULL,
+      answer_key_json TEXT,
+      prompt_format_policy_json TEXT,
       source_anchor_ids_json TEXT NOT NULL,
       status TEXT NOT NULL,
       created_at TEXT NOT NULL
@@ -1990,6 +3295,8 @@ function applyMigrations(database: DatabaseSync) {
       concept_id TEXT NOT NULL REFERENCES concepts(id) ON DELETE CASCADE,
       study_context_id TEXT NOT NULL REFERENCES study_contexts(id) ON DELETE CASCADE,
       expected_recall TEXT NOT NULL,
+      answer_key_json TEXT,
+      prompt_format_policy_json TEXT,
       source_anchor_ids_json TEXT NOT NULL,
       ratified_at TEXT NOT NULL
     );
@@ -2025,7 +3332,108 @@ function applyMigrations(database: DatabaseSync) {
 
     INSERT OR IGNORE INTO schema_migrations (version, applied_at)
     VALUES (8, datetime('now'));
+
+    CREATE TABLE IF NOT EXISTS learner_responses (
+      sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+      id TEXT NOT NULL UNIQUE,
+      session_id TEXT NOT NULL REFERENCES review_sessions(id) ON DELETE CASCADE,
+      prompt_instance_id TEXT NOT NULL UNIQUE REFERENCES prompt_instances(id) ON DELETE CASCADE,
+      retrieval_facet_id TEXT NOT NULL REFERENCES retrieval_facets(id) ON DELETE CASCADE,
+      study_context_id TEXT NOT NULL REFERENCES study_contexts(id) ON DELETE CASCADE,
+      payload_json TEXT NOT NULL,
+      submitted_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS feedback_jobs (
+      sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+      id TEXT NOT NULL UNIQUE,
+      session_id TEXT NOT NULL REFERENCES review_sessions(id) ON DELETE CASCADE,
+      prompt_instance_id TEXT NOT NULL REFERENCES prompt_instances(id) ON DELETE CASCADE,
+      learner_response_id TEXT NOT NULL REFERENCES learner_responses(id) ON DELETE CASCADE,
+      retrieval_facet_id TEXT NOT NULL REFERENCES retrieval_facets(id) ON DELETE CASCADE,
+      study_context_id TEXT NOT NULL REFERENCES study_contexts(id) ON DELETE CASCADE,
+      status TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      completed_at TEXT,
+      failed_at TEXT,
+      error_code TEXT,
+      error_message TEXT,
+      verdict_id TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS feedback_verdicts (
+      sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+      id TEXT NOT NULL UNIQUE,
+      job_id TEXT NOT NULL UNIQUE REFERENCES feedback_jobs(id) ON DELETE CASCADE,
+      verdict_json TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
+    INSERT OR IGNORE INTO schema_migrations (version, applied_at)
+    VALUES (9, datetime('now'));
+
+    CREATE TABLE IF NOT EXISTS semantic_memory_index_records (
+      id TEXT PRIMARY KEY,
+      study_context_id TEXT NOT NULL REFERENCES study_contexts(id) ON DELETE CASCADE,
+      kind TEXT NOT NULL,
+      owner_id TEXT NOT NULL,
+      text TEXT NOT NULL,
+      source_anchor_ids_json TEXT NOT NULL,
+      retrieval_facet_id TEXT,
+      prompt_instance_id TEXT,
+      learner_response_id TEXT,
+      feedback_verdict_id TEXT,
+      event_sequence INTEGER,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS semantic_memory_index_status (
+      study_context_id TEXT PRIMARY KEY REFERENCES study_contexts(id) ON DELETE CASCADE,
+      status TEXT NOT NULL,
+      version TEXT NOT NULL,
+      record_count INTEGER NOT NULL,
+      last_sequence INTEGER NOT NULL,
+      rebuilt_at TEXT,
+      error_code TEXT,
+      error_message TEXT
+    );
+
+    INSERT OR IGNORE INTO schema_migrations (version, applied_at)
+    VALUES (10, datetime('now'));
+
+    CREATE TABLE IF NOT EXISTS authoring_runs (
+      id TEXT PRIMARY KEY,
+      study_context_id TEXT NOT NULL REFERENCES study_contexts(id) ON DELETE CASCADE,
+      run_json TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS authoring_candidates (
+      id TEXT PRIMARY KEY,
+      run_id TEXT NOT NULL REFERENCES authoring_runs(id) ON DELETE CASCADE,
+      candidate_json TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
+    INSERT OR IGNORE INTO schema_migrations (version, applied_at)
+    VALUES (11, datetime('now'));
   `);
+
+  ensureColumn(database, "facet_candidates", "answer_key_json", "TEXT");
+  ensureColumn(database, "facet_candidates", "prompt_format_policy_json", "TEXT");
+  ensureColumn(database, "retrieval_facets", "answer_key_json", "TEXT");
+  ensureColumn(database, "retrieval_facets", "prompt_format_policy_json", "TEXT");
+}
+
+function ensureColumn(database: DatabaseSync, tableName: string, columnName: string, definition: string) {
+  const columns = database.prepare(`PRAGMA table_info(${tableName})`).all() as { readonly name: string }[];
+
+  if (columns.some((column) => column.name === columnName)) {
+    return;
+  }
+
+  database.exec(`ALTER TABLE ${tableName} ADD COLUMN ${columnName} ${definition}`);
 }
 
 function normalizeLearningEvent(input: LearningEventInput): NormalizedLearningEvent {
@@ -2397,7 +3805,9 @@ function normalizeRetrievalFacetCandidate(
 ): RetrievalFacetCandidate {
   const issues: ValidationIssue[] = [];
   const id = input.id ?? randomUUID();
-  const expectedRecall = typeof input.expectedRecall === "string" ? input.expectedRecall.trim() : "";
+  const answerKey = normalizeAnswerKey(input.answerKey, input.expectedRecall, input.sourceAnchorIds);
+  const expectedRecall = answerKey?.expected ?? "";
+  const promptFormatPolicy = normalizePromptFormatPolicy(input.promptFormatPolicy);
 
   if (!LEARNING_EVENT_ID_PATTERN.test(id)) {
     issues.push({
@@ -2415,13 +3825,7 @@ function normalizeRetrievalFacetCandidate(
     });
   }
 
-  if (expectedRecall.length === 0) {
-    issues.push({
-      field: "expectedRecall",
-      code: "required",
-      message: "Expected recall is required"
-    });
-  }
+  validatePromptFormatPolicyReadiness(promptFormatPolicy, answerKey, issues);
 
   if (issues.length > 0 || !concept) {
     throw new FlashcardRatificationError(issues);
@@ -2432,10 +3836,243 @@ function normalizeRetrievalFacetCandidate(
     conceptId: input.conceptId,
     studyContextId: concept.studyContextId,
     expectedRecall,
+    answerKey,
+    promptFormatPolicy,
     sourceAnchorIds: input.sourceAnchorIds,
     status: "candidate",
     createdAt: new Date().toISOString()
   };
+}
+
+function normalizeAnswerKey(
+  input: AnswerKey | undefined,
+  expectedRecall: string | undefined,
+  sourceAnchorIds: readonly string[]
+): AnswerKey | undefined {
+  const expected =
+    typeof input?.expected === "string" && input.expected.trim().length > 0
+      ? input.expected.trim()
+      : typeof expectedRecall === "string" && expectedRecall.trim().length > 0
+        ? expectedRecall.trim()
+        : "";
+
+  if (expected.length === 0) {
+    return undefined;
+  }
+
+  const answerKey: AnswerKey = {
+    expected,
+    acceptedVariants: normalizeStringArray(input?.acceptedVariants),
+    rubric: normalizeStringArray(input?.rubric),
+    commonExclusions: normalizeStringArray(input?.commonExclusions),
+    sourceAnchorIds: normalizeStringArray(input?.sourceAnchorIds) ?? [...sourceAnchorIds]
+  };
+
+  return removeUndefinedAnswerKeyFields(answerKey);
+}
+
+function normalizePromptFormatPolicy(input: PromptFormatPolicy | undefined): PromptFormatPolicy {
+  if (!input) {
+    return {
+      primary: "recall",
+      alternates: []
+    };
+  }
+
+  const primary = isPromptFormat(input.primary) ? input.primary : "recall";
+  const alternates = Array.isArray(input.alternates)
+    ? uniqueStrings(input.alternates.filter(isPromptFormat)).filter((format) => format !== primary)
+    : [];
+
+  return removeUndefinedPromptFormatPolicyFields({
+    primary,
+    alternates,
+    cloze: input.cloze,
+    choice: input.choice
+  });
+}
+
+function validatePromptFormatPolicyReadiness(
+  policy: PromptFormatPolicy,
+  answerKey: AnswerKey | undefined,
+  issues: ValidationIssue[]
+) {
+  const formats = uniqueStrings([policy.primary, ...policy.alternates]);
+
+  if (formats.length === 0 || !formats.every(isPromptFormat)) {
+    issues.push({
+      field: "promptFormatPolicy",
+      code: "unsupported_prompt_format",
+      message: "Prompt format policy must contain supported prompt formats"
+    });
+    return;
+  }
+
+  if (formats.includes("cloze") && answerKey) {
+    validateClozePolicy(policy.cloze, answerKey, issues);
+  }
+
+  if (formats.includes("choice")) {
+    validateChoicePolicy(policy.choice, issues);
+  }
+}
+
+function validateClozePolicy(spec: PromptFormatPolicy["cloze"], answerKey: AnswerKey, issues: ValidationIssue[]) {
+  if (!spec || typeof spec.text !== "string" || !Array.isArray(spec.spans) || spec.spans.length === 0) {
+    issues.push({
+      field: "promptFormatPolicy.cloze",
+      code: "invalid_cloze_span",
+      message: "Cloze prompt requires text and at least one span"
+    });
+    return;
+  }
+
+  const sortedSpans = [...spec.spans].sort((left, right) => left.start - right.start);
+
+  for (const [index, span] of sortedSpans.entries()) {
+    const invalidBounds =
+      typeof span.id !== "string" ||
+      span.id.trim().length === 0 ||
+      typeof span.answer !== "string" ||
+      span.answer.trim().length === 0 ||
+      !Number.isInteger(span.start) ||
+      !Number.isInteger(span.end) ||
+      span.start < 0 ||
+      span.end <= span.start ||
+      span.end > spec.text.length;
+    const overlapsPrevious = index > 0 && span.start < sortedSpans[index - 1]!.end;
+
+    if (invalidBounds || overlapsPrevious) {
+      issues.push({
+        field: `promptFormatPolicy.cloze.spans[${index}]`,
+        code: "invalid_cloze_span",
+        message: "Cloze span bounds are invalid"
+      });
+      continue;
+    }
+
+    const hiddenText = spec.text.slice(span.start, span.end).trim();
+
+    if (
+      hiddenText.toLocaleLowerCase() !== span.answer.trim().toLocaleLowerCase() ||
+      !isAnswerGroundedInAnswerKey(span.answer, answerKey)
+    ) {
+      issues.push({
+        field: `promptFormatPolicy.cloze.spans[${index}]`,
+        code: "invalid_cloze_span",
+        message: "Cloze span must match hidden text and be grounded in the Answer Key"
+      });
+    }
+  }
+}
+
+function validateChoicePolicy(spec: PromptFormatPolicy["choice"], issues: ValidationIssue[]) {
+  if (!spec || !Array.isArray(spec.options) || spec.options.length < 2) {
+    issues.push({
+      field: "promptFormatPolicy.choice",
+      code: "choice_prompt_requires_correct_option",
+      message: "Choice prompt requires at least two options"
+    });
+    return;
+  }
+
+  if (!spec.options.some((option) => option.isCorrect === true)) {
+    issues.push({
+      field: "promptFormatPolicy.choice.options",
+      code: "choice_prompt_requires_correct_option",
+      message: "Choice prompt requires one correct option"
+    });
+  }
+
+  spec.options.forEach((option, index) => {
+    const id = typeof option.id === "string" ? option.id.trim() : "";
+    const text = typeof option.text === "string" ? option.text.trim() : "";
+
+    if (id.length === 0 || text.length === 0 || typeof option.isCorrect !== "boolean") {
+      issues.push({
+        field: `promptFormatPolicy.choice.options[${index}]`,
+        code: "choice_prompt_requires_correct_option",
+        message: "Choice option is incomplete"
+      });
+    }
+
+    if (option.isCorrect === false && (typeof option.rationale !== "string" || option.rationale.trim().length === 0)) {
+      issues.push({
+        field: `promptFormatPolicy.choice.options[${index}].rationale`,
+        code: "choice_prompt_requires_distractor_rationales",
+        message: "Choice distractor rationale is required"
+      });
+    }
+  });
+}
+
+function parseAnswerKey(value: string | null, expectedRecall: string): AnswerKey | undefined {
+  if (value) {
+    return JSON.parse(value) as AnswerKey;
+  }
+
+  const expected = expectedRecall.trim();
+  return expected.length > 0 ? { expected } : undefined;
+}
+
+function parsePromptFormatPolicy(value: string | null): PromptFormatPolicy {
+  if (value) {
+    return normalizePromptFormatPolicy(JSON.parse(value) as PromptFormatPolicy);
+  }
+
+  return {
+    primary: "recall",
+    alternates: []
+  };
+}
+
+function serializeJsonOrNull(value: unknown): string | null {
+  return value === undefined ? null : stableStringify(value as JsonValue);
+}
+
+function removeUndefinedAnswerKeyFields(answerKey: AnswerKey): AnswerKey {
+  return Object.fromEntries(Object.entries(answerKey).filter(([, value]) => value !== undefined)) as AnswerKey;
+}
+
+function removeUndefinedPromptFormatPolicyFields(policy: PromptFormatPolicy): PromptFormatPolicy {
+  return Object.fromEntries(Object.entries(policy).filter(([, value]) => value !== undefined)) as PromptFormatPolicy;
+}
+
+function normalizeStringArray(values: readonly string[] | undefined): readonly string[] | undefined {
+  if (!Array.isArray(values)) {
+    return undefined;
+  }
+
+  const normalized = uniqueStrings(values.map((value) => (typeof value === "string" ? value.trim() : "")).filter(Boolean));
+  return normalized.length > 0 ? normalized : undefined;
+}
+
+function readUnknownArray(value: unknown): readonly string[] | undefined {
+  return Array.isArray(value) ? (value.filter((item) => typeof item === "string") as string[]) : undefined;
+}
+
+function removeUndefinedObjectFields<T extends Record<string, unknown>>(value: T): Partial<T> {
+  return Object.fromEntries(Object.entries(value).filter(([, nested]) => nested !== undefined)) as Partial<T>;
+}
+
+function uniqueStrings<T extends string>(values: readonly T[]): T[] {
+  return [...new Set(values)];
+}
+
+function isPromptFormat(value: unknown): value is PromptFormat {
+  return value === "recall" || value === "cloze" || value === "choice";
+}
+
+function isMemoryRating(value: unknown): value is "Again" | "Hard" | "Good" | "Easy" {
+  return value === "Again" || value === "Hard" || value === "Good" || value === "Easy";
+}
+
+function isAnswerGroundedInAnswerKey(answer: string, answerKey: AnswerKey): boolean {
+  const answerText = answer.trim().toLocaleLowerCase();
+  const answerKeyTexts = [answerKey.expected, ...(answerKey.acceptedVariants ?? [])].map((value) =>
+    value.toLocaleLowerCase()
+  );
+  return answerKeyTexts.some((value) => value.includes(answerText));
 }
 
 function validateRatificationInput(
@@ -2460,7 +4097,310 @@ function validateRatificationInput(
     });
   }
 
+  if (candidate && (!candidate.answerKey || candidate.answerKey.expected.trim().length === 0)) {
+    issues.push({
+      field: "answerKey",
+      code: "answer_key_required",
+      message: "Answer Key readiness is required before Ratification"
+    });
+  }
+
+  if (candidate) {
+    validatePromptFormatPolicyReadiness(candidate.promptFormatPolicy, candidate.answerKey, issues);
+  }
+
   return issues;
+}
+
+function normalizeLearnerResponsePayload(
+  payload: LearnerResponsePayload,
+  promptInstance: PromptInstance
+): LearnerResponsePayload {
+  switch (promptInstance.promptKind) {
+    case "recall":
+      if (payload.kind !== "text" && payload.kind !== "transcript") {
+        throw new ReviewSessionError([
+          {
+            field: "response.kind",
+            code: "unsupported_response_for_prompt",
+            message: "Recall prompts require text or transcript Learner Responses"
+          }
+        ]);
+      }
+
+      return normalizeTextLikeLearnerResponse(payload);
+    case "choice":
+      if (payload.kind !== "choice") {
+        throw new ReviewSessionError([
+          {
+            field: "response.kind",
+            code: "unsupported_response_for_prompt",
+            message: "Choice prompts require a selected option"
+          }
+        ]);
+      }
+
+      if (!promptInstance.choices.some((choice) => choice.id === payload.selectedOptionId)) {
+        throw new ReviewSessionError([
+          {
+            field: "response.selectedOptionId",
+            code: "unsupported_response_for_prompt",
+            message: "Selected option does not belong to the Prompt Instance"
+          }
+        ]);
+      }
+
+      return {
+        ...removeUndefinedObjectFields({
+          kind: "choice",
+          selectedOptionId: payload.selectedOptionId,
+          confidence: normalizeConfidence(payload.confidence)
+        })
+      } as LearnerResponsePayload;
+    case "cloze": {
+      if (payload.kind !== "cloze") {
+        throw new ReviewSessionError([
+          {
+            field: "response.kind",
+            code: "unsupported_response_for_prompt",
+            message: "Cloze prompts require span answers"
+          }
+        ]);
+      }
+
+      const answerBySpan = new Map(
+        payload.answers.map((answer) => [
+          typeof answer.spanId === "string" ? answer.spanId.trim() : "",
+          typeof answer.text === "string" ? answer.text.trim() : ""
+        ])
+      );
+      const answers = promptInstance.cloze.spans.map((span) => {
+        const text = answerBySpan.get(span.id) ?? "";
+
+        if (text.length === 0) {
+          throw new ReviewSessionError([
+            {
+              field: `response.answers.${span.id}`,
+              code: "response_required",
+              message: "Cloze span answer is required"
+            }
+          ]);
+        }
+
+        return {
+          spanId: span.id,
+          text
+        };
+      });
+
+      return {
+        ...removeUndefinedObjectFields({
+          kind: "cloze",
+          answers,
+          confidence: normalizeConfidence(payload.confidence)
+        })
+      } as LearnerResponsePayload;
+    }
+  }
+}
+
+function normalizeTextLikeLearnerResponse(
+  payload: Extract<LearnerResponsePayload, { readonly kind: "text" | "transcript" }>
+): LearnerResponsePayload {
+  const text = typeof payload.text === "string" ? payload.text.trim() : "";
+
+  if (text.length === 0) {
+    throw new ReviewSessionError([
+      {
+        field: "response.text",
+        code: "response_required",
+        message: "Learner Response text is required"
+      }
+    ]);
+  }
+
+  return {
+    ...removeUndefinedObjectFields({
+      kind: payload.kind,
+      text,
+      confidence: normalizeConfidence(payload.confidence)
+    })
+  } as LearnerResponsePayload;
+}
+
+function normalizeConfidence(value: unknown): number | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 1) {
+    throw new ReviewSessionError([
+      {
+        field: "response.confidence",
+        code: "invalid",
+        message: "Learner Response confidence must be between 0 and 1"
+      }
+    ]);
+  }
+
+  return value;
+}
+
+function computeDeterministicFeedback(
+  promptInstance: PromptInstance,
+  payload: LearnerResponsePayload
+): SubmitLearnerResponseResult["deterministicFeedback"] {
+  if (promptInstance.promptKind === "recall" && (payload.kind === "text" || payload.kind === "transcript")) {
+    const accepted = [promptInstance.answerKey.expected, ...(promptInstance.answerKey.acceptedVariants ?? [])].map(
+      normalizeAnswerText
+    );
+
+    if (accepted.includes(normalizeAnswerText(payload.text))) {
+      return {
+        kind: "accepted_answer_match",
+        correctness: "correct",
+        feedbackText: "Response matches an accepted Answer Key variant.",
+        suggestedMemoryOutcome: "Good"
+      };
+    }
+  }
+
+  if (promptInstance.promptKind === "choice" && payload.kind === "choice") {
+    const selected = promptInstance.choices.find((choice) => choice.id === payload.selectedOptionId);
+
+    if (selected?.isCorrect) {
+      return {
+        kind: "accepted_answer_match",
+        correctness: "correct",
+        feedbackText: "Selected option matches the Answer Key.",
+        suggestedMemoryOutcome: "Good"
+      };
+    }
+  }
+
+  if (promptInstance.promptKind === "cloze" && payload.kind === "cloze") {
+    const answerBySpan = new Map(payload.answers.map((answer) => [answer.spanId, normalizeAnswerText(answer.text)]));
+
+    if (promptInstance.cloze.spans.every((span) => answerBySpan.get(span.id) === normalizeAnswerText(span.answer))) {
+      return {
+        kind: "accepted_answer_match",
+        correctness: "correct",
+        feedbackText: "All Cloze spans match the Answer Key.",
+        suggestedMemoryOutcome: "Good"
+      };
+    }
+  }
+
+  return {
+    kind: "not_available",
+    correctness: "unjudged",
+    feedbackText: "Deterministic feedback is not available for this response."
+  };
+}
+
+function validateFeedbackVerdictInput(
+  input: RecordFeedbackVerdictInput,
+  context: FeedbackJobContext
+): ValidationIssue[] {
+  const issues: ValidationIssue[] = [];
+  const verdict = input.verdict;
+
+  if (!["correct", "partial", "incorrect", "unjudgeable"].includes(verdict.correctness)) {
+    issues.push({
+      field: "verdict.correctness",
+      code: "invalid_feedback_verdict",
+      message: "Feedback Verdict correctness is unsupported"
+    });
+  }
+
+  if (typeof verdict.feedbackText !== "string" || verdict.feedbackText.trim().length === 0) {
+    issues.push({
+      field: "verdict.feedbackText",
+      code: "invalid_feedback_verdict",
+      message: "Feedback Verdict feedbackText is required"
+    });
+  }
+
+  if (
+    !verdict.model ||
+    typeof verdict.model.responseId !== "string" ||
+    verdict.model.responseId.trim().length === 0 ||
+    typeof verdict.model.model !== "string" ||
+    verdict.model.model.trim().length === 0
+  ) {
+    issues.push({
+      field: "verdict.model",
+      code: "invalid_feedback_verdict",
+      message: "Feedback Verdict model metadata is required"
+    });
+  }
+
+  if (verdict.suggestedMemoryOutcome !== undefined && !isMemoryRating(verdict.suggestedMemoryOutcome)) {
+    issues.push({
+      field: "verdict.suggestedMemoryOutcome",
+      code: "invalid_feedback_verdict",
+      message: "Feedback Verdict suggested Memory outcome is unsupported"
+    });
+  }
+
+  const sourceAnchorIds = normalizeStringArray(verdict.sourceAnchorIds) ?? [];
+  const promptAnchors = new Set(context.promptInstance.references.sourceAnchorIds);
+
+  if (sourceAnchorIds.some((sourceAnchorId) => !promptAnchors.has(sourceAnchorId))) {
+    issues.push({
+      field: "verdict.sourceAnchorIds",
+      code: "invalid_feedback_verdict",
+      message: "Feedback Verdict source anchors must belong to the Prompt Instance"
+    });
+  }
+
+  return issues;
+}
+
+function feedbackVerdictPayload(verdict: FeedbackVerdict): JsonObject {
+  return {
+    verdictId: verdict.id,
+    jobId: verdict.jobId,
+    learnerResponseId: verdict.learnerResponseId,
+    reviewSessionId: verdict.sessionId,
+    promptInstanceId: verdict.promptInstanceId,
+    retrievalFacetId: verdict.retrievalFacetId,
+    correctness: verdict.correctness,
+    missingPieces: verdict.missingPieces,
+    misconceptionTags: verdict.misconceptionTags,
+    sourceAnchorIds: verdict.sourceAnchorIds,
+    suggestedMemoryOutcome: verdict.suggestedMemoryOutcome ?? null,
+    feedbackText: verdict.feedbackText,
+    model: verdict.model
+  };
+}
+
+function normalizeAnswerText(value: string): string {
+  return value.trim().replace(/\s+/g, " ").toLocaleLowerCase();
+}
+
+function normalizeFeedbackDate(value: unknown, field: string): string {
+  if (typeof value !== "string" || value.trim().length === 0) {
+    throw new FeedbackJobError([
+      {
+        field,
+        code: "required",
+        message: `${field} is required`
+      }
+    ]);
+  }
+
+  if (Number.isNaN(new Date(value).getTime())) {
+    throw new FeedbackJobError([
+      {
+        field,
+        code: "invalid",
+        message: `${field} must be a valid date`
+      }
+    ]);
+  }
+
+  return new Date(value).toISOString();
 }
 
 function normalizeReviewDate(value: unknown, field: string): string {
@@ -2672,11 +4612,15 @@ function mapConceptRow(row: SqliteConceptRow): Concept {
 }
 
 function mapRetrievalFacetCandidateRow(row: SqliteRetrievalFacetCandidateRow): RetrievalFacetCandidate {
+  const answerKey = parseAnswerKey(row.answer_key_json, row.expected_recall);
+
   return {
     id: row.id,
     conceptId: row.concept_id,
     studyContextId: row.study_context_id,
     expectedRecall: row.expected_recall,
+    answerKey,
+    promptFormatPolicy: parsePromptFormatPolicy(row.prompt_format_policy_json),
     sourceAnchorIds: JSON.parse(row.source_anchor_ids_json) as readonly string[],
     status: row.status,
     createdAt: row.created_at
@@ -2684,12 +4628,18 @@ function mapRetrievalFacetCandidateRow(row: SqliteRetrievalFacetCandidateRow): R
 }
 
 function mapRetrievalFacetRow(row: SqliteRetrievalFacetRow): RetrievalFacet {
+  const answerKey = parseAnswerKey(row.answer_key_json, row.expected_recall);
+
   return {
     id: row.id,
     candidateId: row.candidate_id,
     conceptId: row.concept_id,
     studyContextId: row.study_context_id,
     expectedRecall: row.expected_recall,
+    answerKey: answerKey ?? {
+      expected: row.expected_recall
+    },
+    promptFormatPolicy: parsePromptFormatPolicy(row.prompt_format_policy_json),
     sourceAnchorIds: JSON.parse(row.source_anchor_ids_json) as readonly string[],
     schedulerState: JSON.parse(row.scheduler_state_json) as RetrievalFacet["schedulerState"],
     ratifiedAt: row.ratified_at
@@ -2710,6 +4660,491 @@ function mapReviewSessionRow(row: SqliteReviewSessionRow): ReviewSession {
 
 function mapPromptInstanceRow(row: SqlitePromptInstanceRow): PromptInstance {
   return JSON.parse(row.prompt_json) as PromptInstance;
+}
+
+function mapLearnerResponseRow(row: SqliteLearnerResponseRow): LearnerResponse {
+  return {
+    id: row.id,
+    sessionId: row.session_id,
+    promptInstanceId: row.prompt_instance_id,
+    retrievalFacetId: row.retrieval_facet_id,
+    studyContextId: row.study_context_id,
+    payload: JSON.parse(row.payload_json) as LearnerResponsePayload,
+    submittedAt: row.submitted_at
+  };
+}
+
+function mapFeedbackJobRow(row: SqliteFeedbackJobRow): FeedbackJob {
+  return {
+    id: row.id,
+    sessionId: row.session_id,
+    promptInstanceId: row.prompt_instance_id,
+    learnerResponseId: row.learner_response_id,
+    retrievalFacetId: row.retrieval_facet_id,
+    studyContextId: row.study_context_id,
+    status: row.status,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    completedAt: row.completed_at ?? undefined,
+    failedAt: row.failed_at ?? undefined,
+    errorCode: row.error_code ?? undefined,
+    errorMessage: row.error_message ?? undefined,
+    verdictId: row.verdict_id ?? undefined
+  };
+}
+
+function mapFeedbackVerdictRow(row: SqliteFeedbackVerdictRow): FeedbackVerdict {
+  return JSON.parse(row.verdict_json) as FeedbackVerdict;
+}
+
+function mapSemanticMemoryIndexRow(row: SqliteSemanticMemoryIndexRow): SemanticMemoryIndexRecord {
+  return {
+    id: row.id,
+    studyContextId: row.study_context_id,
+    kind: row.kind,
+    ownerId: row.owner_id,
+    text: row.text,
+    sourceAnchorIds: JSON.parse(row.source_anchor_ids_json) as readonly string[],
+    retrievalFacetId: row.retrieval_facet_id ?? undefined,
+    promptInstanceId: row.prompt_instance_id ?? undefined,
+    learnerResponseId: row.learner_response_id ?? undefined,
+    feedbackVerdictId: row.feedback_verdict_id ?? undefined,
+    eventSequence: row.event_sequence ?? undefined,
+    createdAt: row.created_at
+  };
+}
+
+function mapSemanticMemoryStatusRow(row: SqliteSemanticMemoryStatusRow): SemanticMemoryIndexStatus {
+  return {
+    studyContextId: row.study_context_id,
+    status: row.status,
+    version: row.version,
+    recordCount: row.record_count,
+    lastSequence: row.last_sequence,
+    rebuiltAt: row.rebuilt_at ?? undefined,
+    errorCode: (row.error_code as SemanticMemoryIndexStatus["errorCode"] | null) ?? undefined,
+    errorMessage: row.error_message ?? undefined
+  };
+}
+
+function buildSemanticMemoryIndexRecords({
+  store,
+  studyContextId,
+  createdAt
+}: {
+  readonly store: SynapsePersistenceStore;
+  readonly studyContextId: string;
+  readonly createdAt: string;
+}): SemanticMemoryIndexRecord[] {
+  const records: SemanticMemoryIndexRecord[] = [];
+
+  for (const source of store.listNormalizedSources(studyContextId)) {
+    for (const chunk of store.listSourceChunks(source.id)) {
+      records.push({
+        id: semanticRecordId("source_chunk", chunk.id, chunk.text),
+        studyContextId,
+        kind: "source_chunk",
+        ownerId: chunk.id,
+        text: chunk.text,
+        sourceAnchorIds: [source.id],
+        createdAt
+      });
+    }
+  }
+
+  for (const facet of store.listScheduledRetrievalFacets(studyContextId)) {
+    const answerText = [facet.answerKey.expected, ...(facet.answerKey.acceptedVariants ?? [])]
+      .filter((value) => value.trim().length > 0)
+      .join(" ");
+
+    if (answerText.length > 0) {
+      records.push({
+        id: semanticRecordId("answer_key", facet.id, answerText),
+        studyContextId,
+        kind: "answer_key",
+        ownerId: facet.id,
+        text: answerText,
+        sourceAnchorIds: facet.sourceAnchorIds,
+        retrievalFacetId: facet.id,
+        createdAt
+      });
+    }
+  }
+
+  for (const event of store.readLearningEvents({ studyContextId })) {
+    if (event.type === "LearnerResponseRecorded") {
+      const text = learnerResponseText(event.payload.response);
+      const learnerResponseId = readJsonString(event.payload.learnerResponseId);
+
+      if (text && learnerResponseId) {
+        records.push({
+          id: semanticRecordId("learner_response", learnerResponseId, text),
+          studyContextId,
+          kind: "learner_response",
+          ownerId: learnerResponseId,
+          text,
+          sourceAnchorIds: [],
+          retrievalFacetId: readJsonString(event.payload.retrievalFacetId),
+          promptInstanceId: readJsonString(event.payload.promptInstanceId),
+          learnerResponseId,
+          eventSequence: event.sequence,
+          createdAt
+        });
+      }
+    }
+
+    if (event.type === "FeedbackVerdictRecorded") {
+      const verdictId = readJsonString(event.payload.verdictId);
+      const feedbackText = readJsonString(event.payload.feedbackText);
+      const sourceAnchorIds = readJsonStringArray(event.payload.sourceAnchorIds);
+      const missingPieces = readJsonStringArray(event.payload.missingPieces);
+      const misconceptionTags = readJsonStringArray(event.payload.misconceptionTags);
+
+      if (verdictId && feedbackText) {
+        records.push({
+          id: semanticRecordId("feedback_verdict", verdictId, feedbackText),
+          studyContextId,
+          kind: "feedback_verdict",
+          ownerId: verdictId,
+          text: [feedbackText, ...missingPieces, ...misconceptionTags].join(" "),
+          sourceAnchorIds,
+          retrievalFacetId: readJsonString(event.payload.retrievalFacetId),
+          promptInstanceId: readJsonString(event.payload.promptInstanceId),
+          learnerResponseId: readJsonString(event.payload.learnerResponseId),
+          feedbackVerdictId: verdictId,
+          eventSequence: event.sequence,
+          createdAt
+        });
+
+        for (const tag of misconceptionTags) {
+          records.push({
+            id: semanticRecordId("misconception_tag", verdictId, tag),
+            studyContextId,
+            kind: "misconception_tag",
+            ownerId: verdictId,
+            text: tag,
+            sourceAnchorIds,
+            retrievalFacetId: readJsonString(event.payload.retrievalFacetId),
+            promptInstanceId: readJsonString(event.payload.promptInstanceId),
+            learnerResponseId: readJsonString(event.payload.learnerResponseId),
+            feedbackVerdictId: verdictId,
+            eventSequence: event.sequence,
+            createdAt
+          });
+        }
+      }
+    }
+  }
+
+  return records;
+}
+
+function semanticRecordId(kind: SemanticMemoryRecordKind, ownerId: string, text: string): string {
+  return `semantic_${hashPayload(`${kind}\0${ownerId}\0${text}`).slice(0, 32)}`;
+}
+
+function learnerResponseText(value: JsonValue | undefined): string | undefined {
+  if (!isJsonObject(value)) return undefined;
+
+  if (value.kind === "text" || value.kind === "transcript") {
+    return readJsonString(value.text);
+  }
+
+  if (value.kind === "choice") {
+    return readJsonString(value.selectedOptionId);
+  }
+
+  if (value.kind === "cloze" && Array.isArray(value.answers)) {
+    return value.answers
+      .map((answer) => (isJsonObject(answer) ? readJsonString(answer.text) : undefined))
+      .filter((text): text is string => Boolean(text))
+      .join(" ");
+  }
+
+  return undefined;
+}
+
+function isJsonObject(value: JsonValue | undefined): value is JsonObject {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function readJsonString(value: JsonValue | undefined): string | undefined {
+  return typeof value === "string" && value.trim().length > 0 ? value : undefined;
+}
+
+function readJsonStringArray(value: JsonValue | undefined): readonly string[] {
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
+}
+
+function latestLearningEventSequence(events: readonly StoredLearningEvent[]): number {
+  return events.reduce((latest, event) => Math.max(latest, event.sequence), 0);
+}
+
+function tokenizeSemanticText(value: string): readonly string[] {
+  const tokens = value
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim()
+    .split(/\s+/)
+    .filter((token) => token.length >= 3);
+
+  return [...new Set(tokens)];
+}
+
+function semanticMatchedTerms(queryTerms: readonly string[], text: string): readonly string[] {
+  const textTerms = new Set(tokenizeSemanticText(text));
+  return queryTerms.filter((term) => textTerms.has(term));
+}
+
+function semanticScore(queryTerms: readonly string[], text: string, matchedTerms: readonly string[]): number {
+  if (queryTerms.length === 0) return 1;
+
+  const normalizedText = tokenizeSemanticText(text).join(" ");
+  const phraseBonus = normalizedText.includes(queryTerms.join(" ")) ? 2 : 0;
+  return matchedTerms.length + phraseBonus;
+}
+
+const BUILTIN_AUTHORING_SKILL_ASSETS: AuthoringSkillAsset[] = [
+  {
+    id: "builtin.recall-from-source",
+    version: "2026-05-31.1",
+    promptKind: "recall",
+    title: "Recall from Source",
+    description: "Generate direct retrieval prompts with Answer Keys from grounded source chunks.",
+    developerEditable: true
+  },
+  {
+    id: "builtin.cloze-from-source",
+    version: "2026-05-31.1",
+    promptKind: "cloze",
+    title: "Cloze from Source",
+    description: "Generate cloze prompts with validated spans from source chunks.",
+    developerEditable: true
+  },
+  {
+    id: "builtin.choice-from-source",
+    version: "2026-05-31.1",
+    promptKind: "choice",
+    title: "Choice from Source",
+    description: "Generate multiple-choice prompts with rationales for every distractor.",
+    developerEditable: true
+  }
+];
+
+const NATIVE_AUTHORING_PROVIDER_ID = "native.synapse-authoring";
+
+function nativeAuthoringRecipeProviderCapability(): AuthoringRecipeProviderCapability {
+  return {
+    id: NATIVE_AUTHORING_PROVIDER_ID,
+    title: "Synapse native Authoring",
+    execution: "local",
+    supportedContentTypes: ["text/plain", "text/markdown"],
+    promptFormats: ["recall", "cloze", "choice"],
+    license: {
+      spdx: "MIT-compatible",
+      strongerCopyleft: false,
+      implementationRequired: true,
+      note: "Synapse-owned native pipeline; no external provider implementation is required."
+    },
+    availability: {
+      status: "available"
+    }
+  };
+}
+
+function applyAuthoringProviderPolicy(
+  capability: AuthoringRecipeProviderCapability,
+  policy: AuthoringRecipeProviderPolicy
+): AuthoringRecipeProviderCapability {
+  const blockStrongerCopyleft = policy.blockStrongerCopyleft ?? true;
+
+  if (blockStrongerCopyleft && capability.license.strongerCopyleft) {
+    return {
+      ...capability,
+      availability: {
+        status: "blocked_by_policy",
+        reason: "Provider implementation license is blocked from Synapse core distribution."
+      }
+    };
+  }
+
+  if (!policy.allowCloudProviders && capability.execution === "cloud") {
+    return {
+      ...capability,
+      availability: {
+        status: "blocked_by_policy",
+        reason: "Cloud-only providers are disabled by the current distribution policy."
+      }
+    };
+  }
+
+  return capability;
+}
+
+type ParsedAuthoringCandidate = {
+  readonly conceptLabel?: string;
+  readonly expectedRecall?: string;
+  readonly answerKey?: AnswerKey;
+  readonly promptFormatPolicy?: PromptFormatPolicy;
+  readonly sourceAnchorIds?: readonly string[];
+};
+
+function validateAuthoringRunRequest(
+  store: SynapsePersistenceStore,
+  input: PreviewAuthoringRunInput
+): AuthoringValidationIssue[] {
+  const issues: AuthoringValidationIssue[] = [];
+
+  if (!input.languagePolicy?.sourceLanguage || !input.languagePolicy.outputLanguage) {
+    issues.push({
+      field: "languagePolicy",
+      code: "authoring_language_policy_required",
+      message: "Authoring source and output language are required"
+    });
+  }
+
+  if (!input.sourceIds || input.sourceIds.length === 0) {
+    issues.push({
+      field: "sourceIds",
+      code: "source_required",
+      message: "At least one normalized source is required"
+    });
+  }
+
+  const contextSources = new Set(store.listNormalizedSources(input.studyContextId).map((source) => source.id));
+
+  for (const sourceId of input.sourceIds ?? []) {
+    if (!contextSources.has(sourceId)) {
+      issues.push({
+        field: "sourceIds",
+        code: "source_required",
+        message: "Authoring source must belong to the Study Context"
+      });
+      continue;
+    }
+
+    const eligibility = store.getAuthorityEligibility(sourceId);
+    if (!eligibility.eligible) {
+      issues.push({
+        field: "sourceIds",
+        code: "unsupported_source_type",
+        message: "Source is not eligible for grounded authoring"
+      });
+    }
+  }
+
+  const assetIds = new Set(BUILTIN_AUTHORING_SKILL_ASSETS.map((asset) => asset.id));
+  for (const assetId of input.skillAssetIds ?? []) {
+    if (!assetIds.has(assetId)) {
+      issues.push({
+        field: "skillAssetIds",
+        code: "skill_asset_not_found",
+        message: "Authoring skill asset does not exist"
+      });
+    }
+  }
+
+  return issues;
+}
+
+function resolveAuthoringSkillAssets(skillAssetIds: readonly string[]): AuthoringSkillAsset[] {
+  return skillAssetIds
+    .map((skillAssetId) => BUILTIN_AUTHORING_SKILL_ASSETS.find((asset) => asset.id === skillAssetId))
+    .filter((asset): asset is AuthoringSkillAsset => Boolean(asset));
+}
+
+function parseAuthoringModelOutput(text: string): readonly ParsedAuthoringCandidate[] {
+  let value: unknown;
+
+  try {
+    value = JSON.parse(text);
+  } catch (error) {
+    throw new AuthoringPipelineError([
+      {
+        field: "modelOutput",
+        code: "invalid_model_output",
+        message: "Authoring model output must be JSON"
+      }
+    ]);
+  }
+
+  if (!value || typeof value !== "object" || !Array.isArray((value as { readonly candidates?: unknown }).candidates)) {
+    throw new AuthoringPipelineError([
+      {
+        field: "modelOutput.candidates",
+        code: "invalid_model_output",
+        message: "Authoring model output requires candidates"
+      }
+    ]);
+  }
+
+  return ((value as { readonly candidates: readonly unknown[] }).candidates).map((candidate) =>
+    candidate && typeof candidate === "object" ? (candidate as ParsedAuthoringCandidate) : {}
+  );
+}
+
+function validateGeneratedAuthoringCandidate(
+  candidate: ParsedAuthoringCandidate,
+  sourceIds: readonly string[]
+): AuthoringValidationIssue[] {
+  const issues: AuthoringValidationIssue[] = [];
+
+  if (!candidate.conceptLabel || !candidate.expectedRecall || !candidate.answerKey?.expected || !candidate.promptFormatPolicy) {
+    issues.push({
+      field: "candidate",
+      code: "invalid_model_output",
+      message: "Generated candidate requires concept label, expected recall, Answer Key, and Prompt format policy"
+    });
+  }
+
+  if (!candidate.sourceAnchorIds?.length || candidate.sourceAnchorIds.some((sourceId) => !sourceIds.includes(sourceId))) {
+    issues.push({
+      field: "candidate.sourceAnchorIds",
+      code: "source_required",
+      message: "Generated candidate must cite selected source anchors"
+    });
+  }
+
+  const policy = candidate.promptFormatPolicy;
+  if (policy?.primary === "choice") {
+    const options = policy.choice?.options ?? [];
+    const hasCorrect = options.some((option) => option.isCorrect);
+    const distractorsHaveRationales = options
+      .filter((option) => !option.isCorrect)
+      .every((option) => typeof option.rationale === "string" && option.rationale.trim().length > 0);
+
+    if (!hasCorrect || !distractorsHaveRationales) {
+      issues.push({
+        field: "candidate.promptFormatPolicy.choice.options",
+        code: "choice_distractor_rationale_required",
+        message: "Choice prompts require one correct option and rationales for every distractor"
+      });
+    }
+  }
+
+  if (policy?.primary === "cloze") {
+    const cloze = policy.cloze;
+    const validSpans = cloze?.spans.every(
+      (span) =>
+        Number.isInteger(span.start) &&
+        Number.isInteger(span.end) &&
+        span.start >= 0 &&
+        span.end > span.start &&
+        span.end <= cloze.text.length &&
+        cloze.text.slice(span.start, span.end) === span.answer
+    );
+
+    if (!cloze || !validSpans) {
+      issues.push({
+        field: "candidate.promptFormatPolicy.cloze.spans",
+        code: "invalid_cloze_span",
+        message: "Cloze spans must point to exact text ranges"
+      });
+    }
+  }
+
+  return issues;
 }
 
 type ChunkDraft = {

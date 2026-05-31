@@ -10,31 +10,40 @@ renderer for the Review Orchestrator.
 It accepts:
 
 - `retrievalFacet`: a ratified Retrieval Facet with Scheduler state;
+- optional `promptFormat`: `recall`, `cloze`, or `choice`;
 - `renderedAt`: the render timestamp.
 
 It returns a `PromptInstance` with:
 
 - `id`
 - `renderer: "deterministic"`
-- `promptKind: "deterministic-recall"`
+- `promptKind: "recall" | "cloze" | "choice"`
 - `retrievalFacetId`
 - `studyContextId`
 - `promptText`
 - `expectedRecall`
+- `answerKey`
 - `references`
 - `scopeAnchor`
 - `renderedAt`
 
-The first deterministic text shape is:
+`PromptInstance` is a typed union exported from both `@synapse/domain` and
+`@synapse/contracts`:
 
-```text
-Retrieve: <expectedRecall>
-```
+- `RecallPromptInstance`
+- `ClozePromptInstance`
+- `ChoicePromptInstance`
 
 ## Invariants
 
 - Prompt Instances carry no Scheduler state, due date, interval, or FSRS fields.
 - Prompt Instances reference the Retrieval Facet they measure.
+- Recall, Cloze, and Choice can all render from one Retrieval Facet without
+  creating extra Scheduler state.
+- Prompt format policy constrains which formats may be rendered.
+- Cloze spans must have valid bounds and be grounded in the Answer Key.
+- Choice prompts must include a correct option and each distractor must include
+  a rationale.
 - Prompt Instances carry source anchors through `references` and `scopeAnchor`
   so Review Orchestrator and later Statistics can record grounded outcomes.
 - The renderer rejects non-ratified or malformed Retrieval Facets by requiring

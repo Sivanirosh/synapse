@@ -1,0 +1,1093 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Synapse Frontend/Backend Wiring Audit</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #10100e;
+        --panel: #171612;
+        --panel-2: #1f1d17;
+        --line: #343126;
+        --line-strong: #4a4435;
+        --text: #f3ead7;
+        --muted: #b7aa91;
+        --faint: #7d735f;
+        --accent: #e8ad3b;
+        --accent-2: #9cc7ff;
+        --good: #7ad189;
+        --warn: #f1c15d;
+        --bad: #ff867d;
+        --info: #8fb8ff;
+        --defer: #bba7ff;
+        --shadow: 0 22px 80px rgba(0, 0, 0, 0.35);
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        background:
+          radial-gradient(circle at 10% 0%, rgba(232, 173, 59, 0.1), transparent 30rem),
+          linear-gradient(180deg, #12110f 0%, var(--bg) 32rem);
+        color: var(--text);
+        font:
+          15px/1.55 Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont,
+          "Segoe UI", sans-serif;
+      }
+
+      a {
+        color: var(--accent-2);
+      }
+
+      .page {
+        width: min(1420px, calc(100vw - 48px));
+        margin: 0 auto;
+        padding: 42px 0 80px;
+      }
+
+      header {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        gap: 28px;
+        align-items: start;
+        padding-bottom: 28px;
+        border-bottom: 1px solid var(--line);
+      }
+
+      .eyebrow {
+        margin: 0 0 12px;
+        color: var(--accent);
+        font-size: 12px;
+        font-weight: 800;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+      }
+
+      h1 {
+        max-width: 980px;
+        margin: 0;
+        font-size: clamp(34px, 5vw, 72px);
+        line-height: 0.95;
+        letter-spacing: 0;
+      }
+
+      .subtitle {
+        max-width: 940px;
+        margin: 22px 0 0;
+        color: var(--muted);
+        font-size: 18px;
+      }
+
+      .stamp {
+        min-width: 260px;
+        padding: 18px;
+        border: 1px solid var(--line);
+        background: rgba(31, 29, 23, 0.82);
+        box-shadow: var(--shadow);
+      }
+
+      .stamp dl {
+        display: grid;
+        grid-template-columns: 84px minmax(0, 1fr);
+        gap: 10px 14px;
+        margin: 0;
+      }
+
+      dt {
+        color: var(--faint);
+        font-size: 12px;
+        font-weight: 800;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+      }
+
+      dd {
+        margin: 0;
+        color: var(--text);
+      }
+
+      main {
+        display: grid;
+        gap: 24px;
+        margin-top: 28px;
+      }
+
+      section {
+        border: 1px solid var(--line);
+        background: rgba(23, 22, 18, 0.88);
+        box-shadow: var(--shadow);
+      }
+
+      .section-head {
+        display: flex;
+        justify-content: space-between;
+        gap: 18px;
+        padding: 20px 22px;
+        border-bottom: 1px solid var(--line);
+      }
+
+      h2 {
+        margin: 0;
+        font-size: 22px;
+        letter-spacing: 0;
+      }
+
+      .section-note {
+        max-width: 720px;
+        margin: 4px 0 0;
+        color: var(--muted);
+      }
+
+      .body {
+        padding: 22px;
+      }
+
+      .grid {
+        display: grid;
+        gap: 14px;
+      }
+
+      .grid.cols-2 {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+
+      .grid.cols-4 {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+      }
+
+      .metric {
+        padding: 16px;
+        border: 1px solid var(--line);
+        background: var(--panel-2);
+      }
+
+      .metric strong {
+        display: block;
+        margin-bottom: 6px;
+        font-size: 28px;
+        line-height: 1;
+      }
+
+      .metric span {
+        color: var(--muted);
+      }
+
+      .callout {
+        padding: 16px 18px;
+        border: 1px solid var(--line-strong);
+        background: #211d15;
+      }
+
+      .callout strong {
+        color: var(--accent);
+      }
+
+      .status {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        min-height: 28px;
+        padding: 5px 10px;
+        border: 1px solid currentColor;
+        border-radius: 999px;
+        font-size: 12px;
+        font-weight: 800;
+        white-space: nowrap;
+      }
+
+      .status.fixture {
+        color: var(--warn);
+      }
+
+      .status.real {
+        color: var(--good);
+      }
+
+      .status.placeholder {
+        color: var(--info);
+      }
+
+      .status.backend {
+        color: var(--accent-2);
+      }
+
+      .status.gap {
+        color: var(--bad);
+      }
+
+      .status.deferred {
+        color: var(--defer);
+      }
+
+      .legend {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+      }
+
+      .table-wrap {
+        overflow-x: auto;
+      }
+
+      table {
+        width: 100%;
+        min-width: 1180px;
+        border-collapse: collapse;
+      }
+
+      th,
+      td {
+        vertical-align: top;
+        padding: 14px;
+        border-bottom: 1px solid var(--line);
+        text-align: left;
+      }
+
+      th {
+        position: sticky;
+        top: 0;
+        z-index: 1;
+        background: #201e18;
+        color: var(--faint);
+        font-size: 12px;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+      }
+
+      td {
+        color: var(--muted);
+      }
+
+      td:first-child,
+      .strong {
+        color: var(--text);
+        font-weight: 750;
+      }
+
+      code {
+        padding: 1px 5px;
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        border-radius: 4px;
+        background: rgba(255, 255, 255, 0.05);
+        color: #ffe0a3;
+        font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+        font-size: 0.9em;
+      }
+
+      ul,
+      ol {
+        margin: 0;
+        padding-left: 20px;
+      }
+
+      li + li {
+        margin-top: 8px;
+      }
+
+      .path {
+        color: #ffe0a3;
+        word-break: break-word;
+      }
+
+      .screen {
+        display: grid;
+        grid-template-columns: 190px minmax(0, 1fr) minmax(0, 1fr);
+        gap: 0;
+        border: 1px solid var(--line);
+      }
+
+      .screen + .screen {
+        margin-top: 12px;
+      }
+
+      .screen > div {
+        padding: 14px;
+        border-right: 1px solid var(--line);
+      }
+
+      .screen > div:last-child {
+        border-right: 0;
+      }
+
+      .screen h3 {
+        margin: 0 0 8px;
+        font-size: 16px;
+      }
+
+      .muted {
+        color: var(--muted);
+      }
+
+      .flow {
+        display: grid;
+        grid-template-columns: repeat(8, minmax(130px, 1fr));
+        gap: 10px;
+      }
+
+      .flow-step {
+        min-height: 126px;
+        padding: 13px;
+        border: 1px solid var(--line);
+        background: var(--panel-2);
+      }
+
+      .flow-step b {
+        display: block;
+        margin-bottom: 8px;
+        color: var(--text);
+      }
+
+      .footer {
+        color: var(--faint);
+        font-size: 13px;
+      }
+
+      @media (max-width: 980px) {
+        .page {
+          width: min(100vw - 24px, 100%);
+          padding-top: 24px;
+        }
+
+        header,
+        .grid.cols-2,
+        .grid.cols-4 {
+          grid-template-columns: 1fr;
+        }
+
+        .screen {
+          grid-template-columns: 1fr;
+        }
+
+        .screen > div {
+          border-right: 0;
+          border-bottom: 1px solid var(--line);
+        }
+
+        .screen > div:last-child {
+          border-bottom: 0;
+        }
+
+        .flow {
+          grid-template-columns: 1fr;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="page">
+      <header>
+        <div>
+          <p class="eyebrow">Synapse audit artifact</p>
+          <h1>Frontend/Backend Functionality Wiring Audit</h1>
+          <p class="subtitle">
+            Exhaustive inventory of the current learning system capabilities, how each capability is
+            exposed or planned in the web frontend, and the shortest sound path to connect all backend
+            functionality without letting the frontend reimplement learning truth.
+          </p>
+        </div>
+        <aside class="stamp">
+          <dl>
+            <dt>Date</dt>
+            <dd>2026-05-31</dd>
+            <dt>Repo</dt>
+            <dd><code>/home/sivanirosh/git_repos/synapse</code></dd>
+            <dt>Scope</dt>
+            <dd>Web app migration, frontend/backend boundary, local model path</dd>
+            <dt>Source</dt>
+            <dd>Static code audit of <code>packages/*</code>, <code>tests/*</code>, <code>roadmap/*</code></dd>
+          </dl>
+        </aside>
+      </header>
+
+      <main>
+        <section>
+          <div class="section-head">
+            <div>
+              <h2>Executive Finding</h2>
+              <p class="section-note">
+                The repo has a broad backend/domain surface and a credible frontend shell, but most
+                frontend behavior is still fixture-backed. The next architectural move is not another
+                redesign. It is a typed transport bridge from web <code>dataClient</code> ports to
+                local server route handlers.
+              </p>
+            </div>
+          </div>
+          <div class="body grid cols-4">
+            <div class="metric">
+              <strong>33</strong>
+              <span>Functional areas audited across domain, adapters, server, and web.</span>
+            </div>
+            <div class="metric">
+              <strong>7</strong>
+              <span>Current frontend surfaces: Home, Authoring, Review, Insights, Chat, Settings, Chat Dock.</span>
+            </div>
+            <div class="metric">
+              <strong>0</strong>
+              <span>Production HTTP frontend calls found. The web app currently uses fixture data.</span>
+            </div>
+            <div class="metric">
+              <strong>1</strong>
+              <span>Local model path validated at adapter level; the UI still needs live status and runtime wiring.</span>
+            </div>
+          </div>
+          <div class="body">
+            <div class="callout">
+              <strong>Core architecture rule:</strong>
+              the backend owns FSRS, review history, learner progress, persistence, model orchestration,
+              privacy rules, and pedagogical behavior. The frontend owns layout, interaction, motion,
+              accessibility, and study-flow presentation. The seam should be a stable typed contract,
+              implemented by a fixture client for tests and a local HTTP client for the real app.
+            </div>
+          </div>
+        </section>
+
+        <section>
+          <div class="section-head">
+            <div>
+              <h2>Status Legend</h2>
+              <p class="section-note">Use this legend when reading the matrix below.</p>
+            </div>
+          </div>
+          <div class="body legend">
+            <span class="status real">Frontend real</span>
+            <span class="status fixture">Frontend fixture-backed</span>
+            <span class="status placeholder">Frontend placeholder</span>
+            <span class="status backend">Backend only</span>
+            <span class="status gap">Gap / not wired</span>
+            <span class="status deferred">Deferred by roadmap</span>
+          </div>
+        </section>
+
+        <section>
+          <div class="section-head">
+            <div>
+              <h2>Optimal Wiring Path</h2>
+              <p class="section-note">
+                This is the recommended implementation order. It keeps feature work vertical,
+                testable, and aligned with the frontend/backend separation principle.
+              </p>
+            </div>
+          </div>
+          <div class="body">
+            <div class="flow">
+              <div class="flow-step">
+                <b>1. Freeze web ports</b>
+                Split the current fixture seam into <code>packages/web/src/data/client.ts</code>.
+                Define typed frontend operations only.
+              </div>
+              <div class="flow-step">
+                <b>2. Add local server runtime</b>
+                Compose persistence, model gateway, agent runtime, tools, and route handlers behind a local HTTP process.
+              </div>
+              <div class="flow-step">
+                <b>3. Implement HttpDataClient</b>
+                Match the fixture client interface. The UI imports only contracts and the data-client port.
+              </div>
+              <div class="flow-step">
+                <b>4. Wire Home + contexts</b>
+                Replace dashboard and context fixtures with study-context, source, health, and model-status routes.
+              </div>
+              <div class="flow-step">
+                <b>5. Wire Authoring + ratification</b>
+                Connect source inbox, recipe preview/run, candidates, edits, and ratification handoff.
+              </div>
+              <div class="flow-step">
+                <b>6. Wire Review + feedback</b>
+                Connect start session, prompt context, learner response, async feedback, memory outcome, calibration outcome.
+              </div>
+              <div class="flow-step">
+                <b>7. Wire Chat + tools</b>
+                Connect Chat Dock and Chat tab to agent runtime, tool registry, semantic memory, and persisted threads.
+              </div>
+              <div class="flow-step">
+                <b>8. Wire Insights + voice</b>
+                Connect statistics, Open Learner Model, semantic index status/query, and voice transcript routing.
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section>
+          <div class="section-head">
+            <div>
+              <h2>Screen-by-Screen Wiring</h2>
+              <p class="section-note">
+                Current frontend behavior and the backend path each screen should use.
+              </p>
+            </div>
+          </div>
+          <div class="body">
+            <div class="screen">
+              <div>
+                <h3>Home</h3>
+                <span class="status fixture">Frontend fixture-backed</span>
+              </div>
+              <div>
+                Shows dashboard, study contexts, due-review counts, recent activity, and launch actions
+                through <code>dataClient.getDashboard</code>, <code>listContexts</code>, and <code>getContext</code>.
+              </div>
+              <div>
+                Optimal backend path: <code>getStudyContextStatisticsRoute</code>,
+                <code>getOpenLearnerModelRoute</code>, <code>checkLocalModelRoute</code>,
+                <code>StudyContextStore</code>, and source-inbox summaries.
+              </div>
+            </div>
+            <div class="screen">
+              <div>
+                <h3>Authoring</h3>
+                <span class="status fixture">Frontend fixture-backed</span>
+              </div>
+              <div>
+                Has source selection, recipe/provider panels, preview, run start, editable candidates,
+                regenerate action, and send-to-ratification action.
+              </div>
+              <div>
+                Optimal backend path: <code>previewAuthoringRunRoute</code>,
+                <code>startAuthoringRunRoute</code>, <code>getAuthoringRunRoute</code>,
+                <code>listAuthoringCandidatesRoute</code>, source inbox routes, and real ratification routes.
+              </div>
+            </div>
+            <div class="screen">
+              <div>
+                <h3>Review</h3>
+                <span class="status fixture">Frontend fixture-backed</span>
+              </div>
+              <div>
+                Supports recall, cloze, choice, written answer, reveal, LLM feedback states, manual FSRS ratings,
+                calibration ratings, tutor hints, and review follow-up chat.
+              </div>
+              <div>
+                Optimal backend path: <code>startReviewSessionRoute</code>,
+                <code>getActivePromptContextRoute</code>, <code>submitLearnerResponseRoute</code>,
+                <code>startFeedbackJobRoute</code>, <code>submitMemoryOutcomeRoute</code>,
+                and <code>submitCalibrationOutcomeRoute</code>.
+              </div>
+            </div>
+            <div class="screen">
+              <div>
+                <h3>Chat Dock</h3>
+                <span class="status fixture">Frontend fixture-backed</span>
+              </div>
+              <div>
+                Global dock can be opened from the topbar and review feedback. It anchors context or
+                review follow-up threads and sends turns through fixture client state.
+              </div>
+              <div>
+                Optimal backend path: <code>openChatDockRoute</code>,
+                <code>startReviewFollowUpThreadRoute</code>, <code>sendChatDockTurnRoute</code>,
+                agent runtime, semantic memory tools, and persisted thread state.
+              </div>
+            </div>
+            <div class="screen">
+              <div>
+                <h3>Insights</h3>
+                <span class="status placeholder">Frontend placeholder</span>
+              </div>
+              <div>
+                Placeholder page explains the future learning-model view. It does not visualize real statistics yet.
+              </div>
+              <div>
+                Optimal backend path: <code>getStudyContextStatisticsRoute</code>,
+                <code>getOpenLearnerModelRoute</code>, <code>getSemanticIndexStatusRoute</code>,
+                and <code>querySemanticMemoryIndexRoute</code>.
+              </div>
+            </div>
+            <div class="screen">
+              <div>
+                <h3>Chat Tab</h3>
+                <span class="status placeholder">Frontend placeholder</span>
+              </div>
+              <div>
+                Placeholder page for a larger chat workspace. The actual usable chat surface today is the dock.
+              </div>
+              <div>
+                Optimal backend path: same chat runtime as the dock, plus saved conversation browsing,
+                context switching, tool-call traces, and evidence links.
+              </div>
+            </div>
+            <div class="screen">
+              <div>
+                <h3>Settings</h3>
+                <span class="status real">Frontend real</span>
+              </div>
+              <div>
+                Appearance mode and interface locale controls exist. Study-language explanation exists,
+                but backend language policy is not persisted from the UI yet.
+              </div>
+              <div>
+                Optimal backend path: add settings data-client methods for study-context language policy,
+                local model transport status, and user preference persistence if product scope requires it.
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section>
+          <div class="section-head">
+            <div>
+              <h2>Functionality Matrix</h2>
+              <p class="section-note">
+                Exhaustive product/backend capability map. "Frontend wiring" describes what exists now,
+                not what the system eventually should do.
+              </p>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Functionality</th>
+                  <th>Backend owner / entrypoints</th>
+                  <th>Frontend wiring now</th>
+                  <th>Status</th>
+                  <th>Verification found</th>
+                  <th>Gap and optimal next action</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>App shell, navigation, surfaces</td>
+                  <td><code>packages/contracts</code> for DTOs; backend intentionally not involved.</td>
+                  <td><code>AppShell</code> renders Home, Authoring, Review, Insights, Chat, Settings, and global Chat Dock from <code>nav.ts</code>.</td>
+                  <td><span class="status real">Frontend real</span></td>
+                  <td>Playwright workflow tests cover navigation-critical review, authoring, and dock surfaces.</td>
+                  <td>Keep shell purely frontend. Add route-level loading/error states once HTTP client lands.</td>
+                </tr>
+                <tr>
+                  <td>Theme and interface locale</td>
+                  <td>No durable backend owner yet. Backend has study-context language policy types separately.</td>
+                  <td><code>SettingsScreen</code> and UI hooks manage appearance and locale locally.</td>
+                  <td><span class="status real">Frontend real</span></td>
+                  <td>UI code has theme/locale hooks and settings screen.</td>
+                  <td>Persist preferences only through a settings/profile port. Do not let frontend mutate study-language policy ad hoc.</td>
+                </tr>
+                <tr>
+                  <td>Local model gateway</td>
+                  <td><code>createLlamaCppModelGateway</code>, <code>createOllamaModelGateway</code>, <code>createLocalModelGateway</code>, <code>createConfiguredLocalModelGateway</code>.</td>
+                  <td>Authoring provider panel communicates local provider intent, but no live transport call is made from web.</td>
+                  <td><span class="status backend">Backend only</span></td>
+                  <td><code>pnpm check:model</code> path exists and a local Ollama smoke was previously validated.</td>
+                  <td>Expose <code>checkLocalModelRoute</code> through HTTP and show status in topbar, Settings, Authoring, and feedback fallback states.</td>
+                </tr>
+                <tr>
+                  <td>Learning evidence ledger</td>
+                  <td><code>LearningEvidenceStore</code>, <code>createLearningEvidenceStore</code>, <code>LearningEventInput</code>, <code>StoredLearningEvent</code>.</td>
+                  <td>No direct UI. Review fixtures simulate evidence-like activity.</td>
+                  <td><span class="status backend">Backend only</span></td>
+                  <td>Domain/adapters exports and tests are present.</td>
+                  <td>Wire through review, feedback, authoring, and chat actions as backend side effects. Do not add a generic evidence editor to the UI now.</td>
+                </tr>
+                <tr>
+                  <td>Study contexts</td>
+                  <td><code>StudyContextStore</code>, <code>CreateStudyContextInput</code>, <code>UpdateStudyContextLanguageInput</code>.</td>
+                  <td>Home lists fixture contexts and active context selection. Settings explains study language but does not persist it.</td>
+                  <td><span class="status fixture">Frontend fixture-backed</span></td>
+                  <td><code>dataClient.listContexts</code> and <code>getContext</code> exist.</td>
+                  <td>Add HTTP methods for list/get/create/update language. Use this as the first real non-review bridge.</td>
+                </tr>
+                <tr>
+                  <td>Source Inbox</td>
+                  <td><code>SourceInboxStore</code>, <code>AddSourceInboxEntryInput</code>, <code>NormalizeSourceInboxEntryInput</code>, <code>SourceNormalizationResult</code>.</td>
+                  <td>Authoring screen shows fixture source files and selection controls.</td>
+                  <td><span class="status fixture">Frontend fixture-backed</span></td>
+                  <td>Authoring workflow tests select source material in fixture workspace.</td>
+                  <td>Add real folder/drop source import flow, normalize route, status table, and explicit source-to-authoring selection.</td>
+                </tr>
+                <tr>
+                  <td>Provenance Ledger</td>
+                  <td><code>ProvenanceLedgerStore</code>, <code>ClassifySourceInput</code>, <code>PromoteSourceInput</code>.</td>
+                  <td>Review and authoring cards show provenance badges from fixtures.</td>
+                  <td><span class="status backend">Backend only</span></td>
+                  <td>Domain/adapters exports are present.</td>
+                  <td>Backend should classify/promote sources. Frontend should only display provenance state and ask for explicit promotion when needed.</td>
+                </tr>
+                <tr>
+                  <td>Flashcard concepts and retrieval facets</td>
+                  <td><code>FlashcardStore</code>, <code>CreateConceptInput</code>, <code>ProposeRetrievalFacetInput</code>, <code>RatifyRetrievalFacetInput</code>.</td>
+                  <td>Authoring candidates and review cards represent concepts/facets through fixtures.</td>
+                  <td><span class="status fixture">Frontend fixture-backed</span></td>
+                  <td>Authoring tests cover candidate editing and send-to-ratification fixture action.</td>
+                  <td>Add a real ratification queue. Frontend may edit draft wording, but backend owns accepted concept/facet records.</td>
+                </tr>
+                <tr>
+                  <td>Ratification workflow</td>
+                  <td><code>ratifyRetrievalFacetRoute</code>, <code>sendAuthoringCandidateToRatificationRoute</code>.</td>
+                  <td>Authoring screen can mark a fixture candidate as sent. No dedicated ratification review surface yet.</td>
+                  <td><span class="status gap">Gap / not wired</span></td>
+                  <td>Fixture action covered; real route not called.</td>
+                  <td>Create a focused ratification panel or route section before generated cards enter review queues.</td>
+                </tr>
+                <tr>
+                  <td>Prompt rendering</td>
+                  <td><code>DeterministicPromptRendererInput</code> and prompt-rendering domain functions.</td>
+                  <td>Review prompt content is fixture-authored and displayed directly.</td>
+                  <td><span class="status backend">Backend only</span></td>
+                  <td>Domain exports are present.</td>
+                  <td>Review UI should request active prompt context from backend, not assemble learning prompts in the frontend.</td>
+                </tr>
+                <tr>
+                  <td>FSRS scheduling and scheduler state</td>
+                  <td><code>InitialSchedulerStateInput</code>, <code>createInitialSchedulerState</code>, <code>createReviewEvent</code>, review orchestrator store.</td>
+                  <td>Review UI displays FSRS-like memory state from fixtures and accepts manual ratings locally.</td>
+                  <td><span class="status fixture">Frontend fixture-backed</span></td>
+                  <td>Review tests cover manual rating flow, but not real scheduler mutation.</td>
+                  <td>Wire <code>submitMemoryOutcomeRoute</code>. Frontend sends only user action and rating; backend returns next state.</td>
+                </tr>
+                <tr>
+                  <td>Review session orchestration</td>
+                  <td><code>ReviewOrchestratorStore</code>, <code>startReviewSessionRoute</code>, <code>getActivePromptContextRoute</code>.</td>
+                  <td><code>ReviewScreen</code> pulls fixture queue via <code>dataClient.getReviewQueue</code>.</td>
+                  <td><span class="status fixture">Frontend fixture-backed</span></td>
+                  <td>Review workflow tests cover queue progression and mobile layout.</td>
+                  <td>Implement <code>startReviewSession</code> and <code>getActivePromptContext</code> on <code>HttpDataClient</code>, then swap ReviewScreen to backend state.</td>
+                </tr>
+                <tr>
+                  <td>Learner typed response</td>
+                  <td><code>submitLearnerResponseRoute</code>, <code>SubmitLearnerResponseInput</code>, <code>SubmitLearnerResponseResult</code>.</td>
+                  <td>Review screen has written-answer field and local submit transition.</td>
+                  <td><span class="status fixture">Frontend fixture-backed</span></td>
+                  <td>Review tests cover written answer before feedback.</td>
+                  <td>On submit, persist learner response immediately. Keep review flow moving even if LLM feedback is pending.</td>
+                </tr>
+                <tr>
+                  <td>Async LLM feedback verdict</td>
+                  <td><code>FeedbackStore</code>, <code>runFeedbackJob</code>, <code>startFeedbackJobRoute</code>, <code>getFeedbackJobRoute</code>, <code>recordFeedbackVerdictRoute</code>.</td>
+                  <td>Review UI shows pending, completed, failed, and late-feedback fixture states.</td>
+                  <td><span class="status fixture">Frontend fixture-backed</span></td>
+                  <td>Review fixtures and workflow tests include feedback states.</td>
+                  <td>Connect async polling or event stream. Manual memory rating must remain available when local model is slow or unavailable.</td>
+                </tr>
+                <tr>
+                  <td>Calibration outcome</td>
+                  <td><code>submitCalibrationOutcomeRoute</code>, <code>SubmitCalibrationOutcomeInput</code>.</td>
+                  <td>Review UI separates calibration from memory rating in fixture flow.</td>
+                  <td><span class="status fixture">Frontend fixture-backed</span></td>
+                  <td>Review screen code models separate calibration action.</td>
+                  <td>Wire calibration after learner sees answer/feedback. Treat as evidence, not scheduler truth.</td>
+                </tr>
+                <tr>
+                  <td>Learning Copilot proposals</td>
+                  <td><code>createCopilotProposalRoute</code>, proposal/evidence domain types.</td>
+                  <td>No dedicated proposal UI. Chat Dock can simulate tutor-like responses through fixtures.</td>
+                  <td><span class="status backend">Backend only</span></td>
+                  <td>Server route wrapper exists.</td>
+                  <td>Expose proposals inside review feedback and Insights as suggested actions requiring user confirmation.</td>
+                </tr>
+                <tr>
+                  <td>Tutor turns / pedagogy loop</td>
+                  <td><code>createCopilotTutorTurnRoute</code> and agent-runtime/tool seams.</td>
+                  <td>Review screen has hint button and follow-up chat affordance from fixtures.</td>
+                  <td><span class="status fixture">Frontend fixture-backed</span></td>
+                  <td>Chat Dock review-follow-up test exists.</td>
+                  <td>Route tutor turns through backend so it can see expected answer, learner answer, feedback verdict, and provenance.</td>
+                </tr>
+                <tr>
+                  <td>General chat turn</td>
+                  <td><code>createChatTurnRoute</code>, <code>openChatDockRoute</code>, <code>sendChatDockTurnRoute</code>.</td>
+                  <td>Global Chat Dock sends fixture messages. Chat tab is placeholder.</td>
+                  <td><span class="status fixture">Frontend fixture-backed</span></td>
+                  <td>Workflow test opens dock from multiple surfaces and sends turns.</td>
+                  <td>Wire dock first, then promote the Chat tab to a full workspace using the same backend thread model.</td>
+                </tr>
+                <tr>
+                  <td>Agent runtime</td>
+                  <td><code>createDeterministicAgentRuntime</code>, agent runtime types.</td>
+                  <td>No direct UI. Chat responses are fixture-generated.</td>
+                  <td><span class="status backend">Backend only</span></td>
+                  <td>Adapter exports exist.</td>
+                  <td>Local server composition root should inject runtime, model gateway, and tool registry into chat/copilot routes.</td>
+                </tr>
+                <tr>
+                  <td>Tool registry</td>
+                  <td><code>createStudyMemoryReadToolRegistry</code>, <code>createStudyActionProposalToolRegistry</code>, <code>createStudyCommitToolRegistry</code>.</td>
+                  <td>No direct UI. Tool calls are not visualized.</td>
+                  <td><span class="status backend">Backend only</span></td>
+                  <td>Adapter and domain tool-registry modules exist.</td>
+                  <td>Expose tool-call traces only where useful: chat details, feedback provenance, and debug/audit panels.</td>
+                </tr>
+                <tr>
+                  <td>Semantic memory index</td>
+                  <td><code>SemanticMemoryIndexStore</code>, <code>getSemanticIndexStatusRoute</code>, <code>rebuildSemanticMemoryIndexRoute</code>, <code>querySemanticMemoryIndexRoute</code>.</td>
+                  <td>No UI. Chat Dock does not query the semantic index yet.</td>
+                  <td><span class="status backend">Backend only</span></td>
+                  <td>Domain/adapters/server exports are present.</td>
+                  <td>Add Insights status panel, rebuild action with guardrails, and chat-side retrieval evidence display.</td>
+                </tr>
+                <tr>
+                  <td>Statistics</td>
+                  <td><code>StatisticsStore</code>, <code>GetStudyContextStatisticsInput</code>, <code>getStudyContextStatisticsRoute</code>.</td>
+                  <td>Home and Insights use fixture metrics or placeholders.</td>
+                  <td><span class="status fixture">Frontend fixture-backed</span></td>
+                  <td>Statistics route exists. Frontend has no HTTP bridge.</td>
+                  <td>Wire real statistics into Home summaries first, then Insights detail views.</td>
+                </tr>
+                <tr>
+                  <td>Open Learner Model</td>
+                  <td><code>getOpenLearnerModelRoute</code> and statistics/learner model domain state.</td>
+                  <td>Insights placeholder says learner-model work is planned.</td>
+                  <td><span class="status placeholder">Frontend placeholder</span></td>
+                  <td>Server route wrapper exists.</td>
+                  <td>Build Insights around strengths, weak concepts, confidence, evidence trail, and suggested next action.</td>
+                </tr>
+                <tr>
+                  <td>Authoring recipe assets</td>
+                  <td><code>listVersionedSkillAssetsRoute</code>, product asset versioning types.</td>
+                  <td>Authoring screen lists fixture recipe cards and versioned skills.</td>
+                  <td><span class="status fixture">Frontend fixture-backed</span></td>
+                  <td><code>dataClient.listVersionedSkillAssets</code> exists.</td>
+                  <td>Wire asset list to backend and keep edits developer-only for now.</td>
+                </tr>
+                <tr>
+                  <td>Native authoring provider</td>
+                  <td><code>createNativeAuthoringRecipeProvider</code>, <code>listAuthoringRecipeProviderCapabilities</code>, <code>runAuthoringRecipeProvider</code>.</td>
+                  <td>Authoring provider panel is fixture-backed and models local source-to-question generation.</td>
+                  <td><span class="status fixture">Frontend fixture-backed</span></td>
+                  <td>Authoring fixture tests cover provider/run UX.</td>
+                  <td>Connect provider through server composition with local model gateway. Keep cloud providers out of OSS/MIT core.</td>
+                </tr>
+                <tr>
+                  <td>Authoring runs and candidates</td>
+                  <td><code>AuthoringStore</code>, <code>previewAuthoringRunRoute</code>, <code>startAuthoringRunRoute</code>, <code>getAuthoringRunRoute</code>, <code>listAuthoringCandidatesRoute</code>.</td>
+                  <td>Preview, run start, candidate editing, regeneration, validation, and history exist against fixtures.</td>
+                  <td><span class="status fixture">Frontend fixture-backed</span></td>
+                  <td>Playwright workflow tests cover the authoring path.</td>
+                  <td>Add candidate update/regenerate backend routes if missing; then wire end-to-end run lifecycle.</td>
+                </tr>
+                <tr>
+                  <td>MCQ and cloze generation target</td>
+                  <td>Authoring candidate/result types include multiple card/prompt shapes.</td>
+                  <td>Review supports cloze and choice display through fixtures. Authoring UI should expose candidate type validation.</td>
+                  <td><span class="status fixture">Frontend fixture-backed</span></td>
+                  <td>Review UI renders recall, cloze, and choice prompt variants.</td>
+                  <td>Authoring provider must produce recall/typed, cloze, and MCQ candidates with expected answers at creation time.</td>
+                </tr>
+                <tr>
+                  <td>Voice transcript routing</td>
+                  <td><code>voice.ts</code> in domain/adapters, fake voice adapter, transcript targets for review/chat.</td>
+                  <td>No microphone/capture UI and no transcript routing in visible screens.</td>
+                  <td><span class="status backend">Backend only</span></td>
+                  <td>Voice modules are present.</td>
+                  <td>Add voice as an input mode that produces transcripts for review answers or chat turns. Voice is not a separate card type.</td>
+                </tr>
+                <tr>
+                  <td>Persistence composition</td>
+                  <td><code>SynapsePersistenceStore</code> and in-memory/persistence store factories.</td>
+                  <td>Web state is fixture/in-memory only.</td>
+                  <td><span class="status gap">Gap / not wired</span></td>
+                  <td>Adapters expose persistence stores.</td>
+                  <td>Local server runtime must own persistence. Frontend should never import adapters or storage internals.</td>
+                </tr>
+                <tr>
+                  <td>Health and MVP workflow</td>
+                  <td><code>createHealthStatus</code>, <code>createMvpWorkflowRoute</code>, <code>checkLocalModelRoute</code>.</td>
+                  <td>No visible health panel. Provider panel implies status but is not live.</td>
+                  <td><span class="status backend">Backend only</span></td>
+                  <td>Server route wrappers exist.</td>
+                  <td>Add small health/model indicator in topbar and detailed diagnostics in Settings.</td>
+                </tr>
+                <tr>
+                  <td>Frontend/backend package boundary</td>
+                  <td><code>scripts/check-boundaries.mjs</code> prevents forbidden imports and provider leakage.</td>
+                  <td>Web imports contracts and local fixture client, not domain/adapters/server internals.</td>
+                  <td><span class="status real">Frontend real</span></td>
+                  <td>Boundary script exists and should be run by <code>pnpm check</code>.</td>
+                  <td>Keep this guard. Add explicit test for <code>HttpDataClient</code> importing only contracts and fetch/runtime-safe code.</td>
+                </tr>
+                <tr>
+                  <td>Workflow acceptance tests</td>
+                  <td>Backend tests cover domain/adapters/server behavior. Web tests cover fixture workflows.</td>
+                  <td><code>tests/workflow/empty-shell.spec.ts</code> and fixture tests verify current UX.</td>
+                  <td><span class="status real">Frontend real</span></td>
+                  <td>Tests exist for review, authoring, and dock fixture flows.</td>
+                  <td>Add fake-HTTP integration tests for each new real data-client method before switching a screen to HTTP.</td>
+                </tr>
+                <tr>
+                  <td>Language tutoring module</td>
+                  <td>Legacy scope exists in C++ source; web roadmap marks it out of current scope.</td>
+                  <td>No web surface planned now.</td>
+                  <td><span class="status deferred">Deferred</span></td>
+                  <td>Roadmap explicit deferrals mention language tutoring.</td>
+                  <td>Do not wire now. Reintroduce only with a dedicated ADR and product slice.</td>
+                </tr>
+                <tr>
+                  <td>Exam module</td>
+                  <td>Legacy C++ module exists; not part of current web MVP scope.</td>
+                  <td>No web surface planned now.</td>
+                  <td><span class="status deferred">Deferred</span></td>
+                  <td>Roadmap explicit deferrals mention exams.</td>
+                  <td>Do not wire now. Treat as a future product vertical, not hidden backend debt.</td>
+                </tr>
+                <tr>
+                  <td>Wiki module</td>
+                  <td>Legacy C++ wiki exists; not part of current web MVP scope.</td>
+                  <td>No web surface planned now.</td>
+                  <td><span class="status deferred">Deferred</span></td>
+                  <td>Roadmap explicit deferrals mention wiki.</td>
+                  <td>Do not recreate. Source Inbox plus provenance is the current knowledge-material boundary.</td>
+                </tr>
+                <tr>
+                  <td>Knowledge graph visualization</td>
+                  <td>Legacy C++ analytics/knowledge graph exists; web uses semantic memory and OLM direction instead.</td>
+                  <td>No visualization surface now.</td>
+                  <td><span class="status deferred">Deferred</span></td>
+                  <td>Roadmap explicit deferrals mention knowledge graph visualization.</td>
+                  <td>Defer until semantic index and learner model are real. Avoid a decorative graph before it drives decisions.</td>
+                </tr>
+                <tr>
+                  <td>Legacy import/export</td>
+                  <td>Legacy C++ import/export exists; web source ingestion is a different boundary.</td>
+                  <td>No import/export UI beyond fixture source selection.</td>
+                  <td><span class="status deferred">Deferred</span></td>
+                  <td>Roadmap explicit deferrals mention legacy import/export.</td>
+                  <td>Implement Source Inbox first. Add import/export only when there is a clear migration need.</td>
+                </tr>
+                <tr>
+                  <td>Curriculum Authoring Workflow guardrails</td>
+                  <td>Old repo AGENTS guardrails reference CAW and Ollama-only generation. Synapse authoring has equivalent local-first intent.</td>
+                  <td>Authoring screen requires explicit user action in fixtures; generated candidates are not silently added to review.</td>
+                  <td><span class="status fixture">Frontend fixture-backed</span></td>
+                  <td>Authoring workflow requires preview/run/send-to-ratification.</td>
+                  <td>Preserve explicit generation, pending candidate review, local provider path, and source-bound generation in real backend wiring.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section>
+          <div class="section-head">
+            <div>
+              <h2>Current Gaps</h2>
+              <p class="section-note">
+                These are the gaps that can create hidden product risk if left implicit.
+              </p>
+            </div>
+          </div>
+          <div class="body grid cols-2">
+            <div class="callout">
+              <strong>No production transport yet.</strong>
+              The server package exposes route-wrapper functions, but the web app has no real HTTP client
+              and no visible runtime connection to those routes.
+            </div>
+            <div class="callout">
+              <strong>Fixtures are useful but now masking integration risk.</strong>
+              Review, Authoring, Home, and Chat Dock look operational, but they are not mutating the real
+              stores or scheduler.
+            </div>
+            <div class="callout">
+              <strong>Insights is the largest missing frontend surface.</strong>
+              Statistics, Open Learner Model, and Semantic Memory Index exist behind backend seams, but
+              the learner cannot inspect them yet.
+            </div>
+            <div class="callout">
+              <strong>Chat needs grounding before polish.</strong>
+              The dock interaction model is good, but it needs agent runtime, tool registry, semantic memory,
+              and evidence/provenance display to become trustworthy.
+            </div>
+            <div class="callout">
+              <strong>Authoring needs a real ratification bridge.</strong>
+              Candidate editing exists in the UI, but generated material must pass through backend-owned
+              ratification before it becomes durable review content.
+            </div>
+            <div class="callout">
+              <strong>Voice exists below the UI.</strong>
+              The current architecture correctly treats voice as transcript input. The frontend still needs
+              capture controls and transcript review before submission.
+            </div>
+          </div>
+        </section>
+
+        <section>
+          <div class="section-head">
+            <div>
+              <h2>Recommended Implementation Issues</h2>
+              <p class="section-note">
+                These are the smallest coherent follow-up slices to close the wiring gap without losing the
+                larger product direction.
+              </p>
+            </div>
+          </div>
+          <div class="body">
+            <ol>
+              <li>
+                <strong>FW-001 - DataClient contract and local HTTP runtime.</strong>
+                Extract the data-client interface, keep fixture implementation, add local HTTP implementation,
+                and create the local server composition root. Definition of done: web still passes fixtures;
+                fake-HTTP tests pass; boundary checks pass.
+              </li>
+              <li>
+                <strong>FW-002 - Home, health, model status, and study contexts.</strong>
+                Wire dashboard context list, active context, health, and local model status to backend routes.
+                Definition of done: Home can load real context data and report model availability.
+              </li>
+              <li>
+                <strong>FW-003 - Source Inbox, Authoring, and ratification.</strong>
+                Wire source ingestion, recipe assets, provider capability, preview/run, candidates, and
+                candidate-to-ratification. Definition of done: explicit source-bound generation produces
+                pending candidates only.
+              </li>
+              <li>
+                <strong>FW-004 - Review session, learner response, async feedback, and FSRS outcome.</strong>
+                Replace review fixtures with backend session state and feedback jobs while preserving manual
+                rating fallback. Definition of done: a real review creates learner response evidence and
+                scheduler state changes only through backend routes.
+              </li>
+              <li>
+                <strong>FW-005 - Chat Dock and Chat tab runtime.</strong>
+                Wire chat to agent runtime, local model, tool registry, semantic memory, and persisted threads.
+                Definition of done: review follow-up chat sees expected answer, learner response, verdict,
+                and source provenance.
+              </li>
+              <li>
+                <strong>FW-006 - Insights, Open Learner Model, and Semantic Memory Index.</strong>
+                Build learner-facing insight panels from real statistics and semantic index status/query.
+                Definition of done: the learner can inspect strengths, weak concepts, evidence, and next
+                recommended action.
+              </li>
+              <li>
+                <strong>FW-007 - Voice input as transcript source.</strong>
+                Add voice capture/transcript review controls for review answers and chat turns. Definition of
+                done: voice produces editable transcripts and never creates a separate voice card type.
+              </li>
+              <li>
+                <strong>FW-008 - Settings persistence and language policy.</strong>
+                Wire study-language policy and model diagnostics through stable backend ports. Definition of
+                done: frontend preferences remain UX-level, while study-language policy is backend-owned.
+              </li>
+            </ol>
+          </div>
+        </section>
+
+        <section>
+          <div class="section-head">
+            <div>
+              <h2>Audit Notes</h2>
+              <p class="section-note">Important file paths observed during the audit.</p>
+            </div>
+          </div>
+          <div class="body">
+            <ul>
+              <li><span class="path">packages/web/src/data/fixtures.ts</span> is the current frontend seam and explicitly says it should be replaced by a local HTTP client.</li>
+              <li><span class="path">packages/web/src/app/AppShell.tsx</span> owns screen composition and the global Chat Dock.</li>
+              <li><span class="path">packages/web/src/screens/ReviewScreen.tsx</span> contains the richest current frontend behavior.</li>
+              <li><span class="path">packages/web/src/screens/AuthoringScreen.tsx</span> contains the source-to-question UX shell.</li>
+              <li><span class="path">packages/server/src/index.ts</span> exposes route-wrapper functions but is not yet a running HTTP app from the frontend perspective.</li>
+              <li><span class="path">packages/adapters/src/model-gateway.ts</span> contains local model gateway implementations for llama.cpp/Ollama/configured local model.</li>
+              <li><span class="path">scripts/check-boundaries.mjs</span> protects the frontend/backend separation and should stay non-negotiable.</li>
+            </ul>
+          </div>
+        </section>
+
+        <p class="footer">
+          This audit intentionally treats fixture-backed UI as real interaction design but not as real backend
+          integration. That distinction is the main protection against silent migration regressions.
+        </p>
+      </main>
+    </div>
+  </body>
+</html>

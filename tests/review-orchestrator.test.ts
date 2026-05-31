@@ -46,7 +46,8 @@ describe("Review Orchestrator memory branch", () => {
     });
     expect(started.promptInstance).toMatchObject({
       retrievalFacetId: facet.id,
-      promptText: "Retrieve: Recall Bayes formula",
+      promptKind: "recall",
+      promptText: "Write the answer from memory before revealing the expected answer.",
       expectedRecall: "Recall Bayes formula"
     });
     expect(store.currentPrompt(started.session.id)).toEqual(started.promptInstance);
