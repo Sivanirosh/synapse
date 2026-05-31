@@ -9,8 +9,10 @@ import type {
   GetStudyContextStatisticsInput,
   NormalizedSourceRecord,
   RetrievalFacet,
+  RetrievalFacetCandidate,
   SourceAuthorityEligibility,
   SourceClassification,
+  Concept,
   StudyContext,
   StudyContextStatistics
 } from "@synapse/domain";
@@ -36,12 +38,31 @@ export type StudyMemoryReadToolStore = {
   readonly getStudyContextStatistics: (input: GetStudyContextStatisticsInput) => StudyContextStatistics;
 };
 
+export type StudyActionProposalToolStore = StudyMemoryReadToolStore & {
+  readonly createConcept: (input: { readonly studyContextId: string; readonly seed: string }) => Concept;
+  readonly proposeRetrievalFacet: (input: {
+    readonly conceptId: string;
+    readonly expectedRecall: string;
+    readonly sourceAnchorIds: readonly string[];
+  }) => RetrievalFacetCandidate;
+};
+
 export function createStudyMemoryReadToolRegistry(store: StudyMemoryReadToolStore): ToolRegistry {
   return createToolRegistry([
     createStudyContextReadTool(store),
     createSourceContextReadTool(store),
     createRetrievalFacetsReadTool(store),
     createStatisticsReadTool(store)
+  ]);
+}
+
+export function createStudyActionProposalToolRegistry(store: StudyActionProposalToolStore): ToolRegistry {
+  return createToolRegistry([
+    createStudyContextReadTool(store),
+    createSourceContextReadTool(store),
+    createRetrievalFacetsReadTool(store),
+    createStatisticsReadTool(store),
+    createRetrievalFacetProposalTool(store)
   ]);
 }
 
@@ -135,12 +156,110 @@ function createStatisticsReadTool(store: StudyMemoryReadToolStore): ToolDefiniti
   };
 }
 
+function createRetrievalFacetProposalTool(store: StudyActionProposalToolStore): ToolDefinition {
+  return {
+    name: "retrievalFacet.propose",
+    description: "Create a candidate Retrieval Facet draft that still requires Ratification.",
+    mutationClass: "proposal",
+    execute(context) {
+      const studyContextId = requireStudyContextId(context.scope);
+      const conceptSeed = requireStringArgument(context.arguments.conceptSeed, "conceptSeed", "retrievalFacet.propose");
+      const expectedRecall = requireStringArgument(
+        context.arguments.expectedRecall,
+        "expectedRecall",
+        "retrievalFacet.propose"
+      );
+      const sourceAnchorIds = requireStringArrayArgument(
+        context.arguments.sourceAnchorIds,
+        "sourceAnchorIds",
+        "retrievalFacet.propose"
+      );
+
+      assertAuthorityEligibleSourceAnchors({
+        store,
+        studyContextId,
+        sourceAnchorIds,
+        toolName: "retrievalFacet.propose"
+      });
+
+      const concept = store.createConcept({
+        studyContextId,
+        seed: conceptSeed
+      });
+      const candidate = store.proposeRetrievalFacet({
+        conceptId: concept.id,
+        expectedRecall,
+        sourceAnchorIds
+      });
+
+      return {
+        proposal: {
+          concept: mapConcept(concept),
+          candidate: mapCandidate(candidate),
+          requiresRatification: true,
+          scheduled: false
+        }
+      };
+    }
+  };
+}
+
 function requireStudyContextId(scope: ToolExecutionContext["scope"]): string {
   if (typeof scope.studyContextId !== "string" || scope.studyContextId.trim().length === 0) {
     throw new ToolRegistryError("invalid_scope", "Tool execution requires a Study Context scope");
   }
 
   return scope.studyContextId;
+}
+
+function requireStringArgument(value: unknown, field: string, toolName: string): string {
+  if (typeof value !== "string" || value.trim().length === 0) {
+    throw new ToolRegistryError("invalid_tool", `${toolName} requires ${field}`, toolName);
+  }
+
+  return value.trim();
+}
+
+function requireStringArrayArgument(value: unknown, field: string, toolName: string): readonly string[] {
+  if (
+    !Array.isArray(value) ||
+    value.length === 0 ||
+    value.some((item) => typeof item !== "string" || item.trim().length === 0)
+  ) {
+    throw new ToolRegistryError("invalid_tool", `${toolName} requires non-empty ${field}`, toolName);
+  }
+
+  return value.map((item) => item.trim());
+}
+
+function assertAuthorityEligibleSourceAnchors({
+  store,
+  studyContextId,
+  sourceAnchorIds,
+  toolName
+}: {
+  readonly store: StudyActionProposalToolStore;
+  readonly studyContextId: string;
+  readonly sourceAnchorIds: readonly string[];
+  readonly toolName: string;
+}) {
+  const sources = new Set(store.listNormalizedSources(studyContextId).map((source) => source.id));
+
+  for (const sourceId of sourceAnchorIds) {
+    if (!sources.has(sourceId)) {
+      throw new ToolRegistryError("invalid_tool", `${toolName} source anchor is outside the Study Context`, toolName);
+    }
+
+    const eligibility = store.getAuthorityEligibility(sourceId);
+
+    if (!eligibility.eligible) {
+      throw new ToolRegistryError(
+        "invalid_tool",
+        `${toolName} requires authority-eligible source anchors`,
+        toolName
+      );
+    }
+  }
 }
 
 function readNow(context: ToolExecutionContext): string {
@@ -153,6 +272,27 @@ function readNow(context: ToolExecutionContext): string {
   }
 
   return now;
+}
+
+function mapConcept(concept: Concept): AgentRuntimeJsonObject {
+  return {
+    id: concept.id,
+    studyContextId: concept.studyContextId,
+    label: concept.label,
+    createdAt: concept.createdAt
+  };
+}
+
+function mapCandidate(candidate: RetrievalFacetCandidate): AgentRuntimeJsonObject {
+  return {
+    id: candidate.id,
+    conceptId: candidate.conceptId,
+    studyContextId: candidate.studyContextId,
+    expectedRecall: candidate.expectedRecall,
+    sourceAnchorIds: [...candidate.sourceAnchorIds],
+    status: candidate.status,
+    createdAt: candidate.createdAt
+  };
 }
 
 function readOptionalString(value: unknown): string | undefined {
