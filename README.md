@@ -18,6 +18,7 @@ Start with:
   and learner Ratification.
 - `docs/prompt-renderer.md` for deterministic Prompt Instance rendering.
 - `docs/review-orchestrator.md` for the model-independent Review memory branch.
+- `docs/model-gateway.md` for provider-independent model execution.
 - `roadmap/00-matrix.md` for implementation order.
 - `AGENTS.md` for agent workflow conventions.
 

@@ -85,4 +85,36 @@ describe("dependency boundaries", () => {
       }
     );
   });
+
+  it("rejects provider SDK imports outside adapters", async () => {
+    await withFixture(
+      {
+        "packages/domain/src/model-usage.ts": 'import { generateText } from "ai";\n',
+        "packages/server/src/model-usage.ts": 'import { useChat } from "@ai-sdk/react";\n',
+        "packages/adapters/src/model-provider.ts": 'import { generateText } from "ai";\n'
+      },
+      async (root) => {
+        const result = await checkBoundaries(root);
+
+        expect(result.violations).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              rule: "provider-sdk-only-in-adapters",
+              file: "packages/domain/src/model-usage.ts"
+            }),
+            expect.objectContaining({
+              rule: "provider-sdk-only-in-adapters",
+              file: "packages/server/src/model-usage.ts"
+            })
+          ])
+        );
+        expect(result.violations).not.toContainEqual(
+          expect.objectContaining({
+            rule: "provider-sdk-only-in-adapters",
+            file: "packages/adapters/src/model-provider.ts"
+          })
+        );
+      }
+    );
+  });
 });

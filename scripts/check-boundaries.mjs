@@ -9,7 +9,8 @@ const RULES = {
   webLearningTruth: "web-consumes-contracts-not-learning-truth",
   webAdapters: "web-does-not-import-adapters",
   flashcardModelGateway: "flashcard-does-not-import-model-gateway",
-  flashcardLearningCopilot: "flashcard-does-not-import-learning-copilot"
+  flashcardLearningCopilot: "flashcard-does-not-import-learning-copilot",
+  providerSdkOnlyInAdapters: "provider-sdk-only-in-adapters"
 };
 
 export async function checkBoundaries(root = process.cwd()) {
@@ -83,6 +84,17 @@ export async function checkBoundaries(root = process.cwd()) {
           );
         }
       }
+
+      if (!relativeFile.startsWith("packages/adapters/src/") && isProviderSdkSpecifier(specifier)) {
+        violations.push(
+          violation({
+            rule: RULES.providerSdkOnlyInAdapters,
+            file: relativeFile,
+            specifier,
+            message: "Provider SDKs must stay behind Synapse adapter modules."
+          })
+        );
+      }
     }
   }
 
@@ -138,6 +150,10 @@ function extractImportSpecifiers(source) {
 
 function importsSynapsePackage(specifier, packageNames) {
   return packageNames.some((packageName) => specifier === packageName || specifier.startsWith(`${packageName}/`));
+}
+
+function isProviderSdkSpecifier(specifier) {
+  return specifier === "ai" || specifier === "@ai-sdk/react" || specifier.startsWith("@ai-sdk/");
 }
 
 function normalizePath(value) {

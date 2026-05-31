@@ -1,4 +1,5 @@
 import { Rating, State, createEmptyCard, fsrs, generatorParameters, type Card, type Grade } from "ts-fsrs";
+export * from "./model-gateway";
 
 export const domainPackage = {
   name: "@synapse/domain",
