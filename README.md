@@ -11,5 +11,14 @@ Start with:
 - `roadmap/00-matrix.md` for implementation order.
 - `AGENTS.md` for agent workflow conventions.
 
-The implementation stack is intentionally not scaffolded yet. `SYN-001` owns
-the first runnable TypeScript monorepo foundation.
+## Local Workflow
+
+```bash
+pnpm install
+pnpm typecheck
+pnpm check:boundaries
+pnpm test
+pnpm test:workflow
+```
+
+`pnpm check` runs the full local verification path.

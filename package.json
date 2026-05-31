@@ -1,0 +1,33 @@
+{
+  "name": "synapse",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.3.0",
+  "scripts": {
+    "typecheck": "pnpm -r typecheck",
+    "test": "vitest run",
+    "test:workflow": "playwright test",
+    "check:boundaries": "node scripts/check-boundaries.mjs",
+    "check": "pnpm typecheck && pnpm check:boundaries && pnpm test && pnpm test:workflow"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.53.0",
+    "@synapse/adapters": "workspace:*",
+    "@synapse/contracts": "workspace:*",
+    "@synapse/domain": "workspace:*",
+    "@synapse/server": "workspace:*",
+    "@synapse/ui-system": "workspace:*",
+    "@synapse/web": "workspace:*",
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "@vitejs/plugin-react": "^5.0.0",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.5",
+    "vitest": "^3.2.4"
+  },
+  "dependencies": {
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
+  }
+}

@@ -1,0 +1,88 @@
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import { checkBoundaries } from "../scripts/check-boundaries.mjs";
+
+async function withFixture(
+  files: Record<string, string>,
+  run: (root: string) => Promise<void>
+) {
+  const root = await mkdtemp(path.join(tmpdir(), "synapse-boundaries-"));
+
+  try {
+    for (const [relativePath, contents] of Object.entries(files)) {
+      const absolutePath = path.join(root, relativePath);
+      await mkdir(path.dirname(absolutePath), { recursive: true });
+      await writeFile(absolutePath, contents, "utf8");
+    }
+
+    await run(root);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
+describe("dependency boundaries", () => {
+  it("rejects domain imports of server, web, or adapters", async () => {
+    await withFixture(
+      {
+        "packages/domain/src/illegal.ts": 'import "@synapse/adapters";\n'
+      },
+      async (root) => {
+        const result = await checkBoundaries(root);
+
+        expect(result.violations).toContainEqual(
+          expect.objectContaining({
+            rule: "domain-does-not-import-runtime-modules"
+          })
+        );
+      }
+    );
+  });
+
+  it("rejects web imports of Learning truth internals or adapters", async () => {
+    await withFixture(
+      {
+        "packages/web/src/illegal.ts": 'import "@synapse/domain";\nimport "@synapse/adapters";\n'
+      },
+      async (root) => {
+        const result = await checkBoundaries(root);
+
+        expect(result.violations).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              rule: "web-consumes-contracts-not-learning-truth"
+            }),
+            expect.objectContaining({
+              rule: "web-does-not-import-adapters"
+            })
+          ])
+        );
+      }
+    );
+  });
+
+  it("rejects flashcard imports of Model Gateway or Learning Copilot", async () => {
+    await withFixture(
+      {
+        "packages/domain/src/flashcard/illegal.ts":
+          'import "../model-gateway";\nimport "@synapse/domain/learning-copilot";\n'
+      },
+      async (root) => {
+        const result = await checkBoundaries(root);
+
+        expect(result.violations).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              rule: "flashcard-does-not-import-model-gateway"
+            }),
+            expect.objectContaining({
+              rule: "flashcard-does-not-import-learning-copilot"
+            })
+          ])
+        );
+      }
+    );
+  });
+});

@@ -16,12 +16,16 @@ in this repo.
 
 ## Build & Test
 
-The implementation stack is not scaffolded yet. Until `SYN-001` lands, there
-are no repository-wide build commands.
+```bash
+pnpm install
+pnpm typecheck
+pnpm check:boundaries
+pnpm test
+pnpm test:workflow
+```
 
-Once `SYN-001` is implemented, agents should use the commands defined by that
-slice as the canonical local workflow for typecheck, unit tests, and workflow
-acceptance tests.
+Use `pnpm check` before closing an implementation issue; it runs typecheck,
+dependency-boundary checks, unit tests, and workflow acceptance tests.
 
 ## Domain Conventions
 
