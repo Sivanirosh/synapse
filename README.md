@@ -21,6 +21,7 @@ Start with:
 - `docs/model-gateway.md` for provider-independent model execution.
 - `docs/learning-copilot-proposals.md` for source-grounded AI proposal behavior.
 - `docs/learning-copilot-tutor.md` for Pedagogy loop tutor turns and Efficacy evidence.
+- `docs/statistics.md` for memory-health metric definitions.
 - `roadmap/00-matrix.md` for implementation order.
 - `AGENTS.md` for agent workflow conventions.
 

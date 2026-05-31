@@ -338,6 +338,32 @@ export type CalibrationOutcomeResult = {
   readonly schedulerState: SchedulerState;
 };
 
+export type GetStudyContextStatisticsInput = {
+  readonly studyContextId: string;
+  readonly now: string;
+  readonly windowStart?: string;
+  readonly windowEnd?: string;
+};
+
+export type StudyContextStatistics = {
+  readonly studyContextId: string;
+  readonly dueCount: number;
+  readonly reviewVolume: number;
+  readonly observedRetention: {
+    readonly remembered: number;
+    readonly total: number;
+    readonly rate: number;
+  };
+  readonly predictedRetrievability: {
+    readonly source: "scheduler";
+    readonly average: number;
+    readonly facets: readonly {
+      readonly retrievalFacetId: string;
+      readonly value: number;
+    }[];
+  };
+};
+
 export type SchedulerCardState = "New" | "Learning" | "Review" | "Relearning";
 
 export type SchedulerState = {
@@ -506,6 +532,16 @@ export function schedule(reviewEvent: ReviewEvent): SchedulerState {
 export function isDue(state: SchedulerState, now: string): boolean {
   assertValidDateString(now, "now");
   return new Date(state.due).getTime() <= new Date(now).getTime();
+}
+
+export function estimateRetrievability(state: SchedulerState, now: string): number {
+  assertValidDateString(now, "now");
+
+  if (state.state === "New" || state.stability === null) {
+    return 0;
+  }
+
+  return Number(FSRS_SCHEDULER.get_retrievability(toFsrsCard(state), new Date(now), false));
 }
 
 function toFsrsCard(state: SchedulerState): Card {

@@ -5,6 +5,7 @@ export * from "./model-gateway";
 import {
   createInitialSchedulerState,
   createReviewEvent,
+  estimateRetrievability,
   isDue,
   isCalibrationOutcome,
   renderDeterministicPromptInstance,
@@ -13,6 +14,7 @@ import {
 import type {
   ActivePromptContext,
   CalibrationOutcomeResult,
+  GetStudyContextStatisticsInput,
   JsonObject,
   JsonValue,
   AddSourceInboxEntryInput,
@@ -34,6 +36,7 @@ import type {
   RetrievalFacetCandidate,
   ReviewSession,
   ReviewSessionStartResult,
+  StudyContextStatistics,
   SubmitCalibrationOutcomeInput,
   StartReviewSessionInput,
   SubmitMemoryOutcomeInput,
@@ -188,12 +191,18 @@ export type ReviewOrchestratorStore = {
   readonly submitCalibrationOutcome: (input: SubmitCalibrationOutcomeInput) => CalibrationOutcomeResult;
 };
 
+export type StatisticsStore = {
+  readonly getStudyContextStatistics: (input: GetStudyContextStatisticsInput) => StudyContextStatistics;
+  readonly rebuildStatistics: (input: GetStudyContextStatisticsInput) => StudyContextStatistics;
+};
+
 export type SynapsePersistenceStore = LearningEvidenceStore &
   StudyContextStore &
   SourceInboxStore &
   ProvenanceLedgerStore &
   FlashcardStore &
-  ReviewOrchestratorStore;
+  ReviewOrchestratorStore &
+  StatisticsStore;
 
 export function createInMemoryLearningEvidenceStore(): SynapsePersistenceStore {
   return createLearningEvidenceStore(":memory:");
@@ -1308,6 +1317,49 @@ class SqliteLearningEvidenceStore implements SynapsePersistenceStore {
     };
   }
 
+  getStudyContextStatistics(input: GetStudyContextStatisticsInput): StudyContextStatistics {
+    const now = normalizeReviewDate(input.now, "now");
+    const windowStart = input.windowStart ? normalizeReviewDate(input.windowStart, "windowStart") : undefined;
+    const windowEnd = input.windowEnd ? normalizeReviewDate(input.windowEnd, "windowEnd") : undefined;
+    const facets = this.listScheduledRetrievalFacets(input.studyContextId);
+    const memoryEvents = this.readLearningEvents({ studyContextId: input.studyContextId }).filter(
+      (event) =>
+        event.type === "MemoryOutcomeRecorded" &&
+        isWithinStatisticsWindow(event.occurredAt, {
+          windowStart,
+          windowEnd
+        })
+    );
+    const remembered = memoryEvents.filter((event) => isRememberedMemoryRating(event.payload.rating)).length;
+    const predictedFacets = facets.map((facet) => ({
+      retrievalFacetId: facet.id,
+      value: estimateRetrievability(facet.schedulerState, now)
+    }));
+
+    return {
+      studyContextId: input.studyContextId,
+      dueCount: facets.filter((facet) => isDue(facet.schedulerState, now)).length,
+      reviewVolume: memoryEvents.length,
+      observedRetention: {
+        remembered,
+        total: memoryEvents.length,
+        rate: memoryEvents.length === 0 ? 0 : remembered / memoryEvents.length
+      },
+      predictedRetrievability: {
+        source: "scheduler",
+        average:
+          predictedFacets.length === 0
+            ? 0
+            : predictedFacets.reduce((sum, facet) => sum + facet.value, 0) / predictedFacets.length,
+        facets: predictedFacets
+      }
+    };
+  }
+
+  rebuildStatistics(input: GetStudyContextStatisticsInput): StudyContextStatistics {
+    return this.getStudyContextStatistics(input);
+  }
+
   private getSourceInboxEntry(id: string): SourceInboxEntry | undefined {
     const row = this.database
       .prepare(
@@ -2272,6 +2324,30 @@ function normalizeReviewDate(value: unknown, field: string): string {
   }
 
   return new Date(value).toISOString();
+}
+
+function isWithinStatisticsWindow(
+  occurredAt: string,
+  window: {
+    readonly windowStart?: string;
+    readonly windowEnd?: string;
+  }
+): boolean {
+  const occurred = new Date(occurredAt).getTime();
+
+  if (window.windowStart && occurred < new Date(window.windowStart).getTime()) {
+    return false;
+  }
+
+  if (window.windowEnd && occurred > new Date(window.windowEnd).getTime()) {
+    return false;
+  }
+
+  return true;
+}
+
+function isRememberedMemoryRating(value: unknown): boolean {
+  return value === "Hard" || value === "Good" || value === "Easy";
 }
 
 function mapConceptRow(row: SqliteConceptRow): Concept {
