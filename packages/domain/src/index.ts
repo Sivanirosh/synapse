@@ -230,6 +230,39 @@ export type RetrievalFacet = {
   readonly ratifiedAt: string;
 };
 
+export type PromptInstanceKind = "deterministic-recall";
+
+export type PromptInstanceReferences = {
+  readonly retrievalFacetId: string;
+  readonly candidateId: string;
+  readonly conceptId: string;
+  readonly sourceAnchorIds: readonly string[];
+};
+
+export type PromptInstanceScopeAnchor = {
+  readonly kind: "retrieval-facet";
+  readonly retrievalFacetId: string;
+  readonly sourceAnchorIds: readonly string[];
+};
+
+export type PromptInstance = {
+  readonly id: string;
+  readonly renderer: "deterministic";
+  readonly promptKind: PromptInstanceKind;
+  readonly retrievalFacetId: string;
+  readonly studyContextId: string;
+  readonly promptText: string;
+  readonly expectedRecall: string;
+  readonly references: PromptInstanceReferences;
+  readonly scopeAnchor: PromptInstanceScopeAnchor;
+  readonly renderedAt: string;
+};
+
+export type DeterministicPromptRendererInput = {
+  readonly retrievalFacet: RetrievalFacet;
+  readonly renderedAt: string;
+};
+
 export type MemoryRating = (typeof MEMORY_RATINGS)[number];
 export type SchedulerCardState = "New" | "Learning" | "Review" | "Relearning";
 
@@ -269,6 +302,57 @@ export class SchedulerInputError extends Error {
     super(message);
     this.name = "SchedulerInputError";
   }
+}
+
+export class PromptRendererError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "PromptRendererError";
+  }
+}
+
+export function renderDeterministicPromptInstance(input: DeterministicPromptRendererInput): PromptInstance {
+  const facet = input.retrievalFacet;
+
+  if (!isRecord(facet)) {
+    throw new PromptRendererError("Retrieval Facet is required");
+  }
+
+  if (!isSchedulerState(facet.schedulerState) || facet.schedulerState.retrievalFacetId !== facet.id) {
+    throw new PromptRendererError("Prompt renderer accepts only ratified Retrieval Facets with Scheduler state");
+  }
+
+  const expectedRecall = typeof facet.expectedRecall === "string" ? facet.expectedRecall.trim() : "";
+
+  if (expectedRecall.length === 0) {
+    throw new PromptRendererError("Retrieval Facet expectedRecall is required");
+  }
+
+  const renderedAt = normalizePromptDate(input.renderedAt, "renderedAt");
+  const promptText = `Retrieve: ${expectedRecall}`;
+  const idSeed = [facet.id, facet.candidateId, expectedRecall, renderedAt].join("\u0000");
+
+  return {
+    id: `prompt_${hashString(idSeed)}`,
+    renderer: "deterministic",
+    promptKind: "deterministic-recall",
+    retrievalFacetId: facet.id,
+    studyContextId: facet.studyContextId,
+    promptText,
+    expectedRecall,
+    references: {
+      retrievalFacetId: facet.id,
+      candidateId: facet.candidateId,
+      conceptId: facet.conceptId,
+      sourceAnchorIds: [...facet.sourceAnchorIds]
+    },
+    scopeAnchor: {
+      kind: "retrieval-facet",
+      retrievalFacetId: facet.id,
+      sourceAnchorIds: [...facet.sourceAnchorIds]
+    },
+    renderedAt
+  };
 }
 
 export function createInitialSchedulerState(input: InitialSchedulerStateInput): SchedulerState {
@@ -433,6 +517,29 @@ function isMemoryRating(value: unknown): value is MemoryRating {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function normalizePromptDate(value: unknown, field: string): string {
+  if (typeof value !== "string" || value.trim().length === 0) {
+    throw new PromptRendererError(`${field} is required`);
+  }
+
+  if (Number.isNaN(new Date(value).getTime())) {
+    throw new PromptRendererError(`${field} must be a valid date`);
+  }
+
+  return new Date(value).toISOString();
+}
+
+function hashString(value: string): string {
+  let hash = 0x811c9dc5;
+
+  for (let index = 0; index < value.length; index += 1) {
+    hash ^= value.charCodeAt(index);
+    hash = Math.imul(hash, 0x01000193);
+  }
+
+  return (hash >>> 0).toString(16).padStart(8, "0");
 }
 
 function assertNonEmptyString(value: unknown, field: string): asserts value is string {

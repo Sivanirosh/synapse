@@ -16,6 +16,7 @@ Start with:
 - `docs/scheduler.md` for the FSRS ReviewEvent scheduler contract.
 - `docs/flashcard-ratification.md` for Concepts, candidate Retrieval Facets,
   and learner Ratification.
+- `docs/prompt-renderer.md` for deterministic Prompt Instance rendering.
 - `roadmap/00-matrix.md` for implementation order.
 - `AGENTS.md` for agent workflow conventions.
 
