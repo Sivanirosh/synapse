@@ -10,7 +10,10 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@synapse/domain": "workspace:*"
+    "@ai-sdk/openai-compatible": "^2.0.48",
+    "@synapse/domain": "workspace:*",
+    "ai": "^6.0.193",
+    "zod": "^4.4.3"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

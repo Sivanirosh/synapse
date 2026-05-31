@@ -21,6 +21,7 @@ import type {
   StudyContextStatistics
 } from "@synapse/domain";
 import type { AgentRuntimeJsonObject } from "@synapse/domain/agent-runtime";
+import type { StudyMemoryQueryInput, StudyMemoryQueryResult } from "./study-memory-retrieval.ts";
 
 export { ToolRegistryError } from "@synapse/domain/tool-registry";
 export type {
@@ -41,6 +42,7 @@ export type StudyMemoryReadToolStore = {
   readonly listScheduledRetrievalFacets: (studyContextId: string) => RetrievalFacet[];
   readonly getStudyContextStatistics: (input: GetStudyContextStatisticsInput) => StudyContextStatistics;
   readonly querySemanticMemoryIndex: (input: QuerySemanticMemoryIndexInput) => SemanticMemoryIndexQueryResult;
+  readonly queryStudyMemory?: (input: StudyMemoryQueryInput) => StudyMemoryQueryResult;
 };
 
 export type StudyActionProposalToolStore = StudyMemoryReadToolStore & {
@@ -193,6 +195,26 @@ function createSemanticMemoryQueryTool(store: StudyMemoryReadToolStore): ToolDef
     mutationClass: "read",
     execute(context) {
       const studyContextId = requireStudyContextId(context.scope);
+
+      if (store.queryStudyMemory) {
+        const studyMemory = store.queryStudyMemory({
+          studyContextId,
+          query: requireStringArgument(context.arguments.query, "query", "semanticMemory.query"),
+          filters: readSemanticMemoryFilters(context.arguments.filters),
+          limit: readOptionalNumber(context.arguments.limit)
+        });
+
+        return {
+          semanticMemory: {
+            ...studyMemory,
+            results: studyMemory.evidence.map((item) => ({
+              record: item.record,
+              score: item.score,
+              matchedTerms: item.matchedSignals
+            }))
+          }
+        };
+      }
 
       return {
         semanticMemory: store.querySemanticMemoryIndex({
