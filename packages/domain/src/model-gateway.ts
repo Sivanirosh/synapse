@@ -40,7 +40,12 @@ export type ModelGatewayRequest = {
   readonly model: string;
   readonly messages: readonly ModelGatewayMessage[];
   readonly responseFormat?: ModelGatewayResponseFormat;
+  readonly responseJsonSchema?: ModelGatewayJsonObject;
+  readonly responseJsonName?: string;
+  readonly responseJsonDescription?: string;
   readonly toolCallPolicy?: ModelGatewayToolCallPolicy;
+  readonly timeoutMs?: number;
+  readonly maxOutputTokens?: number;
   readonly metadata?: ModelGatewayJsonObject;
 };
 
@@ -52,13 +57,113 @@ export type ModelGatewayResponse = {
   readonly finishReason: ModelGatewayFinishReason;
 };
 
+export type ModelGatewayErrorCode =
+  | "model_unavailable"
+  | "structured_output_invalid"
+  | "stream_failed"
+  | "provider_unsupported"
+  | "timeout";
+
+export type ModelGatewayStructuredResult<TValue extends ModelGatewayJsonValue> = {
+  readonly id: string;
+  readonly model: string;
+  readonly value: TValue;
+  readonly text: string;
+  readonly chunks: readonly ModelGatewayChunk[];
+  readonly finishReason: ModelGatewayFinishReason;
+};
+
+export type ModelGatewayFeedbackVerdict = ModelGatewayJsonObject & {
+  readonly correctness: "correct" | "partial" | "incorrect" | "unjudgeable";
+  readonly missingPieces: readonly string[];
+  readonly misconceptionTags: readonly string[];
+  readonly sourceAnchorIds: readonly string[];
+  readonly suggestedMemoryOutcome: "Again" | "Hard" | "Good" | "Easy" | null;
+  readonly feedbackText: string;
+};
+
+export type ModelGatewayFeedbackVerdictInput = {
+  readonly model?: string;
+  readonly promptInstance: ModelGatewayJsonValue;
+  readonly answerKey: ModelGatewayJsonValue;
+  readonly learnerResponse: ModelGatewayJsonValue;
+  readonly timeoutMs?: number;
+  readonly metadata?: ModelGatewayJsonObject;
+};
+
+export type ModelGatewayAuthoringCandidate = ModelGatewayJsonObject & {
+  readonly conceptLabel?: string;
+  readonly expectedRecall?: string;
+  readonly answerKey?: ModelGatewayJsonObject;
+  readonly promptFormatPolicy?: ModelGatewayJsonObject;
+  readonly sourceAnchorIds?: readonly string[];
+};
+
+export type ModelGatewayAuthoringCandidatesValue = ModelGatewayJsonObject & {
+  readonly candidates: readonly ModelGatewayAuthoringCandidate[];
+};
+
+export type ModelGatewayAuthoringCandidatesInput = {
+  readonly model?: string;
+  readonly sourceText: string;
+  readonly languagePolicy: ModelGatewayJsonValue;
+  readonly skillAssets: readonly ModelGatewayJsonObject[];
+  readonly timeoutMs?: number;
+  readonly metadata?: ModelGatewayJsonObject;
+};
+
+export type ModelGatewayAgentTurnInput = {
+  readonly model?: string;
+  readonly system: string;
+  readonly user: ModelGatewayJsonValue;
+  readonly toolCallPolicy?: ModelGatewayToolCallPolicy;
+  readonly timeoutMs?: number;
+  readonly metadata?: ModelGatewayJsonObject;
+};
+
+export type ModelGatewayAgentTurnResult = {
+  readonly id: string;
+  readonly model: string;
+  readonly text: string;
+  readonly chunks: readonly ModelGatewayChunk[];
+  readonly finishReason: ModelGatewayFinishReason;
+};
+
+export type ModelGatewayEmbeddingInput = {
+  readonly model?: string;
+  readonly texts: readonly string[];
+  readonly timeoutMs?: number;
+  readonly metadata?: ModelGatewayJsonObject;
+};
+
+export type ModelGatewayEmbeddingResult = {
+  readonly model: string;
+  readonly embeddings: readonly {
+    readonly text: string;
+    readonly vector: readonly number[];
+  }[];
+};
+
 export type ModelGateway = {
   readonly run: (request: ModelGatewayRequest) => Promise<ModelGatewayResponse>;
+  readonly generateFeedbackVerdict?: (
+    input: ModelGatewayFeedbackVerdictInput
+  ) => Promise<ModelGatewayStructuredResult<ModelGatewayFeedbackVerdict>>;
+  readonly generateAuthoringCandidates?: (
+    input: ModelGatewayAuthoringCandidatesInput
+  ) => Promise<ModelGatewayStructuredResult<ModelGatewayAuthoringCandidatesValue>>;
+  readonly streamAgentTurn?: (input: ModelGatewayAgentTurnInput) => Promise<ModelGatewayAgentTurnResult>;
+  readonly embedTexts?: (input: ModelGatewayEmbeddingInput) => Promise<ModelGatewayEmbeddingResult>;
 };
 
 export class ModelGatewayError extends Error {
-  constructor(message: string) {
-    super(message);
+  readonly code?: ModelGatewayErrorCode;
+
+  constructor(message: string);
+  constructor(code: ModelGatewayErrorCode, message: string);
+  constructor(codeOrMessage: ModelGatewayErrorCode | string, message?: string) {
+    super(message ?? codeOrMessage);
     this.name = "ModelGatewayError";
+    this.code = message ? (codeOrMessage as ModelGatewayErrorCode) : undefined;
   }
 }

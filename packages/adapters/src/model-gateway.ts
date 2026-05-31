@@ -1,10 +1,25 @@
+import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
+import { generateText, jsonSchema, Output } from "ai";
+import { z } from "zod";
 import {
   ModelGatewayError,
   type ModelGateway,
+  type ModelGatewayAgentTurnInput,
+  type ModelGatewayAgentTurnResult,
+  type ModelGatewayAuthoringCandidate,
+  type ModelGatewayAuthoringCandidatesInput,
+  type ModelGatewayAuthoringCandidatesValue,
   type ModelGatewayChunk,
+  type ModelGatewayEmbeddingInput,
+  type ModelGatewayEmbeddingResult,
+  type ModelGatewayFeedbackVerdict,
+  type ModelGatewayFeedbackVerdictInput,
   type ModelGatewayFinishReason,
+  type ModelGatewayJsonObject,
+  type ModelGatewayJsonValue,
   type ModelGatewayRequest,
-  type ModelGatewayResponse
+  type ModelGatewayResponse,
+  type ModelGatewayStructuredResult
 } from "@synapse/domain/model-gateway";
 
 export type DeterministicModelGatewayFixture = {
@@ -37,6 +52,7 @@ export type ModelGatewayHttpFetch = (
 export type LlamaCppModelGatewayOptions = {
   readonly baseUrl?: string;
   readonly model?: string;
+  readonly apiKey?: string;
   readonly temperature?: number;
   readonly timeoutMs?: number;
   readonly fetch?: ModelGatewayHttpFetch;
@@ -45,6 +61,7 @@ export type LlamaCppModelGatewayOptions = {
 export type OllamaModelGatewayOptions = {
   readonly baseUrl?: string;
   readonly model?: string;
+  readonly apiKey?: string;
   readonly temperature?: number;
   readonly timeoutMs?: number;
   readonly fetch?: ModelGatewayHttpFetch;
@@ -56,6 +73,7 @@ export type LocalModelGatewayOptions = {
   readonly runtime?: LocalModelGatewayRuntime;
   readonly baseUrl?: string;
   readonly model?: string;
+  readonly apiKey?: string;
   readonly temperature?: number;
   readonly timeoutMs?: number;
   readonly fetch?: ModelGatewayHttpFetch;
@@ -63,10 +81,11 @@ export type LocalModelGatewayOptions = {
 
 const DEFAULT_LLAMA_CPP_BASE_URL = "http://127.0.0.1:8081";
 const DEFAULT_OLLAMA_BASE_URL = "http://127.0.0.1:11434";
+const DEFAULT_TOTAL_TIMEOUT_MS = 30_000;
 
 export function createDeterministicModelGateway(fixture: DeterministicModelGatewayFixture = {}): ModelGateway {
-  return {
-    async run(request: ModelGatewayRequest): Promise<ModelGatewayResponse> {
+  return createTaskShapedModelGateway(
+    async (request: ModelGatewayRequest): Promise<ModelGatewayResponse> => {
       assertModelRequest(request);
 
       const chunks = fixture.chunks ?? [
@@ -92,15 +111,15 @@ export function createDeterministicModelGateway(fixture: DeterministicModelGatew
         finishReason: inferFinishReason(chunks)
       };
     }
-  };
+  );
 }
 
 export function createLlamaCppModelGateway(options: LlamaCppModelGatewayOptions = {}): ModelGateway {
   const baseUrl = normalizeBaseUrl(options.baseUrl ?? DEFAULT_LLAMA_CPP_BASE_URL);
   const fetcher = resolveFetch(options.fetch);
 
-  return {
-    async run(request: ModelGatewayRequest): Promise<ModelGatewayResponse> {
+  return createTaskShapedModelGateway(
+    async (request: ModelGatewayRequest): Promise<ModelGatewayResponse> => {
       assertModelRequest(request);
 
       const model = options.model ?? request.model;
@@ -109,20 +128,30 @@ export function createLlamaCppModelGateway(options: LlamaCppModelGatewayOptions 
         messages: toLocalChatMessages(request.messages),
         stream: false,
         temperature: options.temperature ?? 0,
-        ...(request.responseFormat === "json" ? { response_format: { type: "json_object" } } : {})
-      }, options.timeoutMs);
+        ...(request.responseFormat === "json" ? { response_format: toOpenAiResponseFormat(request) } : {})
+      }, request.timeoutMs ?? options.timeoutMs).catch((error) => {
+        if (request.responseFormat !== "json" || !request.responseJsonSchema) throw error;
+
+        return postJson("llama.cpp", fetcher, `${baseUrl}/v1/chat/completions`, {
+          model,
+          messages: toLocalChatMessages(request.messages),
+          stream: false,
+          temperature: options.temperature ?? 0,
+          response_format: { type: "json_object" }
+        }, request.timeoutMs ?? options.timeoutMs);
+      });
 
       return parseOpenAiChatCompletion("llama.cpp", payload, model, request);
     }
-  };
+  );
 }
 
 export function createOllamaModelGateway(options: OllamaModelGatewayOptions = {}): ModelGateway {
   const baseUrl = normalizeBaseUrl(options.baseUrl ?? DEFAULT_OLLAMA_BASE_URL);
   const fetcher = resolveFetch(options.fetch);
 
-  return {
-    async run(request: ModelGatewayRequest): Promise<ModelGatewayResponse> {
+  return createTaskShapedModelGateway(
+    async (request: ModelGatewayRequest): Promise<ModelGatewayResponse> => {
       assertModelRequest(request);
 
       const model = options.model ?? request.model;
@@ -133,20 +162,37 @@ export function createOllamaModelGateway(options: OllamaModelGatewayOptions = {}
         options: {
           temperature: options.temperature ?? 0
         },
-        ...(request.responseFormat === "json" ? { format: "json" } : {})
-      }, options.timeoutMs);
+        ...(request.responseFormat === "json" ? { format: request.responseJsonSchema ?? "json" } : {})
+      }, request.timeoutMs ?? options.timeoutMs).catch((error) => {
+        if (request.responseFormat !== "json" || !request.responseJsonSchema) throw error;
+
+        return postJson("Ollama", fetcher, `${baseUrl}/api/chat`, {
+          model,
+          messages: toLocalChatMessages(request.messages),
+          stream: false,
+          options: {
+            temperature: options.temperature ?? 0
+          },
+          format: "json"
+        }, request.timeoutMs ?? options.timeoutMs);
+      });
 
       return parseOllamaChatResponse(payload, model);
     }
-  };
+  );
 }
 
 export function createLocalModelGateway(options: LocalModelGatewayOptions = {}): ModelGateway {
-  if ((options.runtime ?? "llama.cpp") === "ollama") {
-    return createOllamaModelGateway(options);
-  }
-
-  return createLlamaCppModelGateway(options);
+  const runtime = options.runtime ?? "llama.cpp";
+  return createAiSdkOpenAiCompatibleModelGateway({
+    providerName: runtime,
+    baseUrl: options.baseUrl ?? (runtime === "ollama" ? DEFAULT_OLLAMA_BASE_URL : DEFAULT_LLAMA_CPP_BASE_URL),
+    model: options.model,
+    apiKey: options.apiKey ?? (runtime === "ollama" ? "ollama" : "local"),
+    temperature: options.temperature,
+    timeoutMs: options.timeoutMs,
+    fetch: options.fetch
+  });
 }
 
 export function createConfiguredLocalModelGateway(
@@ -160,9 +206,490 @@ export function createConfiguredLocalModelGateway(
       env.SYNAPSE_MODEL_BASE_URL ??
       (runtime === "ollama" ? env.OLLAMA_BASE_URL ?? DEFAULT_OLLAMA_BASE_URL : env.LLAMA_CPP_BASE_URL ?? DEFAULT_LLAMA_CPP_BASE_URL),
     model: env.SYNAPSE_MODEL ?? env.LLAMA_CPP_MODEL ?? env.OLLAMA_MODEL,
+    apiKey: env.SYNAPSE_MODEL_API_KEY,
     temperature: parseTemperature(env.SYNAPSE_MODEL_TEMPERATURE),
     timeoutMs: parseTimeoutMs(env.SYNAPSE_MODEL_TIMEOUT_MS)
   });
+}
+
+export type AiSdkOpenAiCompatibleModelGatewayOptions = {
+  readonly providerName: string;
+  readonly baseUrl: string;
+  readonly model?: string;
+  readonly apiKey?: string;
+  readonly temperature?: number;
+  readonly timeoutMs?: number;
+  readonly fetch?: ModelGatewayHttpFetch;
+};
+
+export function createAiSdkOpenAiCompatibleModelGateway(
+  options: AiSdkOpenAiCompatibleModelGatewayOptions
+): ModelGateway {
+  const provider = createOpenAICompatible({
+    name: options.providerName,
+    baseURL: toOpenAiCompatibleBaseUrl(options.baseUrl),
+    apiKey: options.apiKey,
+    includeUsage: true,
+    supportsStructuredOutputs: true,
+    fetch: options.fetch ? adaptModelGatewayFetch(options.fetch) : undefined
+  });
+
+  return createTaskShapedModelGateway(
+    async (request: ModelGatewayRequest): Promise<ModelGatewayResponse> => {
+      assertModelRequest(request);
+      const model = options.model ?? request.model;
+      const startedAt = Date.now();
+
+      try {
+        const result = await generateAiSdkTextWithStructuredFallback(provider(model), request, options);
+        const text = request.responseFormat === "json" ? JSON.stringify(result.output) : result.text;
+        const finishReason = mapAiSdkFinishReason(result.finishReason);
+
+        return {
+          id: result.response.id ?? `${options.providerName}_${hashString(`${model}:${startedAt}:${text}`)}`,
+          model: result.response.modelId ?? model,
+          text,
+          chunks: [
+            ...(text.length > 0 ? [{ type: "text-delta" as const, text }] : []),
+            { type: "finish" as const, finishReason }
+          ],
+          finishReason
+        };
+      } catch (error) {
+        throw new ModelGatewayError(classifyProviderError(error), `${options.providerName} request failed: ${errorMessage(error)}`);
+      }
+    }
+  );
+}
+
+export async function generateFeedbackVerdictWithModelGateway(
+  gateway: ModelGateway,
+  input: ModelGatewayFeedbackVerdictInput
+) {
+  if (gateway.generateFeedbackVerdict) {
+    return gateway.generateFeedbackVerdict(input);
+  }
+
+  return generateFeedbackVerdictWithRun(gateway.run, input);
+}
+
+export async function generateAuthoringCandidatesWithModelGateway(
+  gateway: ModelGateway,
+  input: ModelGatewayAuthoringCandidatesInput
+) {
+  if (gateway.generateAuthoringCandidates) {
+    return gateway.generateAuthoringCandidates(input);
+  }
+
+  return generateAuthoringCandidatesWithRun(gateway.run, input);
+}
+
+export async function streamAgentTurnWithModelGateway(gateway: ModelGateway, input: ModelGatewayAgentTurnInput) {
+  if (gateway.streamAgentTurn) {
+    return gateway.streamAgentTurn(input);
+  }
+
+  return streamAgentTurnWithRun(gateway.run, input);
+}
+
+function createTaskShapedModelGateway(run: ModelGateway["run"]): ModelGateway {
+  return {
+    run,
+    generateFeedbackVerdict(input) {
+      return generateFeedbackVerdictWithRun(run, input);
+    },
+    generateAuthoringCandidates(input) {
+      return generateAuthoringCandidatesWithRun(run, input);
+    },
+    streamAgentTurn(input) {
+      return streamAgentTurnWithRun(run, input);
+    },
+    embedTexts(input) {
+      return embedTextsUnsupported(input);
+    }
+  };
+}
+
+const FEEDBACK_VERDICT_RESPONSE_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  properties: {
+    correctness: {
+      type: "string",
+      enum: ["correct", "partial", "incorrect", "unjudgeable"]
+    },
+    missingPieces: {
+      type: "array",
+      items: { type: "string" }
+    },
+    misconceptionTags: {
+      type: "array",
+      items: { type: "string" }
+    },
+    sourceAnchorIds: {
+      type: "array",
+      items: { type: "string" }
+    },
+    suggestedMemoryOutcome: {
+      anyOf: [
+        {
+          type: "string",
+          enum: ["Again", "Hard", "Good", "Easy"]
+        },
+        { type: "null" }
+      ]
+    },
+    feedbackText: {
+      type: "string"
+    }
+  },
+  required: [
+    "correctness",
+    "missingPieces",
+    "misconceptionTags",
+    "sourceAnchorIds",
+    "suggestedMemoryOutcome",
+    "feedbackText"
+  ]
+} as const;
+
+async function generateFeedbackVerdictWithRun(
+  run: ModelGateway["run"],
+  input: ModelGatewayFeedbackVerdictInput
+) {
+  const response = await run({
+    model: input.model ?? "local-feedback-judge",
+    messages: [
+      {
+        role: "system",
+        content:
+          "Return only a Feedback Verdict object matching the provided JSON Schema. Use exact enum values. suggestedMemoryOutcome is a recommendation only and must not change scheduling."
+      },
+      {
+        role: "user",
+        content: JSON.stringify({
+          promptInstance: input.promptInstance,
+          answerKey: input.answerKey,
+          learnerResponse: input.learnerResponse
+        })
+      }
+    ],
+    responseFormat: "json",
+    responseJsonSchema: FEEDBACK_VERDICT_RESPONSE_SCHEMA,
+    responseJsonName: "FeedbackVerdict",
+    responseJsonDescription:
+      "A bounded review feedback verdict for one learner response. It is recorded as learning evidence and does not mutate scheduling.",
+    toolCallPolicy: "none",
+    timeoutMs: input.timeoutMs ?? 20_000,
+    metadata: input.metadata
+  });
+
+  return {
+    id: response.id,
+    model: response.model,
+    value: parseFeedbackVerdictValue(response.text),
+    text: response.text,
+    chunks: response.chunks,
+    finishReason: response.finishReason
+  };
+}
+
+async function generateAuthoringCandidatesWithRun(
+  run: ModelGateway["run"],
+  input: ModelGatewayAuthoringCandidatesInput
+) {
+  const response = await runAuthoringCandidatesRequest(run, input);
+
+  try {
+    return toAuthoringCandidatesResult(response);
+  } catch (error) {
+    if (!(error instanceof ModelGatewayError) || error.code !== "structured_output_invalid") throw error;
+    if (readOptionalJsonObject(input.metadata?.repair)) throw error;
+
+    const repairResponse = await runAuthoringCandidatesRequest(run, {
+      ...input,
+      metadata: {
+        ...(input.metadata ?? {}),
+        repair: {
+          previousModelOutput: response.text,
+          validationIssues: [
+            {
+              field: "modelOutput",
+              code: error.code,
+              message: error.message
+            }
+          ]
+        }
+      }
+    });
+
+    return toAuthoringCandidatesResult(repairResponse);
+  }
+}
+
+async function runAuthoringCandidatesRequest(
+  run: ModelGateway["run"],
+  input: ModelGatewayAuthoringCandidatesInput
+): Promise<ModelGatewayResponse> {
+  const allowedSourceAnchorIds = Array.isArray(input.metadata?.sourceIds)
+    ? input.metadata.sourceIds.filter((sourceId): sourceId is string => typeof sourceId === "string")
+    : [];
+  const authoringSchema = createAuthoringCandidatesResponseSchema(allowedSourceAnchorIds);
+  const repair = readOptionalJsonObject(input.metadata?.repair);
+  const response = await run({
+    model: input.model ?? "local-authoring",
+    messages: [
+      {
+        role: "system",
+        content:
+          "Return only an AuthoringCandidates JSON object matching the provided JSON Schema. Each candidate must include conceptLabel, expectedRecall, answerKey, promptFormatPolicy, and sourceAnchorIds. Use only allowed sourceAnchorIds. Generate recall, cloze, and choice when requested. If repair context is present, correct the invalid candidates and return the full candidates array."
+      },
+      {
+        role: "user",
+        content: JSON.stringify({
+          sourceText: input.sourceText,
+          languagePolicy: input.languagePolicy,
+          skillAssets: input.skillAssets,
+          allowedSourceAnchorIds,
+          ...(repair ? { repair } : {})
+        })
+      }
+    ],
+    responseFormat: "json",
+    responseJsonSchema: z.toJSONSchema(authoringSchema) as ModelGatewayJsonObject,
+    responseJsonName: "AuthoringCandidates",
+    responseJsonDescription:
+      "Generated retrieval-card candidates grounded in selected Synapse source anchors and ready for contract validation.",
+    toolCallPolicy: "none",
+    timeoutMs: input.timeoutMs,
+    metadata: input.metadata
+  });
+
+  return response;
+}
+
+function toAuthoringCandidatesResult(response: ModelGatewayResponse): ModelGatewayStructuredResult<ModelGatewayAuthoringCandidatesValue> {
+  return {
+    id: response.id,
+    model: response.model,
+    value: parseAuthoringCandidatesValue(response.text),
+    text: response.text,
+    chunks: response.chunks,
+    finishReason: response.finishReason
+  };
+}
+
+async function streamAgentTurnWithRun(
+  run: ModelGateway["run"],
+  input: ModelGatewayAgentTurnInput
+): Promise<ModelGatewayAgentTurnResult> {
+  const response = await run({
+    model: input.model ?? "local-learning-copilot-chat",
+    messages: [
+      {
+        role: "system",
+        content: input.system
+      },
+      {
+        role: "user",
+        content: JSON.stringify(input.user)
+      }
+    ],
+    responseFormat: "text",
+    toolCallPolicy: input.toolCallPolicy ?? "none",
+    timeoutMs: input.timeoutMs,
+    metadata: input.metadata
+  });
+
+  return {
+    id: response.id,
+    model: response.model,
+    text: response.text,
+    chunks: response.chunks,
+    finishReason: response.finishReason
+  };
+}
+
+async function embedTextsUnsupported(input: ModelGatewayEmbeddingInput): Promise<ModelGatewayEmbeddingResult> {
+  if (!Array.isArray(input.texts) || input.texts.some((text) => typeof text !== "string")) {
+    throw new ModelGatewayError("structured_output_invalid", "Embedding input texts must be strings");
+  }
+
+  throw new ModelGatewayError(
+    "provider_unsupported",
+    "The configured local Model Gateway does not expose an embeddings adapter yet"
+  );
+}
+
+function parseFeedbackVerdictValue(text: string): ModelGatewayFeedbackVerdict {
+  const value = parseJsonObject(text, "Feedback Verdict");
+  const correctness = value.correctness;
+  const suggestedMemoryOutcome = value.suggestedMemoryOutcome;
+  const feedbackText = readRequiredString(value.feedbackText);
+  const missingPieces = readStringArray(value.missingPieces);
+  const misconceptionTags = readStringArray(value.misconceptionTags);
+  const sourceAnchorIds = readStringArray(value.sourceAnchorIds);
+
+  if (!["correct", "partial", "incorrect", "unjudgeable"].includes(String(correctness))) {
+    throw new ModelGatewayError("structured_output_invalid", "Feedback Verdict correctness is invalid");
+  }
+
+  if (
+    suggestedMemoryOutcome !== null &&
+    !["Again", "Hard", "Good", "Easy"].includes(String(suggestedMemoryOutcome))
+  ) {
+    throw new ModelGatewayError("structured_output_invalid", "Feedback Verdict suggestedMemoryOutcome is invalid");
+  }
+
+  if (!feedbackText) {
+    throw new ModelGatewayError("structured_output_invalid", "Feedback Verdict feedbackText is required");
+  }
+
+  return {
+    correctness: correctness as ModelGatewayFeedbackVerdict["correctness"],
+    missingPieces,
+    misconceptionTags,
+    sourceAnchorIds,
+    suggestedMemoryOutcome: suggestedMemoryOutcome as ModelGatewayFeedbackVerdict["suggestedMemoryOutcome"],
+    feedbackText
+  };
+}
+
+function parseAuthoringCandidatesValue(text: string): ModelGatewayAuthoringCandidatesValue {
+  const value = parseJsonObject(text, "Authoring candidates");
+  const parsed = createAuthoringCandidatesResponseSchema().safeParse(value);
+
+  if (!parsed.success) {
+    throw new ModelGatewayError("structured_output_invalid", "Authoring model output requires candidates");
+  }
+
+  return {
+    candidates: parsed.data.candidates.map((record): ModelGatewayAuthoringCandidate => {
+      return {
+        conceptLabel: record.conceptLabel,
+        expectedRecall: record.expectedRecall,
+        answerKey: record.answerKey,
+        promptFormatPolicy: record.promptFormatPolicy,
+        sourceAnchorIds: record.sourceAnchorIds
+      };
+    })
+  };
+}
+
+function createAuthoringCandidatesResponseSchema(allowedSourceAnchorIds: readonly string[] = []) {
+  const sourceAnchorId = createSourceAnchorIdSchema(allowedSourceAnchorIds);
+  const sourceAnchorIds = z.array(sourceAnchorId).min(1);
+  const promptFormat = z.enum(["recall", "cloze", "choice"]);
+
+  return z
+    .object({
+      candidates: z
+        .array(
+          z
+            .object({
+              conceptLabel: z.string().trim().min(1),
+              expectedRecall: z.string().trim().min(1),
+              answerKey: z
+                .object({
+                  expected: z.string().trim().min(1),
+                  acceptedVariants: z.array(z.string().trim().min(1)).optional(),
+                  rubric: z.array(z.string().trim().min(1)).optional(),
+                  commonExclusions: z.array(z.string().trim().min(1)).optional(),
+                  sourceAnchorIds: sourceAnchorIds.optional()
+                })
+                .strict(),
+              promptFormatPolicy: z
+                .object({
+                  primary: promptFormat,
+                  alternates: z.array(promptFormat),
+                  cloze: z
+                    .object({
+                      text: z.string().trim().min(1),
+                      spans: z.array(
+                        z
+                          .object({
+                            id: z.string().trim().min(1),
+                            start: z.number().int().min(0),
+                            end: z.number().int().min(1),
+                            answer: z.string().trim().min(1)
+                          })
+                          .strict()
+                      )
+                    })
+                    .strict()
+                    .optional(),
+                  choice: z
+                    .object({
+                      options: z
+                        .array(
+                          z
+                            .object({
+                              id: z.string().trim().min(1),
+                              text: z.string().trim().min(1),
+                              isCorrect: z.boolean(),
+                              rationale: z.string().trim().min(1).optional()
+                            })
+                            .strict()
+                        )
+                        .min(2)
+                    })
+                    .strict()
+                    .optional()
+                })
+                .strict(),
+              sourceAnchorIds
+            })
+            .strict()
+        )
+        .min(1)
+    })
+    .strict();
+}
+
+function createSourceAnchorIdSchema(allowedSourceAnchorIds: readonly string[]) {
+  const unique = [...new Set(allowedSourceAnchorIds.filter((sourceId) => sourceId.trim().length > 0))];
+  if (unique.length === 0) return z.string().trim().min(1);
+
+  return z.enum(unique as [string, ...string[]]);
+}
+
+function parseJsonObject(text: string, label: string): ModelGatewayJsonObject {
+  let value: unknown;
+
+  try {
+    value = JSON.parse(text);
+  } catch {
+    throw new ModelGatewayError("structured_output_invalid", `${label} model output must be valid JSON`);
+  }
+
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new ModelGatewayError("structured_output_invalid", `${label} model output must be an object`);
+  }
+
+  return value as ModelGatewayJsonObject;
+}
+
+function readRequiredString(value: unknown): string {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+function readOptionalString(value: unknown): string | undefined {
+  const text = readRequiredString(value);
+  return text.length > 0 ? text : undefined;
+}
+
+function readStringArray(value: unknown): readonly string[] {
+  if (!Array.isArray(value) || value.some((item) => typeof item !== "string")) {
+    throw new ModelGatewayError("structured_output_invalid", "Structured model output string array is invalid");
+  }
+
+  return value.map((item) => item.trim());
+}
+
+function readOptionalJsonObject(value: unknown): ModelGatewayJsonObject | undefined {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as ModelGatewayJsonObject)
+    : undefined;
 }
 
 function assertModelRequest(request: ModelGatewayRequest) {
@@ -187,6 +714,151 @@ function assertModelRequest(request: ModelGatewayRequest) {
 
 function normalizeBaseUrl(value: string): string {
   return value.replace(/\/+$/, "");
+}
+
+function toOpenAiCompatibleBaseUrl(value: string): string {
+  const normalized = normalizeBaseUrl(value);
+  return normalized.endsWith("/v1") ? normalized : `${normalized}/v1`;
+}
+
+function resolveRequestTimeout(requestTimeoutMs: number | undefined, adapterTimeoutMs: number | undefined) {
+  const totalMs = requestTimeoutMs ?? adapterTimeoutMs ?? DEFAULT_TOTAL_TIMEOUT_MS;
+  return {
+    totalMs,
+    stepMs: totalMs,
+    chunkMs: Math.min(8_000, totalMs)
+  };
+}
+
+type AiSdkJsonSchema = Parameters<typeof jsonSchema>[0];
+type AiSdkLanguageModel = Parameters<typeof generateText>[0]["model"];
+
+async function generateAiSdkTextWithStructuredFallback(
+  model: AiSdkLanguageModel,
+  request: ModelGatewayRequest,
+  options: Pick<AiSdkOpenAiCompatibleModelGatewayOptions, "temperature" | "timeoutMs">
+) {
+  const baseRequest = {
+    model,
+    ...toAiSdkPrompt(request.messages),
+    temperature: options.temperature ?? 0,
+    maxOutputTokens: request.maxOutputTokens,
+    maxRetries: 0,
+    timeout: resolveRequestTimeout(request.timeoutMs, options.timeoutMs)
+  };
+
+  try {
+    return await generateText({
+      ...baseRequest,
+      ...(request.responseFormat === "json" ? { output: toAiSdkJsonOutput(request) } : {})
+    });
+  } catch (error) {
+    if (request.responseFormat !== "json" || !request.responseJsonSchema) throw error;
+
+    return generateText({
+      ...baseRequest,
+      output: Output.json()
+    });
+  }
+}
+
+function toAiSdkJsonOutput(request: ModelGatewayRequest) {
+  if (!request.responseJsonSchema) return Output.json();
+
+  return Output.object({
+    schema: jsonSchema(request.responseJsonSchema as AiSdkJsonSchema),
+    ...(request.responseJsonName ? { name: request.responseJsonName } : {}),
+    ...(request.responseJsonDescription ? { description: request.responseJsonDescription } : {})
+  });
+}
+
+function toOpenAiResponseFormat(request: ModelGatewayRequest): ModelGatewayJsonObject {
+  if (!request.responseJsonSchema) return { type: "json_object" };
+
+  return {
+    type: "json_schema",
+    json_schema: {
+      name: request.responseJsonName ?? "StructuredOutput",
+      ...(request.responseJsonDescription ? { description: request.responseJsonDescription } : {}),
+      schema: request.responseJsonSchema,
+      strict: true
+    }
+  };
+}
+
+function toAiSdkPrompt(messages: ModelGatewayRequest["messages"]) {
+  const system = messages
+    .filter((message) => message.role === "system")
+    .map((message) => message.content)
+    .join("\n\n");
+  const promptMessages = messages.filter((message) => message.role !== "system").map((message) => {
+    if (message.role === "tool") {
+      return {
+        role: "user" as const,
+        content: `Tool result:\n${message.content}`
+      };
+    }
+
+    return {
+      role: message.role as "user" | "assistant",
+      content: message.content
+    };
+  });
+
+  return {
+    ...(system ? { system } : {}),
+    messages: promptMessages
+  };
+}
+
+function adaptModelGatewayFetch(fetcher: ModelGatewayHttpFetch): typeof fetch {
+  return async (input, init) => {
+    const response = await fetcher(readFetchUrl(input), {
+      method: "POST",
+      headers: Object.fromEntries(new Headers(init?.headers).entries()),
+      body: await readFetchBody(init?.body),
+      signal: init?.signal ?? undefined
+    });
+    const text = await readHttpResponseBody(response);
+
+    return new Response(text, {
+      status: response.status,
+      statusText: response.statusText,
+      headers: {
+        "content-type": "application/json"
+      }
+    });
+  };
+}
+
+async function readHttpResponseBody(response: ModelGatewayHttpResponse): Promise<string> {
+  const text = await safeReadText(response);
+  if (text.length > 0) return text;
+
+  try {
+    return JSON.stringify(await response.json());
+  } catch {
+    return "";
+  }
+}
+
+function readFetchUrl(input: RequestInfo | URL): string {
+  if (typeof input === "string") return input;
+  if (input instanceof URL) return input.toString();
+  return input.url;
+}
+
+async function readFetchBody(body: BodyInit | null | undefined): Promise<string> {
+  if (!body) return "";
+  if (typeof body === "string") return body;
+  return new Response(body).text();
+}
+
+function mapAiSdkFinishReason(value: string | undefined): ModelGatewayFinishReason {
+  if (value === "length") return "length";
+  if (value === "tool-calls") return "tool-calls";
+  if (value === "error") throw new ModelGatewayError("AI SDK generation finished with an error");
+  return "stop";
 }
 
 function resolveFetch(fetcher?: ModelGatewayHttpFetch): ModelGatewayHttpFetch {
@@ -368,7 +1040,12 @@ function stableModelRequest(request: ModelGatewayRequest, chunks: readonly Model
     model: request.model,
     messages: request.messages,
     responseFormat: request.responseFormat ?? "text",
+    responseJsonSchema: request.responseJsonSchema,
+    responseJsonName: request.responseJsonName,
+    responseJsonDescription: request.responseJsonDescription,
     toolCallPolicy: request.toolCallPolicy ?? "none",
+    timeoutMs: request.timeoutMs,
+    maxOutputTokens: request.maxOutputTokens,
     chunks
   });
 }
@@ -412,6 +1089,15 @@ function truncate(value: string): string {
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+function classifyProviderError(error: unknown) {
+  const message = errorMessage(error).toLowerCase();
+  if (message.includes("timeout") || message.includes("abort")) return "timeout";
+  if (message.includes("schema") || message.includes("json") || message.includes("output")) {
+    return "structured_output_invalid";
+  }
+  return "model_unavailable";
 }
 
 function parseLocalRuntime(value: string | undefined): LocalModelGatewayRuntime {

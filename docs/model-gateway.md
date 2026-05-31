@@ -90,6 +90,32 @@ SYNAPSE_MODEL=local-gguf
 The adapter always returns Synapse-owned `ModelGatewayResponse` chunks. Provider
 responses never cross into domain, server route, or frontend code.
 
+## User Configuration Surface
+
+The local API exposes a redacted model connection contract at
+`GET /api/model-connection` and accepts updates at `PATCH /api/model-connection`.
+The Settings screen uses that route to switch between:
+
+- Local runtimes: Ollama or llama.cpp, with a user-provided model id.
+- API runtimes: any OpenAI-compatible endpoint with provider name, base URL,
+  model id, and API key.
+
+The route follows the AI SDK provider pattern: provider configuration
+(`name`, `baseURL`, `apiKey`) creates the provider, then the selected `model`
+is passed when Synapse builds the concrete language model. API keys are accepted
+on update but are never returned by the API; the response only reports
+`apiKeyConfigured`.
+
+Environment defaults can seed the same connection shape:
+
+```bash
+SYNAPSE_MODEL_SOURCE=api
+SYNAPSE_MODEL_PROVIDER_NAME=openai-compatible
+SYNAPSE_MODEL_BASE_URL=https://api.openai.com/v1
+SYNAPSE_MODEL_API_KEY=...
+SYNAPSE_MODEL=gpt-4.1-mini
+```
+
 ## Provider Boundary
 
 Provider SDK imports are guarded by `scripts/check-boundaries.mjs`.

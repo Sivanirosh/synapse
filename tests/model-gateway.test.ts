@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
   createDeterministicModelGateway,
+  generateAuthoringCandidatesWithModelGateway,
   createLlamaCppModelGateway,
+  createLocalModelGateway,
   createOllamaModelGateway,
   type ModelGatewayHttpFetch
 } from "@synapse/adapters";
-import type { ModelGatewayRequest } from "@synapse/domain/model-gateway";
+import { ModelGatewayError, type ModelGateway, type ModelGatewayRequest } from "@synapse/domain/model-gateway";
 
 describe("Model Gateway seam", () => {
   it("runs model requests through a provider-independent deterministic adapter", async () => {
@@ -196,6 +198,263 @@ describe("Model Gateway seam", () => {
     expect(response).not.toHaveProperty("done");
   });
 
+  it("runs the production local gateway through AI SDK OpenAI-compatible chat completions", async () => {
+    const requests: { readonly url: string; readonly body: Record<string, unknown> }[] = [];
+    const fetcher: ModelGatewayHttpFetch = async (url, request) => {
+      const body = JSON.parse(request.body) as Record<string, unknown>;
+      requests.push({ url, body });
+
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return {
+            id: "chatcmpl-ai-sdk-local",
+            object: "chat.completion",
+            created: 1,
+            model: body.model,
+            choices: [
+              {
+                index: 0,
+                message: {
+                  role: "assistant",
+                  content: "{\"feedbackText\":\"Use the normalizer too.\",\"correctness\":\"partial\"}"
+                },
+                finish_reason: "stop"
+              }
+            ],
+            usage: {
+              prompt_tokens: 8,
+              completion_tokens: 6,
+              total_tokens: 14
+            }
+          };
+        },
+        async text() {
+          return "";
+        }
+      };
+    };
+    const gateway = createLocalModelGateway({
+      runtime: "ollama",
+      baseUrl: "http://127.0.0.1:11434",
+      model: "gemma4:e4b",
+      fetch: fetcher,
+      timeoutMs: 12_000
+    });
+
+    const response = await gateway.run({
+      model: "local-feedback-judge",
+      messages: [
+        { role: "system", content: "Return feedback JSON." },
+        { role: "user", content: "Answer: likelihood times prior." }
+      ],
+      responseFormat: "json",
+      responseJsonSchema: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          feedbackText: { type: "string" },
+          correctness: { type: "string", enum: ["partial"] }
+        },
+        required: ["feedbackText", "correctness"]
+      },
+      responseJsonName: "FeedbackVerdict",
+      toolCallPolicy: "none",
+      timeoutMs: 5_000
+    });
+
+    expect(requests).toHaveLength(1);
+    expect(requests[0]!.url).toBe("http://127.0.0.1:11434/v1/chat/completions");
+    expect(requests[0]!.body).toMatchObject({
+      model: "gemma4:e4b",
+      messages: [
+        { role: "system", content: "Return feedback JSON." },
+        { role: "user", content: "Answer: likelihood times prior." }
+      ],
+      response_format: expect.objectContaining({
+        type: "json_schema",
+        json_schema: expect.objectContaining({
+          name: "FeedbackVerdict"
+        })
+      })
+    });
+    expect(JSON.parse(response.text)).toEqual({
+      feedbackText: "Use the normalizer too.",
+      correctness: "partial"
+    });
+    expect(response).toMatchObject({
+      id: "chatcmpl-ai-sdk-local",
+      model: "gemma4:e4b",
+      finishReason: "stop"
+    });
+  });
+
+  it("constrains authoring candidates with a named JSON schema and allowed source anchors", async () => {
+    const requests: { readonly url: string; readonly body: Record<string, unknown> }[] = [];
+    const fetcher: ModelGatewayHttpFetch = async (url, request) => {
+      const body = JSON.parse(request.body) as Record<string, unknown>;
+      requests.push({ url, body });
+
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return {
+            id: "chatcmpl-authoring",
+            object: "chat.completion",
+            created: 1,
+            model: body.model,
+            choices: [
+              {
+                index: 0,
+                message: {
+                  role: "assistant",
+                  content: JSON.stringify({
+                    candidates: [
+                      {
+                        conceptLabel: "Bayes theorem",
+                        expectedRecall: "Posterior is proportional to likelihood times prior.",
+                        answerKey: {
+                          expected: "Posterior is proportional to likelihood times prior."
+                        },
+                        promptFormatPolicy: {
+                          primary: "recall",
+                          alternates: []
+                        },
+                        sourceAnchorIds: ["source-1"]
+                      }
+                    ]
+                  })
+                },
+                finish_reason: "stop"
+              }
+            ],
+            usage: {
+              prompt_tokens: 16,
+              completion_tokens: 12,
+              total_tokens: 28
+            }
+          };
+        },
+        async text() {
+          return "";
+        }
+      };
+    };
+    const gateway = createLocalModelGateway({
+      runtime: "llama.cpp",
+      baseUrl: "http://127.0.0.1:8081",
+      model: "gemma4:e4b",
+      fetch: fetcher
+    });
+
+    const response = await generateAuthoringCandidatesWithModelGateway(gateway, {
+      model: "local-authoring",
+      sourceText: "Posterior is proportional to likelihood times prior.",
+      languagePolicy: { sourceLanguage: "en", outputLanguage: "en" },
+      skillAssets: [{ id: "builtin.recall-from-source", version: "2026-05-31.1" }],
+      metadata: {
+        studyContextId: "ctx-1",
+        sourceIds: ["source-1"]
+      }
+    });
+
+    expect(requests).toHaveLength(1);
+    expect(requests[0]!.body).toMatchObject({
+      model: "gemma4:e4b",
+      response_format: expect.objectContaining({
+        type: "json_schema",
+        json_schema: expect.objectContaining({
+          name: "AuthoringCandidates"
+        })
+      })
+    });
+    const userMessage = (requests[0]!.body.messages as Array<{ role: string; content: string }>).find(
+      (message) => message.role === "user"
+    );
+    expect(JSON.parse(userMessage!.content)).toMatchObject({
+      allowedSourceAnchorIds: ["source-1"]
+    });
+    expect(response.value.candidates[0]).toMatchObject({
+      conceptLabel: "Bayes theorem",
+      sourceAnchorIds: ["source-1"]
+    });
+  });
+
+  it("repairs authoring output that only contains a title before persistence validation", async () => {
+    const requests: ModelGatewayRequest[] = [];
+    const gateway: ModelGateway = {
+      async run(request) {
+        requests.push(request);
+        const isRepair = Boolean(request.metadata?.repair);
+        const text = JSON.stringify({
+          candidates: [
+            isRepair
+              ? {
+                  conceptLabel: "Swiss Confederation founding date",
+                  expectedRecall: "The traditional founding date of the Swiss Confederation is 1 August 1291.",
+                  answerKey: {
+                    expected: "1 August 1291"
+                  },
+                  promptFormatPolicy: {
+                    primary: "recall",
+                    alternates: []
+                  },
+                  sourceAnchorIds: ["source-1"]
+                }
+              : {
+                  conceptLabel: "Date de la fondation de la Confédération suisse"
+                }
+          ]
+        });
+
+        return {
+          id: isRepair ? "authoring-shape-repair-1" : "authoring-bad-shape-1",
+          model: request.model,
+          text,
+          chunks: [
+            { type: "text-delta", text },
+            { type: "finish", finishReason: "stop" }
+          ],
+          finishReason: "stop"
+        };
+      }
+    };
+
+    const response = await generateAuthoringCandidatesWithModelGateway(gateway, {
+      model: "local-authoring",
+      sourceText: "La Confédération suisse est traditionnellement fondée le 1er août 1291.",
+      languagePolicy: { sourceLanguage: "fr", outputLanguage: "fr" },
+      skillAssets: [{ id: "builtin.recall-from-source", version: "2026-05-31.1" }],
+      metadata: {
+        studyContextId: "ctx-1",
+        sourceIds: ["source-1"]
+      }
+    });
+
+    expect(requests).toHaveLength(2);
+    expect(requests[1]!.metadata?.repair).toMatchObject({
+      validationIssues: [
+        {
+          field: "modelOutput",
+          code: "structured_output_invalid"
+        }
+      ]
+    });
+    expect(response).toMatchObject({
+      id: "authoring-shape-repair-1",
+      value: {
+        candidates: [
+          expect.objectContaining({
+            expectedRecall: "The traditional founding date of the Swiss Confederation is 1 August 1291.",
+            sourceAnchorIds: ["source-1"]
+          })
+        ]
+      }
+    });
+  });
+
   it("surfaces local model runtime failures as Model Gateway errors", async () => {
     const fetcher: ModelGatewayHttpFetch = async () => ({
       ok: false,
@@ -221,5 +480,74 @@ describe("Model Gateway seam", () => {
         toolCallPolicy: "none"
       })
     ).rejects.toThrow("llama.cpp request failed with HTTP 500 Internal Server Error: model failed to load");
+  });
+
+  it("generates a task-shaped Feedback Verdict with centralized structured validation", async () => {
+    const gateway = createDeterministicModelGateway({
+      id: "feedback_response_1",
+      model: "local-feedback-judge",
+      text: JSON.stringify({
+        correctness: "partial",
+        missingPieces: ["Mention the normalizer."],
+        misconceptionTags: ["normalizer-omitted"],
+        sourceAnchorIds: ["source-1"],
+        suggestedMemoryOutcome: "Hard",
+        feedbackText: "You recalled the relation but omitted the evidence term."
+      })
+    });
+
+    const result = await gateway.generateFeedbackVerdict!({
+      model: "local-feedback-judge",
+      promptInstance: { id: "prompt-1", promptText: "State Bayes theorem." },
+      answerKey: { expected: "Posterior is proportional to likelihood times prior.", sourceAnchorIds: ["source-1"] },
+      learnerResponse: { kind: "text", text: "Likelihood times prior." },
+      metadata: { studyContextId: "ctx-1" }
+    });
+
+    expect(result).toMatchObject({
+      id: "feedback_response_1",
+      model: "local-feedback-judge",
+      value: {
+        correctness: "partial",
+        missingPieces: ["Mention the normalizer."],
+        misconceptionTags: ["normalizer-omitted"],
+        sourceAnchorIds: ["source-1"],
+        suggestedMemoryOutcome: "Hard",
+        feedbackText: "You recalled the relation but omitted the evidence term."
+      }
+    });
+  });
+
+  it("rejects malformed task-shaped Feedback Verdict output with a stable error code", async () => {
+    const gateway = createDeterministicModelGateway({
+      text: JSON.stringify({
+        correctness: "perfect",
+        missingPieces: [],
+        misconceptionTags: [],
+        sourceAnchorIds: [],
+        suggestedMemoryOutcome: null,
+        feedbackText: "Looks good."
+      })
+    });
+
+    await expect(
+      gateway.generateFeedbackVerdict!({
+        promptInstance: { id: "prompt-1" },
+        answerKey: { expected: "Posterior is proportional to likelihood times prior." },
+        learnerResponse: { kind: "text", text: "I know it." }
+      })
+    ).rejects.toMatchObject({
+      name: "ModelGatewayError",
+      code: "structured_output_invalid"
+    } satisfies Partial<ModelGatewayError>);
+  });
+
+  it("reports embeddings as an unsupported provider capability until a retrieval adapter is selected", async () => {
+    const gateway = createDeterministicModelGateway();
+
+    await expect(gateway.embedTexts!({ texts: ["Bayes theorem"] })).rejects.toMatchObject({
+      name: "ModelGatewayError",
+      code: "provider_unsupported"
+    } satisfies Partial<ModelGatewayError>);
   });
 });

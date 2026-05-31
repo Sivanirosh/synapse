@@ -131,6 +131,54 @@ describe("Learner Response and Feedback job", () => {
     });
   });
 
+  it("fails the Feedback job instead of leaving it pending when the local model throws unexpectedly", async () => {
+    const { store, session } = createActivePrompt();
+    const response = store.submitLearnerResponse({
+      sessionId: session.session.id,
+      promptInstanceId: session.promptInstance.id,
+      response: {
+        kind: "text",
+        text: "It is likelihood times prior."
+      },
+      submittedAt: "2026-01-02T08:30:10.000Z"
+    });
+    const job = store.startFeedbackJob({
+      sessionId: session.session.id,
+      learnerResponseId: response.learnerResponse.id,
+      requestedAt: "2026-01-02T08:30:11.000Z"
+    });
+    let requestedTimeoutMs: number | undefined;
+    let requestedSchemaName: string | undefined;
+    const gateway: ModelGateway = {
+      async run(request) {
+        requestedTimeoutMs = request.timeoutMs;
+        requestedSchemaName = request.responseJsonName;
+        throw new Error("AI SDK request timed out");
+      }
+    };
+
+    const failed = await runFeedbackJob({
+      store,
+      modelGateway: gateway,
+      jobId: job.id,
+      model: "local-feedback-judge",
+      requestedAt: "2026-01-02T08:30:12.000Z",
+      timeoutMs: 5_000
+    });
+
+    expect(requestedTimeoutMs).toBe(5_000);
+    expect(requestedSchemaName).toBe("FeedbackVerdict");
+    expect(failed).toMatchObject({
+      status: "failed",
+      errorCode: "feedback_model_unavailable",
+      errorMessage: "AI SDK request timed out"
+    });
+    expect(store.getFeedbackJob(job.id)).toMatchObject({
+      status: "failed",
+      errorCode: "feedback_model_unavailable"
+    });
+  });
+
   it("records a validated Feedback Verdict as Learning evidence without changing Scheduler state", async () => {
     const { store, context, session } = createActivePrompt();
     const beforeState = store.listScheduledRetrievalFacets(context.id)[0]!.schedulerState;
@@ -184,6 +232,62 @@ describe("Learner Response and Feedback job", () => {
         })
       })
     ]);
+  });
+
+  it("uses the task-shaped Feedback Verdict operation instead of requiring legacy raw run callers", async () => {
+    const { store, session } = createActivePrompt();
+    const response = store.submitLearnerResponse({
+      sessionId: session.session.id,
+      promptInstanceId: session.promptInstance.id,
+      response: {
+        kind: "text",
+        text: "Posterior is proportional to likelihood times prior."
+      },
+      submittedAt: "2026-01-02T08:30:10.000Z"
+    });
+    const job = store.startFeedbackJob({
+      sessionId: session.session.id,
+      learnerResponseId: response.learnerResponse.id,
+      requestedAt: "2026-01-02T08:30:11.000Z"
+    });
+    let taskCalled = false;
+    const modelGateway: ModelGateway = {
+      async run() {
+        throw new Error("legacy run should not be used for Feedback Verdict generation");
+      },
+      async generateFeedbackVerdict(input) {
+        taskCalled = true;
+        expect(input.promptInstance).toMatchObject({ id: session.promptInstance.id });
+        return {
+          id: "task_feedback_1",
+          model: "task-shaped-feedback",
+          value: {
+            correctness: "correct",
+            missingPieces: [],
+            misconceptionTags: [],
+            sourceAnchorIds: [],
+            suggestedMemoryOutcome: "Good",
+            feedbackText: "Correct."
+          },
+          text: "{}",
+          chunks: [{ type: "finish", finishReason: "stop" }],
+          finishReason: "stop"
+        };
+      }
+    };
+
+    const completed = await runFeedbackJob({
+      store,
+      modelGateway,
+      jobId: job.id,
+      requestedAt: "2026-01-02T08:30:12.000Z"
+    });
+
+    expect(taskCalled).toBe(true);
+    expect(completed).toMatchObject({
+      status: "completed",
+      verdictId: expect.any(String)
+    });
   });
 
   it("rejects invalid Feedback Verdict output before it becomes canonical evidence", async () => {
