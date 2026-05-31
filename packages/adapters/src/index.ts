@@ -4,6 +4,7 @@ import type {
   JsonObject,
   JsonValue,
   AddSourceInboxEntryInput,
+  ClassifySourceInput,
   CreateStudyContextInput,
   LearningEventInput,
   LearningEvidenceProjection,
@@ -14,6 +15,8 @@ import type {
   SourceInboxEntry,
   SourceInboxContentType,
   SourceIngestError,
+  SourceClassification,
+  SourceClassificationValue,
   SourceNormalizationResult,
   StudyContext,
   StudyContextMode,
@@ -35,6 +38,12 @@ const STUDY_LANGUAGE_PATTERN = /^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/;
 const SOURCE_INBOX_CONTENT_TYPES = new Set(["text/plain", "text/markdown"]);
 const MAX_SOURCE_INBOX_CHARACTERS = 200_000;
 const DEFAULT_MAX_CHUNK_CHARACTERS = 4_000;
+const SOURCE_CLASSIFICATIONS = new Set([
+  "authority_set",
+  "learner_added_exam_scope",
+  "learner_overlay",
+  "unclassified"
+]);
 
 export const adaptersPackage = {
   name: "@synapse/adapters",
@@ -75,6 +84,13 @@ export class SourceInboxValidationError extends Error {
   }
 }
 
+export class ProvenanceClassificationError extends Error {
+  constructor(readonly issues: readonly ValidationIssue[]) {
+    super("Source classification request is invalid");
+    this.name = "ProvenanceClassificationError";
+  }
+}
+
 export type LearningEventFilter = {
   readonly studyContextId?: string;
   readonly aggregateId?: string;
@@ -106,7 +122,15 @@ export type SourceInboxStore = {
   readonly listSourceIngestErrors: (sourceInboxEntryId: string) => SourceIngestError[];
 };
 
-export type SynapsePersistenceStore = LearningEvidenceStore & StudyContextStore & SourceInboxStore;
+export type ProvenanceLedgerStore = {
+  readonly getSourceClassification: (sourceId: string) => SourceClassification;
+  readonly classifySource: (input: ClassifySourceInput) => SourceClassification;
+};
+
+export type SynapsePersistenceStore = LearningEvidenceStore &
+  StudyContextStore &
+  SourceInboxStore &
+  ProvenanceLedgerStore;
 
 export function createInMemoryLearningEvidenceStore(): SynapsePersistenceStore {
   return createLearningEvidenceStore(":memory:");
@@ -540,6 +564,81 @@ class SqliteLearningEvidenceStore implements SynapsePersistenceStore {
     return rows.map(mapSourceIngestErrorRow);
   }
 
+  getSourceClassification(sourceId: string): SourceClassification {
+    const source = this.getNormalizedSource(sourceId);
+
+    if (!source) {
+      throw new ProvenanceClassificationError([
+        {
+          field: "sourceId",
+          code: "not_found",
+          message: "Normalized source does not exist"
+        }
+      ]);
+    }
+
+    const explicit = this.getExplicitSourceClassification(sourceId);
+
+    if (explicit) {
+      return explicit;
+    }
+
+    const context = this.getStudyContext(source.studyContextId);
+    const classification = context?.mode === "personal" ? "authority_set" : "unclassified";
+
+    return {
+      sourceId: source.id,
+      studyContextId: source.studyContextId,
+      classification,
+      defaulted: true
+    };
+  }
+
+  classifySource(input: ClassifySourceInput): SourceClassification {
+    const source = this.getNormalizedSource(input.sourceId);
+    const issues = validateSourceClassification(input, source);
+
+    if (source) {
+      const context = this.getStudyContext(source.studyContextId);
+
+      if (context?.mode === "personal" && input.classification === "learner_added_exam_scope") {
+        issues.push({
+          field: "classification",
+          code: "unsupported",
+          message: "Personal Study Context sources cannot be learner-added exam scope"
+        });
+      }
+    }
+
+    if (issues.length > 0 || !source) {
+      throw new ProvenanceClassificationError(issues);
+    }
+
+    const classifiedAt = new Date().toISOString();
+
+    this.database
+      .prepare(
+        `INSERT INTO source_classifications (
+          source_id,
+          study_context_id,
+          classification,
+          classified_at
+        ) VALUES (?, ?, ?, ?)
+        ON CONFLICT(source_id) DO UPDATE SET
+          classification = excluded.classification,
+          classified_at = excluded.classified_at`
+      )
+      .run(input.sourceId, source.studyContextId, input.classification, classifiedAt);
+
+    return {
+      sourceId: input.sourceId,
+      studyContextId: source.studyContextId,
+      classification: input.classification,
+      defaulted: false,
+      classifiedAt
+    };
+  }
+
   private getSourceInboxEntry(id: string): SourceInboxEntry | undefined {
     const row = this.database
       .prepare(
@@ -563,6 +662,31 @@ class SqliteLearningEvidenceStore implements SynapsePersistenceStore {
       .get(sourceInboxEntryId) as SqliteNormalizedSourceRow | undefined;
 
     return row ? mapNormalizedSourceRow(row) : undefined;
+  }
+
+  private getNormalizedSource(sourceId: string): NormalizedSourceRecord | undefined {
+    const row = this.database
+      .prepare(
+        `SELECT id, source_inbox_entry_id, study_context_id, content_type, title, fingerprint,
+          normalized_text, character_count, created_at
+        FROM normalized_sources
+        WHERE id = ?`
+      )
+      .get(sourceId) as SqliteNormalizedSourceRow | undefined;
+
+    return row ? mapNormalizedSourceRow(row) : undefined;
+  }
+
+  private getExplicitSourceClassification(sourceId: string): SourceClassification | undefined {
+    const row = this.database
+      .prepare(
+        `SELECT source_id, study_context_id, classification, classified_at
+        FROM source_classifications
+        WHERE source_id = ?`
+      )
+      .get(sourceId) as SqliteSourceClassificationRow | undefined;
+
+    return row ? mapSourceClassificationRow(row) : undefined;
   }
 
   private insertSourceChunk(chunk: SourceChunk) {
@@ -701,6 +825,13 @@ type SqliteSourceIngestErrorRow = {
   readonly created_at: string;
 };
 
+type SqliteSourceClassificationRow = {
+  readonly source_id: string;
+  readonly study_context_id: string;
+  readonly classification: SourceClassificationValue;
+  readonly classified_at: string;
+};
+
 function applyMigrations(database: DatabaseSync) {
   database.exec(`
     PRAGMA foreign_keys = ON;
@@ -803,6 +934,16 @@ function applyMigrations(database: DatabaseSync) {
 
     INSERT OR IGNORE INTO schema_migrations (version, applied_at)
     VALUES (5, datetime('now'));
+
+    CREATE TABLE IF NOT EXISTS source_classifications (
+      source_id TEXT PRIMARY KEY REFERENCES normalized_sources(id) ON DELETE CASCADE,
+      study_context_id TEXT NOT NULL REFERENCES study_contexts(id) ON DELETE CASCADE,
+      classification TEXT NOT NULL,
+      classified_at TEXT NOT NULL
+    );
+
+    INSERT OR IGNORE INTO schema_migrations (version, applied_at)
+    VALUES (6, datetime('now'));
   `);
 }
 
@@ -1078,6 +1219,41 @@ function mapSourceIngestErrorRow(row: SqliteSourceIngestErrorRow): SourceIngestE
     message: row.message,
     createdAt: row.created_at
   };
+}
+
+function mapSourceClassificationRow(row: SqliteSourceClassificationRow): SourceClassification {
+  return {
+    sourceId: row.source_id,
+    studyContextId: row.study_context_id,
+    classification: row.classification,
+    defaulted: false,
+    classifiedAt: row.classified_at
+  };
+}
+
+function validateSourceClassification(
+  input: ClassifySourceInput,
+  source: NormalizedSourceRecord | undefined
+): ValidationIssue[] {
+  const issues: ValidationIssue[] = [];
+
+  if (!source) {
+    issues.push({
+      field: "sourceId",
+      code: "not_found",
+      message: "Normalized source does not exist"
+    });
+  }
+
+  if (!SOURCE_CLASSIFICATIONS.has(input.classification)) {
+    issues.push({
+      field: "classification",
+      code: "unsupported",
+      message: "Unsupported source classification"
+    });
+  }
+
+  return issues;
 }
 
 type ChunkDraft = {

@@ -130,3 +130,22 @@ export type SourceNormalizationResult = {
   readonly chunks: readonly SourceChunk[];
   readonly errors: readonly SourceIngestError[];
 };
+
+export type SourceClassificationValue =
+  | "authority_set"
+  | "learner_added_exam_scope"
+  | "learner_overlay"
+  | "unclassified";
+
+export type SourceClassification = {
+  readonly sourceId: string;
+  readonly studyContextId: string;
+  readonly classification: SourceClassificationValue;
+  readonly defaulted: boolean;
+  readonly classifiedAt?: string;
+};
+
+export type ClassifySourceInput = {
+  readonly sourceId: string;
+  readonly classification: SourceClassificationValue;
+};
