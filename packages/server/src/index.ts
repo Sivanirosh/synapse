@@ -1,5 +1,12 @@
 import type { HealthStatus } from "@synapse/contracts";
-import { FlashcardRatificationError, ReviewSessionError, type SynapsePersistenceStore } from "@synapse/adapters";
+import {
+  FlashcardRatificationError,
+  LearningCopilotProposalError,
+  ReviewSessionError,
+  proposeLearningCopilotFromSource,
+  type SynapsePersistenceStore
+} from "@synapse/adapters";
+import type { ModelGateway } from "@synapse/domain/model-gateway";
 
 export const serverPackage = {
   name: "@synapse/server",
@@ -179,4 +186,56 @@ function reviewSessionErrorResponse(error: unknown): never | {
   }
 
   throw error;
+}
+
+export type CreateCopilotProposalRouteRequest = {
+  readonly store: Pick<
+    SynapsePersistenceStore,
+    | "getStudyContext"
+    | "listNormalizedSources"
+    | "getAuthorityEligibility"
+    | "createConcept"
+    | "proposeRetrievalFacet"
+    | "listScheduledRetrievalFacets"
+    | "appendLearningEvent"
+  >;
+  readonly modelGateway: ModelGateway;
+  readonly studyContextId: string;
+  readonly body: {
+    readonly sourceId: string;
+    readonly model?: string;
+  };
+};
+
+export async function createCopilotProposalRoute(request: CreateCopilotProposalRouteRequest) {
+  try {
+    const result = await proposeLearningCopilotFromSource({
+      store: request.store,
+      modelGateway: request.modelGateway,
+      studyContextId: request.studyContextId,
+      sourceId: request.body.sourceId,
+      model: request.body.model
+    });
+
+    return {
+      status: 201,
+      body: {
+        result
+      }
+    };
+  } catch (error) {
+    if (error instanceof LearningCopilotProposalError) {
+      return {
+        status: 409,
+        body: {
+          error: {
+            code: "copilot_proposal_failed",
+            issues: error.issues
+          }
+        }
+      };
+    }
+
+    throw error;
+  }
 }

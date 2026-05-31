@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
+export * from "./learning-copilot";
 export * from "./model-gateway";
 import {
   createInitialSchedulerState,

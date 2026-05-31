@@ -19,6 +19,7 @@ Start with:
 - `docs/prompt-renderer.md` for deterministic Prompt Instance rendering.
 - `docs/review-orchestrator.md` for the model-independent Review memory branch.
 - `docs/model-gateway.md` for provider-independent model execution.
+- `docs/learning-copilot-proposals.md` for source-grounded AI proposal behavior.
 - `roadmap/00-matrix.md` for implementation order.
 - `AGENTS.md` for agent workflow conventions.
 
