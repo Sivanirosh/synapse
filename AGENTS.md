@@ -37,12 +37,20 @@ dependency-boundary checks, unit tests, and workflow acceptance tests.
 - Implementation should be test-driven. Each vertical slice starts with a
   failing public-interface behavior test and ends with its workflow acceptance
   test.
-- Frontend owns Learning experience: layout, interaction model, visual
-  language, and client-side view state. Backend/domain modules own Learning
-  truth: durable learning state, Scheduler state, Provenance Ledger decisions,
-  Learning evidence, Statistics, and Open Learner Model policy. Web code should
-  consume contracts and UI-system modules instead of importing learning-domain
-  internals or adapters directly.
+- Frontend owns Learning experience: layout, visual design, interaction
+  patterns, study flows, motion, onboarding, accessibility, responsive
+  behavior, and client-side view state.
+- Backend/domain modules own Learning truth: durable educational logic, FSRS
+  scheduling, review history, learner progress, persistence, model
+  orchestration, privacy rules, pedagogical behavior, Learning evidence,
+  Provenance Ledger decisions, Statistics, and Open Learner Model policy.
+- The boundary is a stable typed contract. Web code requests learning state,
+  presents it, collects learner actions, and submits them back through
+  contracts/UI-system modules. It must not import learning-domain internals,
+  adapters, Scheduler internals, or persistence modules directly.
+- A frontend redesign must not require changing FSRS logic. An FSRS or pedagogy
+  improvement must not require redesigning the UI unless the accepted contract
+  deliberately changes.
 
 ## Agent skills
 

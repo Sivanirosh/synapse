@@ -23,6 +23,11 @@ The browser shell renders a stateful workflow panel from frontend-consumable
 contracts. It owns interaction state such as which step has been clicked. It
 does not import adapters, server modules, or learning-domain internals.
 
+The frontend may redesign layout, visual hierarchy, study-flow choreography,
+motion, onboarding, accessibility, and responsive behavior around this
+contract. It should not reimplement FSRS scheduling, review history, learner
+progress, privacy rules, model orchestration, or pedagogy decisions.
+
 The backend route remains the authoritative proof for Learning truth:
 
 - Learning evidence contains Efficacy, Calibration, and Memory outcomes.
