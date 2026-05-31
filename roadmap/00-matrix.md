@@ -65,4 +65,28 @@ Tests must exercise module interfaces and user workflows, not private functions,
 
 ## Next Implementable Slice
 
-`SYN-001` is the only implementation slice marked `ready`. `SYN-002` through `SYN-013` stay `planned` until their workpackages are reviewed and dependencies are complete. `DEF-001` through `DEF-006` are intentionally `explicitly_deferred`.
+`SYN-001` / [#2](https://github.com/Sivanirosh/synapse/issues/2) is the first executable implementation issue. After it lands, [#15](https://github.com/Sivanirosh/synapse/issues/15) can start the persistence line and [#29](https://github.com/Sivanirosh/synapse/issues/29) can start the UI-system line in parallel.
+
+`SYN-002` through `SYN-013` remain roadmap-level slices. Several are decomposed into smaller GitHub leaf issues so AFK agents can work through TDD-sized behavior clusters. The complete issue mapping is in `roadmap/github-issues.md`.
+
+`DEF-001` through `DEF-006` are intentionally `explicitly_deferred`.
+
+## GitHub Leaf Issue Decomposition
+
+Tracking issues preserve roadmap context and should not be implemented directly. Agents should pick the leaf implementation issues listed below once their blockers are complete.
+
+| Roadmap slice | GitHub implementation leaves |
+|---|---|
+| SYN-001 | [#2](https://github.com/Sivanirosh/synapse/issues/2) |
+| SYN-002 | [#15](https://github.com/Sivanirosh/synapse/issues/15), [#16](https://github.com/Sivanirosh/synapse/issues/16) |
+| SYN-003 | [#17](https://github.com/Sivanirosh/synapse/issues/17), [#18](https://github.com/Sivanirosh/synapse/issues/18), [#19](https://github.com/Sivanirosh/synapse/issues/19) |
+| SYN-004 | [#20](https://github.com/Sivanirosh/synapse/issues/20), [#21](https://github.com/Sivanirosh/synapse/issues/21) |
+| SYN-005 | [#6](https://github.com/Sivanirosh/synapse/issues/6) |
+| SYN-006 | [#7](https://github.com/Sivanirosh/synapse/issues/7) |
+| SYN-007 | [#22](https://github.com/Sivanirosh/synapse/issues/22), [#23](https://github.com/Sivanirosh/synapse/issues/23), [#24](https://github.com/Sivanirosh/synapse/issues/24) |
+| SYN-008 | [#25](https://github.com/Sivanirosh/synapse/issues/25), [#26](https://github.com/Sivanirosh/synapse/issues/26) |
+| SYN-009 | [#27](https://github.com/Sivanirosh/synapse/issues/27), [#28](https://github.com/Sivanirosh/synapse/issues/28) |
+| SYN-010 | [#29](https://github.com/Sivanirosh/synapse/issues/29), [#30](https://github.com/Sivanirosh/synapse/issues/30) |
+| SYN-011 | [#12](https://github.com/Sivanirosh/synapse/issues/12) |
+| SYN-012 | [#31](https://github.com/Sivanirosh/synapse/issues/31), [#32](https://github.com/Sivanirosh/synapse/issues/32), [#33](https://github.com/Sivanirosh/synapse/issues/33), [#34](https://github.com/Sivanirosh/synapse/issues/34), [#35](https://github.com/Sivanirosh/synapse/issues/35) |
+| SYN-013 | [#14](https://github.com/Sivanirosh/synapse/issues/14) |
