@@ -1,4 +1,5 @@
 import type {
+  ActivePromptContext,
   Concept,
   LearningEventInput,
   NormalizedSourceRecord,
@@ -19,6 +20,13 @@ export class LearningCopilotProposalError extends Error {
   constructor(readonly issues: readonly LearningCopilotProposalIssue[]) {
     super("Learning Copilot proposal request is invalid");
     this.name = "LearningCopilotProposalError";
+  }
+}
+
+export class LearningCopilotTutorError extends Error {
+  constructor(readonly issues: readonly LearningCopilotProposalIssue[]) {
+    super("Learning Copilot tutor turn request is invalid");
+    this.name = "LearningCopilotTutorError";
   }
 }
 
@@ -51,12 +59,44 @@ export type LearningCopilotProposalResult = {
   readonly warnings: readonly string[];
 };
 
+export type TutorMove = "hint" | "socratic_question" | "worked_example" | "answer_reveal";
+export type TutorEscalationState = "first_scaffold" | "answer_allowed";
+
+export type LearningCopilotTutorStore = {
+  readonly appendLearningEvent: (input: LearningEventInput) => unknown;
+};
+
+export type LearningCopilotTutorTurnRequest = {
+  readonly store: LearningCopilotTutorStore;
+  readonly modelGateway: ModelGateway;
+  readonly activePromptContext: ActivePromptContext;
+  readonly learnerRequest: string;
+  readonly requestedAt: string;
+  readonly escalationState?: TutorEscalationState;
+  readonly model?: string;
+};
+
+export type LearningCopilotTutorTurnResult = {
+  readonly move: TutorMove;
+  readonly message: string;
+  readonly studyContextId: string;
+  readonly sessionId: string;
+  readonly retrievalFacetId: string;
+  readonly promptInstanceId: string;
+  readonly modelResponseId: string;
+};
+
 type ParsedProposal = {
   readonly conceptLabel: string;
   readonly retrievalFacets: readonly {
     readonly expectedRecall: string;
     readonly sourceAnchorIds: readonly string[];
   }[];
+};
+
+type ParsedTutorTurn = {
+  readonly move: TutorMove;
+  readonly message: string;
 };
 
 export async function proposeLearningCopilotFromSource(
@@ -132,6 +172,87 @@ export async function proposeLearningCopilotFromSource(
     candidates,
     modelResponseId: response.id,
     warnings: []
+  };
+}
+
+export async function nextTutorTurn(input: LearningCopilotTutorTurnRequest): Promise<LearningCopilotTutorTurnResult> {
+  const requestedAt = normalizeDate(input.requestedAt, "requestedAt");
+  const learnerRequest = typeof input.learnerRequest === "string" ? input.learnerRequest.trim() : "";
+
+  if (learnerRequest.length === 0) {
+    throw new LearningCopilotTutorError([
+      {
+        field: "learnerRequest",
+        code: "required",
+        message: "learnerRequest is required"
+      }
+    ]);
+  }
+
+  const response = await input.modelGateway.run({
+    model: input.model ?? "local-learning-copilot-tutor",
+    messages: [
+      {
+        role: "system",
+        content:
+          "Return JSON with move and message. During active retrieval practice, scaffold before revealing answers."
+      },
+      {
+        role: "user",
+        content: JSON.stringify({
+          learnerRequest,
+          expectedRecall: input.activePromptContext.expectedRecall,
+          promptText: input.activePromptContext.promptInstance.promptText
+        })
+      }
+    ],
+    responseFormat: "json",
+    toolCallPolicy: "none",
+    metadata: {
+      studyContextId: input.activePromptContext.studyContextId,
+      sessionId: input.activePromptContext.sessionId,
+      retrievalFacetId: input.activePromptContext.retrievalFacetId,
+      promptInstanceId: input.activePromptContext.promptInstance.id
+    }
+  });
+  const turn = parseTutorTurn(response.text);
+  const escalationState = input.escalationState ?? "first_scaffold";
+
+  if (escalationState === "first_scaffold" && turn.move !== "hint" && turn.move !== "socratic_question") {
+    throw new LearningCopilotTutorError([
+      {
+        field: "move",
+        code: "direct_answer_not_allowed_first",
+        message: "Direct answers and worked examples are not allowed as the first active-retrieval tutor move"
+      }
+    ]);
+  }
+
+  input.store.appendLearningEvent({
+    type: "EfficacyEvidenceRecorded",
+    category: "efficacy",
+    aggregateId: input.activePromptContext.promptInstance.id,
+    studyContextId: input.activePromptContext.studyContextId,
+    payload: {
+      move: turn.move,
+      message: turn.message,
+      sessionId: input.activePromptContext.sessionId,
+      promptInstanceId: input.activePromptContext.promptInstance.id,
+      retrievalFacetId: input.activePromptContext.retrievalFacetId,
+      modelResponseId: response.id,
+      escalationState
+    },
+    occurredAt: requestedAt
+  });
+
+  return {
+    move: turn.move,
+    message: turn.message,
+    studyContextId: input.activePromptContext.studyContextId,
+    sessionId: input.activePromptContext.sessionId,
+    retrievalFacetId: input.activePromptContext.retrievalFacetId,
+    promptInstanceId: input.activePromptContext.promptInstance.id,
+    modelResponseId: response.id
   };
 }
 
@@ -226,6 +347,50 @@ function validateProposal(
   });
 }
 
+function parseTutorTurn(text: string): ParsedTutorTurn {
+  let value: unknown;
+
+  try {
+    value = JSON.parse(text);
+  } catch {
+    throw new LearningCopilotTutorError([
+      {
+        field: "modelResponse",
+        code: "invalid_json",
+        message: "Tutor model response must be valid JSON"
+      }
+    ]);
+  }
+
+  if (!isRecord(value)) {
+    throw invalidTutorSchema("modelResponse", "Tutor model response must be an object");
+  }
+
+  if (!isTutorMove(value.move)) {
+    throw invalidTutorSchema("move", "Tutor move is unsupported");
+  }
+
+  const message = typeof value.message === "string" ? value.message.trim() : "";
+
+  if (message.length === 0) {
+    throw invalidTutorSchema("message", "Tutor message is required");
+  }
+
+  return {
+    move: value.move,
+    message
+  };
+}
+
+function isTutorMove(value: unknown): value is TutorMove {
+  return (
+    value === "hint" ||
+    value === "socratic_question" ||
+    value === "worked_example" ||
+    value === "answer_reveal"
+  );
+}
+
 function assertSourceEligible(eligibility: SourceAuthorityEligibility, field: string) {
   if (!eligibility.eligible) {
     throw new LearningCopilotProposalError([
@@ -246,6 +411,40 @@ function invalidSchema(field: string, message: string): never {
       message
     }
   ]);
+}
+
+function invalidTutorSchema(field: string, message: string): never {
+  throw new LearningCopilotTutorError([
+    {
+      field,
+      code: "invalid_model_output",
+      message
+    }
+  ]);
+}
+
+function normalizeDate(value: unknown, field: string): string {
+  if (typeof value !== "string" || value.trim().length === 0) {
+    throw new LearningCopilotTutorError([
+      {
+        field,
+        code: "required",
+        message: `${field} is required`
+      }
+    ]);
+  }
+
+  if (Number.isNaN(new Date(value).getTime())) {
+    throw new LearningCopilotTutorError([
+      {
+        field,
+        code: "invalid",
+        message: `${field} must be a valid date`
+      }
+    ]);
+  }
+
+  return new Date(value).toISOString();
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

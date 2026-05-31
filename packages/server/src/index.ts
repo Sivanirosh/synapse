@@ -2,7 +2,9 @@ import type { HealthStatus } from "@synapse/contracts";
 import {
   FlashcardRatificationError,
   LearningCopilotProposalError,
+  LearningCopilotTutorError,
   ReviewSessionError,
+  nextTutorTurn,
   proposeLearningCopilotFromSource,
   type SynapsePersistenceStore
 } from "@synapse/adapters";
@@ -234,6 +236,70 @@ export async function createCopilotProposalRoute(request: CreateCopilotProposalR
           }
         }
       };
+    }
+
+    throw error;
+  }
+}
+
+export type CreateCopilotTutorTurnRouteRequest = {
+  readonly store: Pick<SynapsePersistenceStore, "getActivePromptContext" | "appendLearningEvent">;
+  readonly modelGateway: ModelGateway;
+  readonly studyContextId: string;
+  readonly body: {
+    readonly sessionId: string;
+    readonly learnerRequest: string;
+    readonly requestedAt?: string;
+    readonly escalationState?: "first_scaffold" | "answer_allowed";
+    readonly model?: string;
+  };
+};
+
+export async function createCopilotTutorTurnRoute(request: CreateCopilotTutorTurnRouteRequest) {
+  try {
+    const activePromptContext = request.store.getActivePromptContext(request.body.sessionId);
+
+    if (activePromptContext.studyContextId !== request.studyContextId) {
+      throw new LearningCopilotTutorError([
+        {
+          field: "studyContextId",
+          code: "mismatch",
+          message: "Active Prompt Instance does not belong to the requested Study Context"
+        }
+      ]);
+    }
+
+    const result = await nextTutorTurn({
+      store: request.store,
+      modelGateway: request.modelGateway,
+      activePromptContext,
+      learnerRequest: request.body.learnerRequest,
+      requestedAt: request.body.requestedAt ?? new Date().toISOString(),
+      escalationState: request.body.escalationState,
+      model: request.body.model
+    });
+
+    return {
+      status: 201,
+      body: {
+        result
+      }
+    };
+  } catch (error) {
+    if (error instanceof LearningCopilotTutorError) {
+      return {
+        status: 409,
+        body: {
+          error: {
+            code: "copilot_tutor_turn_failed",
+            issues: error.issues
+          }
+        }
+      };
+    }
+
+    if (error instanceof ReviewSessionError) {
+      return reviewSessionErrorResponse(error);
     }
 
     throw error;
