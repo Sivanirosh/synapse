@@ -89,6 +89,9 @@ importers:
 
   packages/server:
     dependencies:
+      '@synapse/adapters':
+        specifier: workspace:*
+        version: link:../adapters
       '@synapse/contracts':
         specifier: workspace:*
         version: link:../contracts

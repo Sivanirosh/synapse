@@ -1,17 +1,24 @@
 import { createHash, randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
+import { createInitialSchedulerState } from "@synapse/domain";
 import type {
   JsonObject,
   JsonValue,
   AddSourceInboxEntryInput,
   ClassifySourceInput,
+  Concept,
+  CreateConceptInput,
   CreateStudyContextInput,
   LearningEventInput,
   LearningEvidenceProjection,
   NormalizeSourceInboxEntryInput,
   NormalizedSourceRecord,
   PromoteSourceInput,
+  ProposeRetrievalFacetInput,
   ProjectionCheckpoint,
+  RatifyRetrievalFacetInput,
+  RetrievalFacet,
+  RetrievalFacetCandidate,
   SourceChunk,
   SourceInboxEntry,
   SourceInboxContentType,
@@ -93,6 +100,13 @@ export class ProvenanceClassificationError extends Error {
   }
 }
 
+export class FlashcardRatificationError extends Error {
+  constructor(readonly issues: readonly ValidationIssue[]) {
+    super("Flashcard Ratification request is invalid");
+    this.name = "FlashcardRatificationError";
+  }
+}
+
 export type LearningEventFilter = {
   readonly studyContextId?: string;
   readonly aggregateId?: string;
@@ -132,10 +146,20 @@ export type ProvenanceLedgerStore = {
   readonly promoteSourceToLearnerAddedExamScope: (input: PromoteSourceInput) => SourceClassification;
 };
 
+export type FlashcardStore = {
+  readonly createConcept: (input: CreateConceptInput) => Concept;
+  readonly listConcepts: (studyContextId: string) => Concept[];
+  readonly proposeRetrievalFacet: (input: ProposeRetrievalFacetInput) => RetrievalFacetCandidate;
+  readonly listFacetCandidates: (conceptId: string) => RetrievalFacetCandidate[];
+  readonly ratifyRetrievalFacet: (input: RatifyRetrievalFacetInput) => RetrievalFacet;
+  readonly listScheduledRetrievalFacets: (studyContextId: string) => RetrievalFacet[];
+};
+
 export type SynapsePersistenceStore = LearningEvidenceStore &
   StudyContextStore &
   SourceInboxStore &
-  ProvenanceLedgerStore;
+  ProvenanceLedgerStore &
+  FlashcardStore;
 
 export function createInMemoryLearningEvidenceStore(): SynapsePersistenceStore {
   return createLearningEvidenceStore(":memory:");
@@ -701,6 +725,227 @@ class SqliteLearningEvidenceStore implements SynapsePersistenceStore {
     return classification;
   }
 
+  createConcept(input: CreateConceptInput): Concept {
+    const concept = normalizeConcept(input, this.getStudyContext(input.studyContextId));
+
+    this.database.exec("BEGIN IMMEDIATE");
+
+    try {
+      this.database
+        .prepare(
+          `INSERT INTO concepts (
+            id,
+            study_context_id,
+            label,
+            created_at
+          ) VALUES (?, ?, ?, ?)`
+        )
+        .run(concept.id, concept.studyContextId, concept.label, concept.createdAt);
+      this.appendLearningEvent({
+        type: "ConceptCreated",
+        category: "ratification",
+        aggregateId: concept.id,
+        studyContextId: concept.studyContextId,
+        payload: {
+          conceptId: concept.id,
+          label: concept.label
+        }
+      });
+      this.database.exec("COMMIT");
+    } catch (error) {
+      this.database.exec("ROLLBACK");
+      throw error;
+    }
+
+    return concept;
+  }
+
+  listConcepts(studyContextId: string): Concept[] {
+    const rows = this.database
+      .prepare(
+        `SELECT id, study_context_id, label, created_at
+        FROM concepts
+        WHERE study_context_id = ?
+        ORDER BY sequence ASC`
+      )
+      .all(studyContextId) as SqliteConceptRow[];
+
+    return rows.map(mapConceptRow);
+  }
+
+  proposeRetrievalFacet(input: ProposeRetrievalFacetInput): RetrievalFacetCandidate {
+    const concept = this.getConcept(input.conceptId);
+    const candidate = normalizeRetrievalFacetCandidate(input, concept);
+
+    this.database.exec("BEGIN IMMEDIATE");
+
+    try {
+      this.database
+        .prepare(
+          `INSERT INTO facet_candidates (
+            id,
+            concept_id,
+            study_context_id,
+            expected_recall,
+            source_anchor_ids_json,
+            status,
+            created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          candidate.id,
+          candidate.conceptId,
+          candidate.studyContextId,
+          candidate.expectedRecall,
+          stableStringify(candidate.sourceAnchorIds),
+          candidate.status,
+          candidate.createdAt
+        );
+      this.appendLearningEvent({
+        type: "RetrievalFacetProposed",
+        category: "ratification",
+        aggregateId: candidate.id,
+        studyContextId: candidate.studyContextId,
+        payload: {
+          candidateId: candidate.id,
+          conceptId: candidate.conceptId,
+          expectedRecall: candidate.expectedRecall,
+          sourceAnchorIds: candidate.sourceAnchorIds
+        }
+      });
+      this.database.exec("COMMIT");
+    } catch (error) {
+      this.database.exec("ROLLBACK");
+      throw error;
+    }
+
+    return candidate;
+  }
+
+  listFacetCandidates(conceptId: string): RetrievalFacetCandidate[] {
+    const rows = this.database
+      .prepare(
+        `SELECT id, concept_id, study_context_id, expected_recall, source_anchor_ids_json, status, created_at
+        FROM facet_candidates
+        WHERE concept_id = ?
+        ORDER BY sequence ASC`
+      )
+      .all(conceptId) as SqliteRetrievalFacetCandidateRow[];
+
+    return rows.map(mapRetrievalFacetCandidateRow);
+  }
+
+  ratifyRetrievalFacet(input: RatifyRetrievalFacetInput): RetrievalFacet {
+    const candidate = this.getRetrievalFacetCandidate(input.candidateId);
+    const issues = validateRatificationInput(input, candidate);
+
+    if (issues.length > 0 || !candidate) {
+      throw new FlashcardRatificationError(issues);
+    }
+
+    const existing = this.getRetrievalFacetByCandidate(input.candidateId);
+
+    if (existing || candidate.status === "ratified") {
+      throw new FlashcardRatificationError([
+        {
+          field: "candidateId",
+          code: "already_ratified",
+          message: "Retrieval Facet candidate is already ratified"
+        }
+      ]);
+    }
+
+    const schedulerState = createInitialSchedulerState({
+      retrievalFacetId: randomUUID(),
+      now: input.ratifiedAt
+    });
+    const facet: RetrievalFacet = {
+      id: schedulerState.retrievalFacetId,
+      candidateId: candidate.id,
+      conceptId: candidate.conceptId,
+      studyContextId: candidate.studyContextId,
+      expectedRecall: candidate.expectedRecall,
+      sourceAnchorIds: candidate.sourceAnchorIds,
+      schedulerState,
+      ratifiedAt: new Date(input.ratifiedAt).toISOString()
+    };
+
+    this.database.exec("BEGIN IMMEDIATE");
+
+    try {
+      this.database
+        .prepare(
+          `INSERT INTO retrieval_facets (
+            id,
+            candidate_id,
+            concept_id,
+            study_context_id,
+            expected_recall,
+            source_anchor_ids_json,
+            ratified_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          facet.id,
+          facet.candidateId,
+          facet.conceptId,
+          facet.studyContextId,
+          facet.expectedRecall,
+          stableStringify(facet.sourceAnchorIds),
+          facet.ratifiedAt
+        );
+      this.database
+        .prepare(
+          `INSERT INTO facet_scheduler_state (
+            retrieval_facet_id,
+            scheduler_state_json
+          ) VALUES (?, ?)`
+        )
+        .run(facet.id, stableStringify(facet.schedulerState as unknown as JsonObject));
+      this.database.prepare("UPDATE facet_candidates SET status = 'ratified' WHERE id = ?").run(candidate.id);
+      this.appendLearningEvent({
+        type: "RetrievalFacetRatified",
+        category: "ratification",
+        aggregateId: facet.id,
+        studyContextId: facet.studyContextId,
+        payload: {
+          retrievalFacetId: facet.id,
+          candidateId: facet.candidateId,
+          conceptId: facet.conceptId,
+          schedulerState: facet.schedulerState as unknown as JsonObject
+        }
+      });
+      this.database.exec("COMMIT");
+    } catch (error) {
+      this.database.exec("ROLLBACK");
+      throw error;
+    }
+
+    return facet;
+  }
+
+  listScheduledRetrievalFacets(studyContextId: string): RetrievalFacet[] {
+    const rows = this.database
+      .prepare(
+        `SELECT
+          rf.id,
+          rf.candidate_id,
+          rf.concept_id,
+          rf.study_context_id,
+          rf.expected_recall,
+          rf.source_anchor_ids_json,
+          rf.ratified_at,
+          fss.scheduler_state_json
+        FROM retrieval_facets rf
+        INNER JOIN facet_scheduler_state fss ON fss.retrieval_facet_id = rf.id
+        WHERE rf.study_context_id = ?
+        ORDER BY rf.sequence ASC`
+      )
+      .all(studyContextId) as SqliteRetrievalFacetRow[];
+
+    return rows.map(mapRetrievalFacetRow);
+  }
+
   private getSourceInboxEntry(id: string): SourceInboxEntry | undefined {
     const row = this.database
       .prepare(
@@ -749,6 +994,51 @@ class SqliteLearningEvidenceStore implements SynapsePersistenceStore {
       .get(sourceId) as SqliteSourceClassificationRow | undefined;
 
     return row ? mapSourceClassificationRow(row) : undefined;
+  }
+
+  private getConcept(id: string): Concept | undefined {
+    const row = this.database
+      .prepare(
+        `SELECT id, study_context_id, label, created_at
+        FROM concepts
+        WHERE id = ?`
+      )
+      .get(id) as SqliteConceptRow | undefined;
+
+    return row ? mapConceptRow(row) : undefined;
+  }
+
+  private getRetrievalFacetCandidate(id: string): RetrievalFacetCandidate | undefined {
+    const row = this.database
+      .prepare(
+        `SELECT id, concept_id, study_context_id, expected_recall, source_anchor_ids_json, status, created_at
+        FROM facet_candidates
+        WHERE id = ?`
+      )
+      .get(id) as SqliteRetrievalFacetCandidateRow | undefined;
+
+    return row ? mapRetrievalFacetCandidateRow(row) : undefined;
+  }
+
+  private getRetrievalFacetByCandidate(candidateId: string): RetrievalFacet | undefined {
+    const row = this.database
+      .prepare(
+        `SELECT
+          rf.id,
+          rf.candidate_id,
+          rf.concept_id,
+          rf.study_context_id,
+          rf.expected_recall,
+          rf.source_anchor_ids_json,
+          rf.ratified_at,
+          fss.scheduler_state_json
+        FROM retrieval_facets rf
+        INNER JOIN facet_scheduler_state fss ON fss.retrieval_facet_id = rf.id
+        WHERE rf.candidate_id = ?`
+      )
+      .get(candidateId) as SqliteRetrievalFacetRow | undefined;
+
+    return row ? mapRetrievalFacetRow(row) : undefined;
   }
 
   private insertSourceChunk(chunk: SourceChunk) {
@@ -894,6 +1184,34 @@ type SqliteSourceClassificationRow = {
   readonly classified_at: string;
 };
 
+type SqliteConceptRow = {
+  readonly id: string;
+  readonly study_context_id: string;
+  readonly label: string;
+  readonly created_at: string;
+};
+
+type SqliteRetrievalFacetCandidateRow = {
+  readonly id: string;
+  readonly concept_id: string;
+  readonly study_context_id: string;
+  readonly expected_recall: string;
+  readonly source_anchor_ids_json: string;
+  readonly status: RetrievalFacetCandidate["status"];
+  readonly created_at: string;
+};
+
+type SqliteRetrievalFacetRow = {
+  readonly id: string;
+  readonly candidate_id: string;
+  readonly concept_id: string;
+  readonly study_context_id: string;
+  readonly expected_recall: string;
+  readonly source_anchor_ids_json: string;
+  readonly ratified_at: string;
+  readonly scheduler_state_json: string;
+};
+
 function applyMigrations(database: DatabaseSync) {
   database.exec(`
     PRAGMA foreign_keys = ON;
@@ -1006,6 +1324,44 @@ function applyMigrations(database: DatabaseSync) {
 
     INSERT OR IGNORE INTO schema_migrations (version, applied_at)
     VALUES (6, datetime('now'));
+
+    CREATE TABLE IF NOT EXISTS concepts (
+      sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+      id TEXT NOT NULL UNIQUE,
+      study_context_id TEXT NOT NULL REFERENCES study_contexts(id) ON DELETE CASCADE,
+      label TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS facet_candidates (
+      sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+      id TEXT NOT NULL UNIQUE,
+      concept_id TEXT NOT NULL REFERENCES concepts(id) ON DELETE CASCADE,
+      study_context_id TEXT NOT NULL REFERENCES study_contexts(id) ON DELETE CASCADE,
+      expected_recall TEXT NOT NULL,
+      source_anchor_ids_json TEXT NOT NULL,
+      status TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS retrieval_facets (
+      sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+      id TEXT NOT NULL UNIQUE,
+      candidate_id TEXT NOT NULL UNIQUE REFERENCES facet_candidates(id) ON DELETE CASCADE,
+      concept_id TEXT NOT NULL REFERENCES concepts(id) ON DELETE CASCADE,
+      study_context_id TEXT NOT NULL REFERENCES study_contexts(id) ON DELETE CASCADE,
+      expected_recall TEXT NOT NULL,
+      source_anchor_ids_json TEXT NOT NULL,
+      ratified_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS facet_scheduler_state (
+      retrieval_facet_id TEXT PRIMARY KEY REFERENCES retrieval_facets(id) ON DELETE CASCADE,
+      scheduler_state_json TEXT NOT NULL
+    );
+
+    INSERT OR IGNORE INTO schema_migrations (version, applied_at)
+    VALUES (7, datetime('now'));
   `);
 }
 
@@ -1329,6 +1685,153 @@ function authorityIneligibilityReason(classification: SourceClassificationValue)
     case "authority_set":
       return "eligible";
   }
+}
+
+function normalizeConcept(input: CreateConceptInput, studyContext: StudyContext | undefined): Concept {
+  const issues: ValidationIssue[] = [];
+  const id = input.id ?? randomUUID();
+  const label = typeof input.seed === "string" ? input.seed.trim() : "";
+
+  if (!LEARNING_EVENT_ID_PATTERN.test(id)) {
+    issues.push({
+      field: "id",
+      code: "invalid",
+      message: "Concept id must be a UUID string"
+    });
+  }
+
+  if (!studyContext) {
+    issues.push({
+      field: "studyContextId",
+      code: "not_found",
+      message: "Study Context does not exist"
+    });
+  }
+
+  if (label.length === 0) {
+    issues.push({
+      field: "seed",
+      code: "required",
+      message: "Concept seed is required"
+    });
+  }
+
+  if (issues.length > 0 || !studyContext) {
+    throw new FlashcardRatificationError(issues);
+  }
+
+  return {
+    id,
+    studyContextId: input.studyContextId,
+    label,
+    createdAt: new Date().toISOString()
+  };
+}
+
+function normalizeRetrievalFacetCandidate(
+  input: ProposeRetrievalFacetInput,
+  concept: Concept | undefined
+): RetrievalFacetCandidate {
+  const issues: ValidationIssue[] = [];
+  const id = input.id ?? randomUUID();
+  const expectedRecall = typeof input.expectedRecall === "string" ? input.expectedRecall.trim() : "";
+
+  if (!LEARNING_EVENT_ID_PATTERN.test(id)) {
+    issues.push({
+      field: "id",
+      code: "invalid",
+      message: "Candidate id must be a UUID string"
+    });
+  }
+
+  if (!concept) {
+    issues.push({
+      field: "conceptId",
+      code: "not_found",
+      message: "Concept does not exist"
+    });
+  }
+
+  if (expectedRecall.length === 0) {
+    issues.push({
+      field: "expectedRecall",
+      code: "required",
+      message: "Expected recall is required"
+    });
+  }
+
+  if (issues.length > 0 || !concept) {
+    throw new FlashcardRatificationError(issues);
+  }
+
+  return {
+    id,
+    conceptId: input.conceptId,
+    studyContextId: concept.studyContextId,
+    expectedRecall,
+    sourceAnchorIds: input.sourceAnchorIds,
+    status: "candidate",
+    createdAt: new Date().toISOString()
+  };
+}
+
+function validateRatificationInput(
+  input: RatifyRetrievalFacetInput,
+  candidate: RetrievalFacetCandidate | undefined
+): ValidationIssue[] {
+  const issues: ValidationIssue[] = [];
+
+  if (!candidate) {
+    issues.push({
+      field: "candidateId",
+      code: "not_found",
+      message: "Retrieval Facet candidate does not exist"
+    });
+  }
+
+  if (Number.isNaN(new Date(input.ratifiedAt).getTime())) {
+    issues.push({
+      field: "ratifiedAt",
+      code: "invalid",
+      message: "Ratification time must be a valid date"
+    });
+  }
+
+  return issues;
+}
+
+function mapConceptRow(row: SqliteConceptRow): Concept {
+  return {
+    id: row.id,
+    studyContextId: row.study_context_id,
+    label: row.label,
+    createdAt: row.created_at
+  };
+}
+
+function mapRetrievalFacetCandidateRow(row: SqliteRetrievalFacetCandidateRow): RetrievalFacetCandidate {
+  return {
+    id: row.id,
+    conceptId: row.concept_id,
+    studyContextId: row.study_context_id,
+    expectedRecall: row.expected_recall,
+    sourceAnchorIds: JSON.parse(row.source_anchor_ids_json) as readonly string[],
+    status: row.status,
+    createdAt: row.created_at
+  };
+}
+
+function mapRetrievalFacetRow(row: SqliteRetrievalFacetRow): RetrievalFacet {
+  return {
+    id: row.id,
+    candidateId: row.candidate_id,
+    conceptId: row.concept_id,
+    studyContextId: row.study_context_id,
+    expectedRecall: row.expected_recall,
+    sourceAnchorIds: JSON.parse(row.source_anchor_ids_json) as readonly string[],
+    schedulerState: JSON.parse(row.scheduler_state_json) as RetrievalFacet["schedulerState"],
+    ratifiedAt: row.ratified_at
+  };
 }
 
 type ChunkDraft = {

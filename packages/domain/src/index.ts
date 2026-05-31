@@ -182,6 +182,54 @@ export type SourceAuthorityEligibility = {
   readonly reason?: string;
 };
 
+export type Concept = {
+  readonly id: string;
+  readonly studyContextId: string;
+  readonly label: string;
+  readonly createdAt: string;
+};
+
+export type CreateConceptInput = {
+  readonly id?: string;
+  readonly studyContextId: string;
+  readonly seed: string;
+};
+
+export type RetrievalFacetCandidateStatus = "candidate" | "ratified";
+
+export type RetrievalFacetCandidate = {
+  readonly id: string;
+  readonly conceptId: string;
+  readonly studyContextId: string;
+  readonly expectedRecall: string;
+  readonly sourceAnchorIds: readonly string[];
+  readonly status: RetrievalFacetCandidateStatus;
+  readonly createdAt: string;
+};
+
+export type ProposeRetrievalFacetInput = {
+  readonly id?: string;
+  readonly conceptId: string;
+  readonly expectedRecall: string;
+  readonly sourceAnchorIds: readonly string[];
+};
+
+export type RatifyRetrievalFacetInput = {
+  readonly candidateId: string;
+  readonly ratifiedAt: string;
+};
+
+export type RetrievalFacet = {
+  readonly id: string;
+  readonly candidateId: string;
+  readonly conceptId: string;
+  readonly studyContextId: string;
+  readonly expectedRecall: string;
+  readonly sourceAnchorIds: readonly string[];
+  readonly schedulerState: SchedulerState;
+  readonly ratifiedAt: string;
+};
+
 export type MemoryRating = (typeof MEMORY_RATINGS)[number];
 export type SchedulerCardState = "New" | "Learning" | "Review" | "Relearning";
 

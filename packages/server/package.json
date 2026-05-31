@@ -10,6 +10,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
+    "@synapse/adapters": "workspace:*",
     "@synapse/contracts": "workspace:*"
   },
   "devDependencies": {

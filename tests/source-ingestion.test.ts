@@ -126,7 +126,8 @@ describe("Source Ingestion", () => {
     });
 
     expect(store.readLearningEvents()).toEqual([]);
-    expect("createConcept" in store).toBe(false);
-    expect("listRetrievalFacets" in store).toBe(false);
+    expect(store.listConcepts(context.id)).toEqual([]);
+    expect(store.listFacetCandidates(context.id)).toEqual([]);
+    expect(store.listScheduledRetrievalFacets(context.id)).toEqual([]);
   });
 });
