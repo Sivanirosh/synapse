@@ -3,9 +3,12 @@ import { DatabaseSync } from "node:sqlite";
 import type {
   JsonObject,
   JsonValue,
+  CreateStudyContextInput,
   LearningEventInput,
   LearningEvidenceProjection,
   ProjectionCheckpoint,
+  StudyContext,
+  StudyContextMode,
   StoredLearningEvent
 } from "@synapse/domain";
 
@@ -19,6 +22,8 @@ const LEARNING_EVIDENCE_CATEGORIES = new Set([
   "ratification",
   "overlay"
 ]);
+const STUDY_CONTEXT_MODES = new Set(["personal", "course-exam"]);
+const STUDY_LANGUAGE_PATTERN = /^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/;
 
 export const adaptersPackage = {
   name: "@synapse/adapters",
@@ -39,6 +44,19 @@ export class LearningEvidenceConflictError extends Error {
   }
 }
 
+export type ValidationIssue = {
+  readonly field: string;
+  readonly code: string;
+  readonly message: string;
+};
+
+export class StudyContextValidationError extends Error {
+  constructor(readonly issues: readonly ValidationIssue[]) {
+    super("Study Context creation request is invalid");
+    this.name = "StudyContextValidationError";
+  }
+}
+
 export type LearningEventFilter = {
   readonly studyContextId?: string;
   readonly aggregateId?: string;
@@ -55,17 +73,25 @@ export type LearningEvidenceStore = {
   ) => ProjectionCheckpoint<TState> | undefined;
 };
 
-export function createInMemoryLearningEvidenceStore(): LearningEvidenceStore {
+export type StudyContextStore = {
+  readonly createStudyContext: (input: CreateStudyContextInput) => StudyContext;
+  readonly getStudyContext: (id: string) => StudyContext | undefined;
+  readonly listStudyContexts: () => StudyContext[];
+};
+
+export type SynapsePersistenceStore = LearningEvidenceStore & StudyContextStore;
+
+export function createInMemoryLearningEvidenceStore(): SynapsePersistenceStore {
   return createLearningEvidenceStore(":memory:");
 }
 
-export function createLearningEvidenceStore(location: string): LearningEvidenceStore {
+export function createLearningEvidenceStore(location: string): SynapsePersistenceStore {
   const database = new DatabaseSync(location);
   applyMigrations(database);
   return new SqliteLearningEvidenceStore(database);
 }
 
-class SqliteLearningEvidenceStore implements LearningEvidenceStore {
+class SqliteLearningEvidenceStore implements SynapsePersistenceStore {
   constructor(private readonly database: DatabaseSync) {}
 
   appendLearningEvent(input: LearningEventInput): StoredLearningEvent {
@@ -229,6 +255,49 @@ class SqliteLearningEvidenceStore implements LearningEvidenceStore {
       rebuiltAt: row.rebuilt_at
     };
   }
+
+  createStudyContext(input: CreateStudyContextInput): StudyContext {
+    const context = normalizeStudyContext(input);
+
+    this.database
+      .prepare(
+        `INSERT INTO study_contexts (
+          id,
+          name,
+          mode,
+          study_language,
+          created_at,
+          updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?)`
+      )
+      .run(context.id, context.name, context.mode, context.studyLanguage, context.createdAt, context.updatedAt);
+
+    return context;
+  }
+
+  getStudyContext(id: string): StudyContext | undefined {
+    const row = this.database
+      .prepare(
+        `SELECT id, name, mode, study_language, created_at, updated_at
+        FROM study_contexts
+        WHERE id = ?`
+      )
+      .get(id) as SqliteStudyContextRow | undefined;
+
+    return row ? mapStudyContextRow(row) : undefined;
+  }
+
+  listStudyContexts(): StudyContext[] {
+    const rows = this.database
+      .prepare(
+        `SELECT id, name, mode, study_language, created_at, updated_at
+        FROM study_contexts
+        ORDER BY created_at ASC, id ASC`
+      )
+      .all() as SqliteStudyContextRow[];
+
+    return rows.map(mapStudyContextRow);
+  }
 }
 
 type NormalizedLearningEvent = Required<Pick<LearningEventInput, "id" | "occurredAt">> &
@@ -256,6 +325,15 @@ type SqliteProjectionStateRow = {
   readonly last_sequence: number;
   readonly state_json: string;
   readonly rebuilt_at: string;
+};
+
+type SqliteStudyContextRow = {
+  readonly id: string;
+  readonly name: string;
+  readonly mode: StudyContextMode;
+  readonly study_language: string;
+  readonly created_at: string;
+  readonly updated_at: string;
 };
 
 function applyMigrations(database: DatabaseSync) {
@@ -294,6 +372,18 @@ function applyMigrations(database: DatabaseSync) {
 
     INSERT OR IGNORE INTO schema_migrations (version, applied_at)
     VALUES (2, datetime('now'));
+
+    CREATE TABLE IF NOT EXISTS study_contexts (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      mode TEXT NOT NULL,
+      study_language TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    INSERT OR IGNORE INTO schema_migrations (version, applied_at)
+    VALUES (3, datetime('now'));
   `);
 }
 
@@ -386,4 +476,70 @@ function stableStringify(value: JsonValue): string {
 
 function hashPayload(payloadJson: string): string {
   return createHash("sha256").update(payloadJson).digest("hex");
+}
+
+function normalizeStudyContext(input: CreateStudyContextInput): StudyContext {
+  const issues: ValidationIssue[] = [];
+  const id = input.id ?? randomUUID();
+  const name = typeof input.name === "string" ? input.name.trim() : "";
+  const mode = input.mode as string;
+  const studyLanguage = typeof input.studyLanguage === "string" ? input.studyLanguage.trim() : "";
+
+  if (!LEARNING_EVENT_ID_PATTERN.test(id)) {
+    issues.push({
+      field: "id",
+      code: "invalid",
+      message: "Study Context id must be a UUID string"
+    });
+  }
+
+  if (name.length === 0) {
+    issues.push({
+      field: "name",
+      code: "required",
+      message: "Study Context name is required"
+    });
+  }
+
+  if (!STUDY_CONTEXT_MODES.has(mode)) {
+    issues.push({
+      field: "mode",
+      code: "unsupported",
+      message: "Study Context mode must be personal or course-exam"
+    });
+  }
+
+  if (!STUDY_LANGUAGE_PATTERN.test(studyLanguage)) {
+    issues.push({
+      field: "studyLanguage",
+      code: "invalid",
+      message: "Study language must be a BCP 47-style language tag"
+    });
+  }
+
+  if (issues.length > 0) {
+    throw new StudyContextValidationError(issues);
+  }
+
+  const now = new Date().toISOString();
+
+  return {
+    id,
+    name,
+    mode: mode as StudyContextMode,
+    studyLanguage,
+    createdAt: now,
+    updatedAt: now
+  };
+}
+
+function mapStudyContextRow(row: SqliteStudyContextRow): StudyContext {
+  return {
+    id: row.id,
+    name: row.name,
+    mode: row.mode,
+    studyLanguage: row.study_language,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at
+  };
 }

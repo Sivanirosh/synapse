@@ -48,3 +48,21 @@ export type ProjectionCheckpoint<TState extends JsonObject = JsonObject> = {
   readonly state: TState;
   readonly rebuiltAt: string;
 };
+
+export type StudyContextMode = "personal" | "course-exam";
+
+export type CreateStudyContextInput = {
+  readonly id?: string;
+  readonly name: string;
+  readonly mode: StudyContextMode;
+  readonly studyLanguage: string;
+};
+
+export type StudyContext = {
+  readonly id: string;
+  readonly name: string;
+  readonly mode: StudyContextMode;
+  readonly studyLanguage: string;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+};
