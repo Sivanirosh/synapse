@@ -209,241 +209,248 @@ export function AuthoringScreen({ studyContextId }: { readonly studyContextId: s
   }
 
   return (
-    <div className="authoring-page stack">
+    <div className="authoring-page">
       <header className="authoring-hero">
         <div>
-          <p className="t-label">Source Inbox</p>
-          <h2 className="t-headline">Authoring workspace</h2>
+          <p className="t-label">Authoring</p>
+          <h2 className="t-headline">Build prompts from source</h2>
+          <p className="muted measure">Generated cards stay outside review until you ratify them.</p>
         </div>
-        <div className="authoring-hero__chips">
+        <div className="authoring-hero__chips" aria-label="Authoring safeguards">
           <span className="chip"><Icon name="source" size={14} /> Native recipes</span>
           <span className="chip">Scheduler writes <span className="num">0</span></span>
           <span className="chip chip--accent">Ratification required</span>
         </div>
       </header>
 
-      <div className="authoring-grid">
-        <aside className="authoring-side stack" aria-label="Authoring setup">
-          <section className="panel authoring-panel">
-            <div className="between">
-              <div>
-                <p className="t-label">Sources</p>
-                <h3 className="t-title">Eligible material</h3>
-              </div>
-              <span className="chip num">{sourceChunkCount} chunks</span>
+      <div className="authoring-workflow">
+        <section className="panel authoring-panel authoring-material">
+          <div className="authoring-block-head">
+            <div>
+              <p className="t-label">1 Material</p>
+              <h3 className="t-title">Source material</h3>
             </div>
-            <div className="source-list">
-              {workspace.sources.map((source) => {
-                const active = selectedSourceIds.includes(source.id);
-                return (
-                  <button
-                    key={source.id}
-                    type="button"
-                    className="source-row"
-                    aria-pressed={active}
-                    onClick={() => toggleSource(source.id)}
-                  >
-                    <span className="source-row__mark"><Icon name={active ? "check" : "source"} size={14} /></span>
-                    <span className="source-row__copy">
-                      <span className="t-body">{source.title}</span>
-                      <span className="faint num">
-                        {source.status} · {source.contentType} · {source.sourceLanguage.toUpperCase()}
-                      </span>
-                    </span>
-                    <span className="chip num">{source.chunkCount}</span>
-                  </button>
-                );
-              })}
-            </div>
-            <div className="source-ingest-form">
-              <label>
-                <span>New source title</span>
-                <input
-                  value={sourceTitle}
-                  placeholder="Lecture notes"
-                  onChange={(event) => setSourceTitle(event.target.value)}
-                />
-              </label>
-              <label>
-                <span>Markdown source</span>
-                <textarea
-                  value={sourceBody}
-                  placeholder="Paste source material to normalize into the Source Inbox."
-                  rows={5}
-                  onChange={(event) => setSourceBody(event.target.value)}
-                />
-              </label>
-              <button type="button" className="btn btn--block" disabled={!sourceBody.trim()} onClick={() => void addSource()}>
-                Add source
-              </button>
-            </div>
-          </section>
+            <span className="chip num">{sourceChunkCount} chunks</span>
+          </div>
 
-          <section className="panel authoring-panel">
-            <p className="t-label">Language policy</p>
-            <div className="authoring-form-row">
-              <label>
-                <span>Source</span>
-                <select
-                  value={languagePolicy.sourceLanguage}
-                  onChange={(event) => setLanguagePolicy((current) => ({ ...current, sourceLanguage: event.target.value }))}
+          <div className="source-list">
+            {workspace.sources.map((source) => {
+              const active = selectedSourceIds.includes(source.id);
+              return (
+                <button
+                  key={source.id}
+                  type="button"
+                  className="source-row"
+                  aria-pressed={active}
+                  onClick={() => toggleSource(source.id)}
                 >
-                  <option value="en">EN</option>
-                  <option value="fr">FR</option>
-                  <option value="de">DE</option>
-                </select>
-              </label>
-              <label>
-                <span>Output</span>
-                <select
-                  value={languagePolicy.outputLanguage}
-                  onChange={(event) => setLanguagePolicy((current) => ({ ...current, outputLanguage: event.target.value }))}
-                >
-                  <option value="en">EN</option>
-                  <option value="fr">FR</option>
-                  <option value="de">DE</option>
-                </select>
-              </label>
-            </div>
-          </section>
-
-          <section className="panel authoring-panel provider-panel">
-            <div className="between">
-              <div>
-                <p className="t-label">Providers</p>
-                <h3 className="t-title">Recipe boundary</h3>
-              </div>
-              <span className="chip">External <span className="num">0</span></span>
-            </div>
-            <div className="provider-list">
-              {workspace.providerCapabilities.map((provider) => (
-                <div key={provider.id} className="provider-row">
-                  <div>
-                    <p className="t-body">{provider.title}</p>
-                    <p className="faint">
-                      {provider.execution} · {provider.license.spdx}
-                    </p>
-                  </div>
-                  <span className="chip chip--accent">{provider.availability.status}</span>
-                </div>
-              ))}
-              <div className="provider-row provider-row--empty">
-                <p className="muted">No external providers installed.</p>
-              </div>
-            </div>
-          </section>
-        </aside>
-
-        <main className="authoring-main stack">
-          <section className="panel authoring-panel">
-            <div className="between authoring-section-head">
-              <div>
-                <p className="t-label">Recipes</p>
-                <h3 className="t-title">Versioned question skills</h3>
-              </div>
-              <span className="chip num">{selectedSkillIds.length} selected</span>
-            </div>
-            <div className="recipe-grid">
-              {workspace.skillAssets.map((asset) => {
-                const active = selectedSkillIds.includes(asset.id);
-                return (
-                  <button
-                    key={asset.id}
-                    type="button"
-                    className="recipe-card"
-                    aria-pressed={active}
-                    onClick={() => toggleSkill(asset.id)}
-                  >
-                    <span className="recipe-card__icon">{formatPromptKind(asset.promptKind)}</span>
-                    <span className="recipe-card__copy">
-                      <span className="t-title">{asset.title}</span>
-                      <span className="muted">{asset.description}</span>
+                  <span className="source-row__mark"><Icon name={active ? "check" : "source"} size={14} /></span>
+                  <span className="source-row__copy">
+                    <span className="t-body">{source.title}</span>
+                    <span className="faint num">
+                      {source.status} · {source.contentType} · {source.sourceLanguage.toUpperCase()}
                     </span>
-                    <span className="chip">{asset.version}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </section>
-
-          <section className="panel authoring-panel authoring-run-panel">
-            <div className="authoring-steps" aria-label="Authoring progress">
-              {["Select", "Preview", "Run", "Ratify"].map((label, index) => (
-                <span key={label} className="authoring-step" data-state={stepState(index, phase, sentToRatification.length)}>
-                  <span className="num">{index + 1}</span>
-                  {label}
-                </span>
-              ))}
-            </div>
-            <div className="between authoring-run-actions">
-              <div>
-                <p className="t-label">Preview before run</p>
-                <p className="muted">Native authoring keeps generated cards out of the Scheduler.</p>
-              </div>
-              <div className="row">
-                <button type="button" className="btn" onClick={() => void previewRun()} disabled={!canPreview}>
-                  Preview run
+                  </span>
+                  <span className="chip num">{source.chunkCount}</span>
                 </button>
-                <button type="button" className="btn btn--accent" onClick={() => void startRun()} disabled={!canPreview || phase === "running"}>
-                  {phase === "running" ? "Running" : "Start authoring"}
+              );
+            })}
+          </div>
+
+          <div className="source-ingest-form" aria-label="Add source material">
+            <div className="source-ingest-form__head">
+              <p className="t-body">Add material</p>
+              <span className="chip">Markdown</span>
+            </div>
+            <label>
+              <span>Title</span>
+              <input
+                value={sourceTitle}
+                placeholder="Lecture notes"
+                onChange={(event) => setSourceTitle(event.target.value)}
+              />
+            </label>
+            <label>
+              <span>Content</span>
+              <textarea
+                value={sourceBody}
+                placeholder="Paste source material here. It will be normalized into the Source Inbox."
+                rows={7}
+                onChange={(event) => setSourceBody(event.target.value)}
+              />
+            </label>
+            <button type="button" className="btn btn--block" disabled={!sourceBody.trim()} onClick={() => void addSource()}>
+              Add source
+            </button>
+          </div>
+        </section>
+
+        <section className="panel authoring-panel authoring-recipes">
+          <div className="authoring-block-head">
+            <div>
+              <p className="t-label">2 Question types</p>
+              <h3 className="t-title">Generation skills</h3>
+            </div>
+            <span className="chip num">{selectedSkillIds.length} selected</span>
+          </div>
+          <div className="recipe-grid" aria-label="Question generation skills">
+            {workspace.skillAssets.map((asset) => {
+              const active = selectedSkillIds.includes(asset.id);
+              return (
+                <button
+                  key={asset.id}
+                  type="button"
+                  className="recipe-card"
+                  aria-pressed={active}
+                  onClick={() => toggleSkill(asset.id)}
+                >
+                  <span className="recipe-card__icon">{formatPromptKind(asset.promptKind)}</span>
+                  <span className="recipe-card__copy">
+                    <span className="t-title">{asset.title}</span>
+                    <span className="muted">{asset.description}</span>
+                  </span>
+                  <span className="chip">{asset.version}</span>
                 </button>
-              </div>
-            </div>
-            {error && <p className="authoring-error" role="alert">{error}</p>}
-            {preview && (
-              <div className="preview-strip" aria-label="Authoring preview">
-                <span><strong className="num">{preview.sourceChunkCount}</strong> eligible chunks</span>
-                <span><strong className="num">{preview.skillAssets.length}</strong> skills</span>
-                <span>{preview.languagePolicy.sourceLanguage.toUpperCase()} to {preview.languagePolicy.outputLanguage.toUpperCase()}</span>
-              </div>
-            )}
-          </section>
+              );
+            })}
+          </div>
+        </section>
 
-          <section className="panel authoring-panel">
-            <div className="between authoring-section-head">
-              <div>
-                <p className="t-label">Generated candidates</p>
-                <h3 className="t-title">Ratification queue handoff</h3>
-              </div>
-              <div className="row">
-                <span className="chip num">{validCandidates.length} valid</span>
-                <span className="chip num">{rejectedCandidates.length} rejected</span>
-              </div>
+        <section className="panel authoring-panel authoring-run-panel">
+          <div className="authoring-block-head">
+            <div>
+              <p className="t-label">3 Generate</p>
+              <h3 className="t-title">Preview and run</h3>
             </div>
+            <span className="chip">{phase === "running" ? "Running" : phase === "completed" ? "Run complete" : "Ready"}</span>
+          </div>
 
-            {!runResult ? (
-              <div className="empty-authoring">
-                <p className="t-body">No Authoring run yet.</p>
-              </div>
-            ) : (
-              <div className="candidate-list">
-                {candidates.map((candidate) => (
-                  <CandidateRow
-                    key={candidate.id}
-                    candidate={candidate}
-                    draft={drafts[candidate.id]}
-                    editing={editing.includes(candidate.id)}
-                    sent={sentToRatification.includes(candidate.id)}
-                    onToggleEdit={() => toggleEdit(candidate)}
-                    onChangeDraft={(key, value) => updateDraft(candidate.id, key, value)}
-                    onRegenerate={() => regenerateCandidate(candidate)}
-                    onSend={() => void sendToRatification(candidate.id)}
-                  />
+          <div className="authoring-run-layout">
+            <div className="authoring-run-summary">
+              <div className="authoring-steps" aria-label="Authoring progress">
+                {["Select", "Preview", "Run", "Ratify"].map((label, index) => (
+                  <span key={label} className="authoring-step" data-state={stepState(index, phase, sentToRatification.length)}>
+                    <span className="num">{index + 1}</span>
+                    {label}
+                  </span>
                 ))}
               </div>
-            )}
-          </section>
 
-          {runResult && (
-            <section className="panel authoring-panel run-history">
-              <p className="t-label">Run history</p>
-              <div className="meta-row"><span>Status</span><strong>{runResult.run.status}</strong></div>
-              <div className="meta-row"><span>Model response</span><strong>{runResult.run.modelResponseId}</strong></div>
-              <div className="meta-row"><span>Created concepts</span><strong className="num">{runResult.createdConceptIds.length}</strong></div>
-            </section>
-          )}
-        </main>
+              {preview ? (
+                <div className="preview-strip" aria-label="Authoring preview">
+                  <span><strong className="num">{preview.sourceChunkCount}</strong> eligible chunks</span>
+                  <span><strong className="num">{preview.skillAssets.length}</strong> skills</span>
+                  <span>{preview.languagePolicy.sourceLanguage.toUpperCase()} to {preview.languagePolicy.outputLanguage.toUpperCase()}</span>
+                </div>
+              ) : (
+                <p className="authoring-preview-empty">Preview shows chunks, selected skills, and language before model work begins.</p>
+              )}
+            </div>
+
+            <div className="authoring-run-controls">
+              <div className="authoring-language-row" aria-label="Language policy">
+                <label>
+                  <span>Source</span>
+                  <select
+                    value={languagePolicy.sourceLanguage}
+                    onChange={(event) => setLanguagePolicy((current) => ({ ...current, sourceLanguage: event.target.value }))}
+                  >
+                    <option value="en">EN</option>
+                    <option value="fr">FR</option>
+                    <option value="de">DE</option>
+                  </select>
+                </label>
+                <label>
+                  <span>Output</span>
+                  <select
+                    value={languagePolicy.outputLanguage}
+                    onChange={(event) => setLanguagePolicy((current) => ({ ...current, outputLanguage: event.target.value }))}
+                  >
+                    <option value="en">EN</option>
+                    <option value="fr">FR</option>
+                    <option value="de">DE</option>
+                  </select>
+                </label>
+              </div>
+
+              <details className="provider-details">
+                <summary>Provider boundary</summary>
+                <div className="provider-list">
+                  {workspace.providerCapabilities.map((provider) => (
+                    <div key={provider.id} className="provider-row">
+                      <div>
+                        <p className="t-body">{provider.title}</p>
+                        <p className="faint">
+                          {provider.execution} · {provider.license.spdx}
+                        </p>
+                      </div>
+                      <span className="chip chip--accent">{provider.availability.status}</span>
+                    </div>
+                  ))}
+                  <div className="provider-row provider-row--empty">
+                    <p className="muted">No external providers installed.</p>
+                  </div>
+                </div>
+              </details>
+
+              <div className="authoring-run-actions">
+                <button type="button" className="btn" onClick={() => void previewRun()} disabled={!canPreview}>
+                  Preview
+                </button>
+                <button type="button" className="btn btn--accent" onClick={() => void startRun()} disabled={!canPreview || phase === "running"}>
+                  {phase === "running" ? "Running" : "Generate candidates"}
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {error && <p className="authoring-error" role="alert">{error}</p>}
+        </section>
       </div>
+
+      <section className="panel authoring-panel authoring-candidates">
+        <div className="authoring-block-head">
+          <div>
+            <p className="t-label">4 Ratify</p>
+            <h3 className="t-title">Candidate queue</h3>
+          </div>
+          <div className="row">
+            <span className="chip num">{validCandidates.length} ready</span>
+            <span className="chip num">{rejectedCandidates.length} rejected</span>
+          </div>
+        </div>
+
+        {!runResult ? (
+          <div className="empty-authoring">
+            <p className="t-body">Run authoring to review candidate prompts here.</p>
+          </div>
+        ) : (
+          <div className="candidate-list">
+            {candidates.map((candidate) => (
+              <CandidateRow
+                key={candidate.id}
+                candidate={candidate}
+                draft={drafts[candidate.id]}
+                editing={editing.includes(candidate.id)}
+                sent={sentToRatification.includes(candidate.id)}
+                onToggleEdit={() => toggleEdit(candidate)}
+                onChangeDraft={(key, value) => updateDraft(candidate.id, key, value)}
+                onRegenerate={() => regenerateCandidate(candidate)}
+                onSend={() => void sendToRatification(candidate.id)}
+              />
+            ))}
+          </div>
+        )}
+      </section>
+
+      {runResult && (
+        <section className="panel authoring-panel run-history">
+          <p className="t-label">Run history</p>
+          <div className="meta-row"><span>Status</span><strong>{runResult.run.status}</strong></div>
+          <div className="meta-row"><span>Model response</span><strong>{runResult.run.modelResponseId}</strong></div>
+          <div className="meta-row"><span>Created concepts</span><strong className="num">{runResult.createdConceptIds.length}</strong></div>
+        </section>
+      )}
     </div>
   );
 }

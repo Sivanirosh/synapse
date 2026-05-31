@@ -11,8 +11,10 @@ import type {
   LearnerResponse,
   LearnerResponsePayload,
   LocalModelHealthStatus,
+  ModelConnectionConfig,
   PreviewAuthoringRunRequest,
-  StartAuthoringRunRequest
+  StartAuthoringRunRequest,
+  UpdateModelConnectionRequest
 } from "@synapse/contracts";
 import type {
   AuthoringSourceItem,
@@ -87,6 +89,8 @@ export type VoiceTranscriptRouteResult = {
 
 export type DataClient = {
   readonly checkLocalModel: () => MaybePromise<LocalModelHealthStatus>;
+  readonly getModelConnection: () => MaybePromise<ModelConnectionConfig>;
+  readonly updateModelConnection: (input: UpdateModelConnectionRequest) => MaybePromise<ModelConnectionConfig>;
   readonly getDashboard: () => MaybePromise<Dashboard>;
   readonly listContexts: () => MaybePromise<readonly StudyContextSummary[]>;
   readonly getContext: (id: string) => MaybePromise<StudyContextSummary | undefined>;

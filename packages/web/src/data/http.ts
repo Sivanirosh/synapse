@@ -2,7 +2,9 @@ import type {
   ChatDockThread,
   ChatTurnResponse,
   LearnerResponsePayload,
-  LocalModelHealthStatus
+  LocalModelHealthStatus,
+  ModelConnectionConfig,
+  UpdateModelConnectionRequest
 } from "@synapse/contracts";
 import type { CalibrationReason, MemoryRating } from "./model";
 import type {
@@ -23,6 +25,12 @@ export function createHttpDataClient(baseUrl: string): DataClient {
   return {
     async checkLocalModel(): Promise<LocalModelHealthStatus> {
       return (await getJson<{ localModel: LocalModelHealthStatus }>(`${api}/local-model/check`)).localModel;
+    },
+    async getModelConnection(): Promise<ModelConnectionConfig> {
+      return (await getJson<{ modelConnection: ModelConnectionConfig }>(`${api}/model-connection`)).modelConnection;
+    },
+    async updateModelConnection(input: UpdateModelConnectionRequest): Promise<ModelConnectionConfig> {
+      return (await patchJson<{ modelConnection: ModelConnectionConfig }>(`${api}/model-connection`, input)).modelConnection;
     },
     async getDashboard() {
       return getJson(`${api}/dashboard`);
@@ -120,15 +128,12 @@ export function createHttpDataClient(baseUrl: string): DataClient {
     },
     async startReviewFollowUpThread(input: ReviewFollowUpLaunch): Promise<ChatDockOpenResult> {
       if (!input.feedbackVerdictId) {
+        const body = await postJson<{ thread: ChatDockThread }>(`${api}/contexts/${input.studyContextId}/chat-open`, {
+          scope: { mode: "context_only" }
+        });
         return {
           ok: false,
-          thread: {
-            id: "missing-review-anchor",
-            mode: "context_only",
-            studyContextId: input.studyContextId,
-            title: "Review follow-up unavailable",
-            openedAt: new Date().toISOString()
-          },
+          thread: body.thread,
           errorCode: "feedback_verdict_required",
           notice: "A persisted Feedback Verdict is required before review follow-up chat can open."
         };

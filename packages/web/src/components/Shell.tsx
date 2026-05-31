@@ -10,7 +10,6 @@ export type ShellProps = {
   readonly locale: InterfaceLocale;
   readonly resolvedMode: ResolvedAppearanceMode;
   readonly onToggleMode: () => void;
-  readonly onOpenChatDock: () => void;
   readonly contextName: string;
   readonly due: number;
   readonly localModel?: LocalModelHealthStatus | null;
@@ -59,14 +58,6 @@ export function Shell(props: ShellProps) {
             {formatLocalModelStatus(props.localModel, props.localModelChecking)}
           </span>
           <div className="row" style={{ marginLeft: "auto", gap: "var(--s2)" }}>
-            <button
-              type="button"
-              className="btn btn--ghost btn--sm"
-              aria-label="Open chat dock"
-              onClick={props.onOpenChatDock}
-            >
-              <Icon name="chat" size={18} />
-            </button>
             <button
               type="button"
               className="btn btn--ghost btn--sm"

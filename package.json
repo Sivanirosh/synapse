@@ -6,6 +6,8 @@
   "packageManager": "pnpm@11.3.0",
   "scripts": {
     "typecheck": "pnpm -r typecheck",
+    "dev": "node scripts/dev.mjs",
+    "dev:deterministic": "node scripts/dev.mjs --deterministic",
     "dev:api": "node --experimental-transform-types scripts/start-local-api.mjs",
     "test": "vitest run",
     "test:workflow": "playwright test",

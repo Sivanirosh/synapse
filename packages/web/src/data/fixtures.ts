@@ -20,7 +20,8 @@ import type {
   PromptInstance,
   PromptInstanceBase,
   PreviewAuthoringRunRequest,
-  StartAuthoringRunRequest
+  StartAuthoringRunRequest,
+  UpdateModelConnectionRequest
 } from "@synapse/contracts";
 import type {
   AuthoringSourceItem,
@@ -866,6 +867,32 @@ export const fixtureDataClient: DataClient & {
       model: "fixture-local-model",
       finishReason: "stop",
       responseText: "synapse-local-ok"
+    };
+  },
+  getModelConnection() {
+    return {
+      source: "local" as const,
+      runtime: "ollama" as const,
+      providerName: "ollama",
+      baseUrl: "http://127.0.0.1:11434",
+      model: "fixture-local-model",
+      temperature: 0,
+      timeoutMs: 30000,
+      apiKeyConfigured: false
+    };
+  },
+  updateModelConnection(input: UpdateModelConnectionRequest) {
+    const source = input.source ?? "local";
+    const runtime = source === "api" ? "openai-compatible" : input.runtime ?? "ollama";
+    return {
+      source,
+      runtime,
+      providerName: input.providerName ?? (source === "api" ? "openai-compatible" : runtime),
+      baseUrl: input.baseUrl ?? (source === "api" ? "https://api.openai.com/v1" : "http://127.0.0.1:11434"),
+      model: input.model ?? "fixture-local-model",
+      temperature: input.temperature,
+      timeoutMs: input.timeoutMs,
+      apiKeyConfigured: Boolean(input.apiKey)
     };
   },
   getDashboard(): Dashboard {

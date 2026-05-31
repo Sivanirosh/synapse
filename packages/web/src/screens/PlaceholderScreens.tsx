@@ -1,6 +1,7 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import type { ChatTurnEvent } from "@synapse/contracts";
 import { Icon } from "../components/Icon";
+import { InlineMessageText } from "../components/InlineMessageText";
 import { dataClient } from "../data/client";
 import type { InsightsView, VoiceTranscriptRouteResult } from "../data/types";
 
@@ -106,14 +107,25 @@ export function ChatScreen({ studyContextId }: { readonly studyContextId: string
   const [turns, setTurns] = useState<readonly { readonly role: "learner" | "assistant"; readonly text: string; readonly events?: readonly ChatTurnEvent[] }[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [voiceResult, setVoiceResult] = useState<VoiceTranscriptRouteResult | null>(null);
+  const [sending, setSending] = useState(false);
+  const endRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ block: "end", behavior: "smooth" });
+  }, [turns.length, sending]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    await sendDraft();
+  }
+
+  async function sendDraft() {
     const text = draft.trim();
-    if (!text) return;
+    if (!text || sending) return;
     setError(null);
     setTurns((current) => [...current, { role: "learner", text }]);
     setDraft("");
+    setSending(true);
     try {
       const response = await dataClient.sendChatTurn(studyContextId, text);
       const grounded = response.events.find((item) => item.kind === "grounded-response");
@@ -127,6 +139,40 @@ export function ChatScreen({ studyContextId }: { readonly studyContextId: string
       ]);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Chat turn failed");
+    } finally {
+      setSending(false);
+    }
+  }
+
+  function handleComposerKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.key === "Enter" && !event.shiftKey) {
+      event.preventDefault();
+      void sendDraft();
+    }
+  }
+
+  async function sendSuggestion(text: string) {
+    if (sending) return;
+    setDraft(text);
+    setError(null);
+    setTurns((current) => [...current, { role: "learner", text }]);
+    setDraft("");
+    setSending(true);
+    try {
+      const response = await dataClient.sendChatTurn(studyContextId, text);
+      const grounded = response.events.find((item) => item.kind === "grounded-response");
+      setTurns((current) => [
+        ...current,
+        {
+          role: "assistant",
+          text: grounded?.kind === "grounded-response" ? grounded.text : "The runtime returned tool events without a direct answer.",
+          events: response.events
+        }
+      ]);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Chat turn failed");
+    } finally {
+      setSending(false);
     }
   }
 
@@ -141,49 +187,102 @@ export function ChatScreen({ studyContextId }: { readonly studyContextId: string
   }
 
   return (
-    <div className="stack" style={{ maxWidth: "72ch" }}>
-      <div>
-        <p className="t-label">Chat</p>
-        <h2 className="t-headline" style={{ marginTop: 6 }}>Study-context chat</h2>
-      </div>
-      <div className="panel" style={{ padding: "var(--s5)" }}>
-        <span className="chip"><Icon name="chat" size={14} /> Grounded runtime</span>
-        <div className="chat-dock__body" style={{ position: "relative", height: 300, marginTop: "var(--s3)" }}>
-          {turns.length === 0 ? <p className="muted">Ask a grounded question about this Study Context.</p> : null}
-          {turns.map((turn, index) => (
-            <div key={index} className={`chat-turn chat-turn--${turn.role}`}>
-              <p>{turn.text}</p>
-              {turn.events?.map((event, eventIndex) => <span key={eventIndex} className="chip">{event.kind}</span>)}
-            </div>
-          ))}
+    <div className="chat-page">
+      <header className="chat-page__header">
+        <div>
+          <p className="t-label">Chat</p>
+          <h2 className="t-headline">Study-context chat</h2>
         </div>
+        <span className="chip"><Icon name="chat" size={14} /> Grounded runtime</span>
+      </header>
+
+      <section className="chat-conversation" aria-label="Study-context conversation">
+        <div className="chat-conversation__inner" role="log" aria-live="polite">
+          {turns.length === 0 ? (
+            <div className="chat-empty-state">
+              <span className="chat-empty-state__mark" aria-hidden="true">Sy</span>
+              <h3 className="t-headline">How can I help with this context?</h3>
+              <p className="muted">
+                Ask for a grounded explanation, a misconception check, or a proposal you can ratify later.
+              </p>
+              <div className="chat-suggestion-grid" aria-label="Suggested chat prompts">
+                {CHAT_SUGGESTIONS.map((suggestion) => (
+                  <button key={suggestion} type="button" onClick={() => void sendSuggestion(suggestion)} disabled={sending}>
+                    {suggestion}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : (
+            turns.map((turn, index) => (
+              <article key={index} className={`chat-message-row chat-message-row--${turn.role}`}>
+                {turn.role === "assistant" && <span className="chat-message-avatar" aria-hidden="true">Sy</span>}
+                <div className="chat-message-content">
+                  <InlineMessageText text={turn.text} />
+                  {turn.events && <ChatEventPills events={turn.events} />}
+                </div>
+              </article>
+            ))
+          )}
+          {sending && (
+            <article className="chat-message-row chat-message-row--assistant">
+              <span className="chat-message-avatar" aria-hidden="true">Sy</span>
+              <div className="chat-message-content chat-message-content--thinking">
+                <span /> <span /> <span />
+              </div>
+            </article>
+          )}
+          <div ref={endRef} />
+        </div>
+      </section>
+
+      <footer className="chat-composer-wrap">
         {error && <p className="authoring-error" role="alert">{error}</p>}
-        <form className="row" style={{ marginTop: "var(--s4)", alignItems: "stretch", gap: "var(--s2)" }} onSubmit={submit}>
-          <input
-            type="text"
+        <form className="chat-tab-composer" onSubmit={submit}>
+          <textarea
             aria-label="Chat composer"
-            placeholder="Ask about this context..."
+            placeholder="Message Synapse..."
+            rows={1}
             value={draft}
+            disabled={sending}
             onChange={(event) => setDraft(event.target.value)}
-            style={{
-              flex: 1,
-              font: "inherit",
-              padding: "11px 14px",
-              borderRadius: "var(--syn-r-control)",
-              border: "1px solid var(--syn-border-strong)",
-              background: "var(--syn-panel)",
-              color: "var(--syn-ink)"
-            }}
+            onKeyDown={handleComposerKeyDown}
           />
-          <button type="submit" className="btn btn--accent" disabled={!draft.trim()}>Send</button>
+          <button type="submit" className="chat-send-button" aria-label="Send" disabled={!draft.trim() || sending}>
+            <Icon name="arrow-right" size={17} />
+          </button>
         </form>
-        <div className="between" style={{ marginTop: "var(--s3)", gap: "var(--s3)" }}>
+        <div className="chat-composer-meta">
           <button type="button" className="btn btn--sm" onClick={() => void routeVoice()}>
             Route voice transcript
           </button>
           {voiceResult && <span className="chip chip--accent">Voice {voiceResult.status} to {voiceResult.target}</span>}
         </div>
-      </div>
+      </footer>
     </div>
   );
+}
+
+const CHAT_SUGGESTIONS = [
+  "What should I review next?",
+  "Explain my weakest concept",
+  "Turn this misconception into a card"
+] as const;
+
+function ChatEventPills({ events }: { readonly events: readonly ChatTurnEvent[] }) {
+  const labels = events.flatMap((event) => chatEventLabels(event));
+  if (!labels.length) return null;
+  return (
+    <div className="chat-event-pills">
+      {labels.map((label, index) => <span key={`${label}_${index}`} className="chip">{label}</span>)}
+    </div>
+  );
+}
+
+function chatEventLabels(event: ChatTurnEvent): readonly string[] {
+  if (event.kind === "tool-result") return [event.toolName === "sourceContext.read" ? "Read context" : event.toolName];
+  if (event.kind === "proposal") return ["Proposal", "Ratification required"];
+  if (event.kind === "approval-request") return ["Ratification required"];
+  if (event.kind === "tutor-turn") return ["Tutor move"];
+  return [];
 }

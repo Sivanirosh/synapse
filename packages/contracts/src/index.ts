@@ -13,6 +13,31 @@ export type LocalModelHealthStatus = {
   readonly errorMessage?: string;
 };
 
+export type ModelConnectionSource = "local" | "api";
+export type ModelConnectionRuntime = "ollama" | "llama.cpp" | "openai-compatible" | "deterministic";
+
+export type ModelConnectionConfig = {
+  readonly source: ModelConnectionSource;
+  readonly runtime: ModelConnectionRuntime;
+  readonly providerName: string;
+  readonly baseUrl: string;
+  readonly model: string;
+  readonly temperature?: number;
+  readonly timeoutMs?: number;
+  readonly apiKeyConfigured: boolean;
+};
+
+export type UpdateModelConnectionRequest = {
+  readonly source?: ModelConnectionSource;
+  readonly runtime?: ModelConnectionRuntime;
+  readonly providerName?: string;
+  readonly baseUrl?: string;
+  readonly model?: string;
+  readonly apiKey?: string;
+  readonly temperature?: number;
+  readonly timeoutMs?: number;
+};
+
 export type ContractJsonPrimitive = string | number | boolean | null;
 export type ContractJsonValue =
   | ContractJsonPrimitive

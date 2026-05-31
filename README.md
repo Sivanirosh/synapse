@@ -34,6 +34,27 @@ Start with:
 
 ## Local Workflow
 
+Run the app with a single command:
+
+```bash
+pnpm install
+pnpm dev
+```
+
+`pnpm dev` starts both the local API and the web app, then wires the browser to
+`http://127.0.0.1:4184/api`. By default it expects Ollama at
+`http://127.0.0.1:11434` with `gemma4:e4b`.
+
+For a no-Ollama development run:
+
+```bash
+pnpm dev:deterministic
+```
+
+Open the app at `http://127.0.0.1:4173`.
+If that port is already occupied, the launcher picks the next available port
+and prints the URL to open.
+
 ```bash
 pnpm install
 pnpm typecheck

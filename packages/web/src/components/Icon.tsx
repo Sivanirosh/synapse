@@ -17,7 +17,8 @@ export type IconName =
   | "chevron-right"
   | "arrow-right"
   | "close"
-  | "source";
+  | "source"
+  | "flag";
 
 const PATHS: Record<IconName, JSX.Element> = {
   home: <path d="M4 11.5 12 4l8 7.5M6 10v9h12v-9" />,
@@ -34,7 +35,8 @@ const PATHS: Record<IconName, JSX.Element> = {
   "chevron-right": <path d="M9 6l6 6-6 6" />,
   "arrow-right": <path d="M5 12h14M13 6l6 6-6 6" />,
   close: <path d="M6 6l12 12M18 6 6 18" />,
-  source: <><path d="M7 3h7l4 4v14H7z" /><path d="M14 3v4h4M9.5 12h6M9.5 15.5h6" /></>
+  source: <><path d="M7 3h7l4 4v14H7z" /><path d="M14 3v4h4M9.5 12h6M9.5 15.5h6" /></>,
+  flag: <path d="M6 21V4.5M6 5h11l-1.8 3.5L17 12H6" />
 };
 
 export function Icon({ name, size = 20 }: { readonly name: IconName; readonly size?: number }): JSX.Element {
