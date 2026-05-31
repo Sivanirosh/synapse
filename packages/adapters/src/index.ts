@@ -3,6 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 export * from "./agent-runtime";
 export * from "./learning-copilot";
 export * from "./model-gateway";
+export * from "./tool-registry";
 import {
   createInitialSchedulerState,
   createReviewEvent,

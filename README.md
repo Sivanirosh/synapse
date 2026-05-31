@@ -20,6 +20,7 @@ Start with:
 - `docs/review-orchestrator.md` for the model-independent Review memory branch.
 - `docs/model-gateway.md` for provider-independent model execution.
 - `docs/agent-runtime.md` for workflow events, approvals, and checkpoint boundaries.
+- `docs/tool-registry.md` for governed Read, Proposal, and Commit tool classes.
 - `docs/learning-copilot-proposals.md` for source-grounded AI proposal behavior.
 - `docs/learning-copilot-tutor.md` for Pedagogy loop tutor turns and Efficacy evidence.
 - `docs/statistics.md` for memory-health metric definitions.
