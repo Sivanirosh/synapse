@@ -7,6 +7,7 @@
     ".": "./src/index.ts",
     "./agent-runtime": "./src/agent-runtime.ts",
     "./model-gateway": "./src/model-gateway.ts",
+    "./scheduler": "./src/scheduler.ts",
     "./tool-registry": "./src/tool-registry.ts",
     "./voice": "./src/voice.ts"
   },

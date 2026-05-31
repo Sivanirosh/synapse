@@ -1,13 +1,30 @@
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
   SchedulerInputError,
   createInitialSchedulerState,
   createReviewEvent,
   isDue,
-  schedule
+  schedule,
+  validateReviewEvent
 } from "@synapse/domain";
 
 const reviewedAt = "2026-01-01T12:00:00.000Z";
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+function listTypeScriptFiles(directory: string): string[] {
+  return readdirSync(directory).flatMap((entry) => {
+    const absolutePath = path.join(directory, entry);
+
+    if (statSync(absolutePath).isDirectory()) {
+      return listTypeScriptFiles(absolutePath);
+    }
+
+    return absolutePath.endsWith(".ts") ? [absolutePath] : [];
+  });
+}
 
 describe("Scheduler FSRS ReviewEvent adapter", () => {
   it("creates initial state due immediately for a newly ratified Retrieval Facet", () => {
@@ -27,6 +44,28 @@ describe("Scheduler FSRS ReviewEvent adapter", () => {
       state: "New"
     });
     expect(isDue(state, reviewedAt)).toBe(true);
+  });
+
+  it("validates Review events through the Scheduler public interface", () => {
+    const previousState = createInitialSchedulerState({
+      retrievalFacetId: "facet-1",
+      now: reviewedAt
+    });
+
+    const event = validateReviewEvent({
+      retrievalFacetId: "facet-1",
+      previousState,
+      rating: "Good",
+      reviewedAt,
+      responseTimeMs: 1200
+    });
+
+    expect(event).toEqual(createReviewEvent(event));
+    expect(schedule(event)).toMatchObject({
+      retrievalFacetId: "facet-1",
+      rating: "Good",
+      reps: 1
+    });
   });
 
   it("updates FSRS scheduler state deterministically for each Memory outcome", () => {
@@ -130,5 +169,54 @@ describe("Scheduler FSRS ReviewEvent adapter", () => {
         modelOutput: "The posterior..."
       })
     ).toThrow(SchedulerInputError);
+  });
+
+  it("rejects stale or unsupported previous Scheduler states", () => {
+    const previousState = createInitialSchedulerState({
+      retrievalFacetId: "facet-1",
+      now: reviewedAt
+    });
+
+    expect(() =>
+      validateReviewEvent({
+        retrievalFacetId: "facet-2",
+        previousState,
+        rating: "Good",
+        reviewedAt
+      })
+    ).toThrow(SchedulerInputError);
+
+    expect(() =>
+      validateReviewEvent({
+        retrievalFacetId: "facet-1",
+        previousState: {
+          ...previousState,
+          adapterVersion: "ts-fsrs@4.0.0"
+        },
+        rating: "Good",
+        reviewedAt
+      })
+    ).toThrow(SchedulerInputError);
+
+    expect(() =>
+      validateReviewEvent({
+        retrievalFacetId: "facet-1",
+        previousState: {
+          ...previousState,
+          due: "not-a-date"
+        },
+        rating: "Good",
+        reviewedAt
+      })
+    ).toThrow(SchedulerInputError);
+  });
+
+  it("keeps ts-fsrs imports inside the Scheduler module", () => {
+    const domainFiles = listTypeScriptFiles(path.join(repoRoot, "packages/domain/src"));
+    const tsFsrsImports = domainFiles
+      .filter((file) => readFileSync(file, "utf8").includes("\"ts-fsrs\""))
+      .map((file) => path.relative(repoRoot, file));
+
+    expect(tsFsrsImports).toEqual(["packages/domain/src/scheduler.ts"]);
   });
 });
