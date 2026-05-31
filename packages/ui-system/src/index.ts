@@ -19,10 +19,19 @@ export type AppearanceTokens = {
   readonly color: {
     readonly surfaceCanvas: string;
     readonly surfacePanel: string;
+    readonly surfaceRaised: string;
+    readonly surfaceSunken: string;
     readonly textPrimary: string;
     readonly textMuted: string;
+    readonly textFaint: string;
     readonly accent: string;
+    readonly accentPress: string;
+    readonly accentSoft: string;
+    readonly onAccent: string;
     readonly borderSubtle: string;
+    readonly borderStrong: string;
+    readonly danger: string;
+    readonly focus: string;
   };
   readonly spacing: {
     readonly page: string;
@@ -48,55 +57,75 @@ export type InterfaceLocalePreference = {
   readonly interfaceLocale: InterfaceLocale;
 };
 
-export type TranslationKey = "emptyStudyContext" | "localFirstWorkspace";
+export type TranslationKey =
+  | "emptyStudyContext"
+  | "localFirstWorkspace"
+  | "navHome"
+  | "navReview"
+  | "navInsights"
+  | "navChat"
+  | "navLibrary"
+  | "settings"
+  | "studyNow"
+  | "dueNow"
+  | "appearance"
+  | "interfaceLanguage";
 
 const APPEARANCE_STORAGE_KEY = "synapse.appearance";
 const INTERFACE_LOCALE_STORAGE_KEY = "synapse.interfaceLocale";
+
+// Public Reading Room (DESIGN.md): committed warm-graphite surface, single warm
+// ochre accent, neo-grotesque type, flat tonal depth. Light = warm paper by day,
+// Night = warm slate by night. Never #000/#fff; every neutral tinted warm.
+const FONT_STACK =
+  "Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif";
 
 const tokenSets: Record<ResolvedAppearanceMode, AppearanceTokens> = {
   light: {
     mode: "light",
     color: {
-      surfaceCanvas: "#f7f4ef",
-      surfacePanel: "#ffffff",
-      textPrimary: "#1f2937",
-      textMuted: "#5b6472",
-      accent: "#0f766e",
-      borderSubtle: "#d8d3c8"
+      surfaceCanvas: "#f3efe7",
+      surfacePanel: "#fbf8f2",
+      surfaceRaised: "#fdfbf6",
+      surfaceSunken: "#ece6da",
+      textPrimary: "#2a2722",
+      textMuted: "#6b6457",
+      textFaint: "#978e7d",
+      accent: "#b8761f",
+      accentPress: "#9c631a",
+      accentSoft: "rgba(184, 118, 31, 0.12)",
+      onAccent: "#fbf8f2",
+      borderSubtle: "#ded7c9",
+      borderStrong: "#c8bfac",
+      danger: "#b8432d",
+      focus: "#b8761f"
     },
-    spacing: {
-      page: "32px",
-      stack: "16px"
-    },
-    radius: {
-      control: "6px",
-      panel: "8px"
-    },
-    typography: {
-      fontFamily: "Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
-    }
+    spacing: { page: "32px", stack: "16px" },
+    radius: { control: "9px", panel: "14px" },
+    typography: { fontFamily: FONT_STACK }
   },
   night: {
     mode: "night",
     color: {
-      surfaceCanvas: "#111315",
-      surfacePanel: "#1a1d21",
-      textPrimary: "#f4f1ea",
-      textMuted: "#a7adb7",
-      accent: "#7dd3c7",
-      borderSubtle: "#30343a"
+      surfaceCanvas: "#1a1814",
+      surfacePanel: "#221f19",
+      surfaceRaised: "#2c2820",
+      surfaceSunken: "#14120f",
+      textPrimary: "#ece6da",
+      textMuted: "#a59c8b",
+      textFaint: "#7c7464",
+      accent: "#e0a33c",
+      accentPress: "#c98e2c",
+      accentSoft: "rgba(224, 163, 60, 0.16)",
+      onAccent: "#1a1814",
+      borderSubtle: "#34302a",
+      borderStrong: "#443f35",
+      danger: "#e5675a",
+      focus: "#e0a33c"
     },
-    spacing: {
-      page: "32px",
-      stack: "16px"
-    },
-    radius: {
-      control: "6px",
-      panel: "8px"
-    },
-    typography: {
-      fontFamily: "Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
-    }
+    spacing: { page: "32px", stack: "16px" },
+    radius: { control: "9px", panel: "14px" },
+    typography: { fontFamily: FONT_STACK }
   }
 };
 
@@ -183,10 +212,30 @@ function assertInterfaceLocale(locale: string): asserts locale is InterfaceLocal
 const translations: Record<InterfaceLocale, Record<TranslationKey, string>> = {
   en: {
     emptyStudyContext: "No Study Context selected.",
-    localFirstWorkspace: "Local-first learning workspace"
+    localFirstWorkspace: "Local-first learning workspace",
+    navHome: "Home",
+    navReview: "Review",
+    navInsights: "Insights",
+    navChat: "Chat",
+    navLibrary: "Library",
+    settings: "Settings",
+    studyNow: "Study now",
+    dueNow: "due now",
+    appearance: "Appearance",
+    interfaceLanguage: "Interface language"
   },
   fr: {
     emptyStudyContext: "Aucun contexte d'etude selectionne.",
-    localFirstWorkspace: "Espace d'apprentissage local"
+    localFirstWorkspace: "Espace d'apprentissage local",
+    navHome: "Accueil",
+    navReview: "Reviser",
+    navInsights: "Analyses",
+    navChat: "Discuter",
+    navLibrary: "Bibliotheque",
+    settings: "Parametres",
+    studyNow: "Etudier",
+    dueNow: "a reviser",
+    appearance: "Apparence",
+    interfaceLanguage: "Langue de l'interface"
   }
 };

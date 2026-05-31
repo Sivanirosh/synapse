@@ -69,3 +69,8 @@ This repo uses the default triage label vocabulary:
 
 This is a single-context repo: one root `CONTEXT.md` plus root `docs/adr/`.
 See `docs/agents/domain.md`.
+
+### Non-production artifacts
+
+Audit, review, analysis, planning, and agent docs are not shipped with the app.
+Register them in `docs/agents/non-production-artifacts.md`.

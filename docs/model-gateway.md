@@ -46,6 +46,39 @@ It supports tests and later Learning Copilot fixtures without a real local
 model. It can return text chunks or tool-call chunks and enforces
 `toolCallPolicy: "none"` by rejecting tool-call output.
 
+## Local Runtime Adapters
+
+`@synapse/adapters` also exports local model adapters:
+
+- `createLlamaCppModelGateway(options)`: calls a llama.cpp server through its
+  OpenAI-compatible `/v1/chat/completions` endpoint.
+- `createOllamaModelGateway(options)`: calls Ollama's native `/api/chat`
+  endpoint, useful when the available local model is managed by Ollama.
+- `createLocalModelGateway(options)`: picks either runtime explicitly.
+- `createConfiguredLocalModelGateway(env)`: reads `SYNAPSE_MODEL_RUNTIME`,
+  `SYNAPSE_MODEL_BASE_URL`, `SYNAPSE_MODEL`, and
+  `SYNAPSE_MODEL_TEMPERATURE`.
+
+Recommended local settings for this workstation right now:
+
+```bash
+SYNAPSE_MODEL_RUNTIME=ollama
+SYNAPSE_MODEL_BASE_URL=http://127.0.0.1:11434
+SYNAPSE_MODEL=gemma4:e4b
+```
+
+For llama.cpp, start a compatible local server, then point Synapse at it:
+
+```bash
+llama-server -m /path/to/model.gguf --host 127.0.0.1 --port 8081
+SYNAPSE_MODEL_RUNTIME=llama.cpp
+SYNAPSE_MODEL_BASE_URL=http://127.0.0.1:8081
+SYNAPSE_MODEL=local-gguf
+```
+
+The adapter always returns Synapse-owned `ModelGatewayResponse` chunks. Provider
+responses never cross into domain, server route, or frontend code.
+
 ## Provider Boundary
 
 Provider SDK imports are guarded by `scripts/check-boundaries.mjs`.
