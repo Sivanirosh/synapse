@@ -10,6 +10,7 @@ import type {
   LearningEvidenceProjection,
   NormalizeSourceInboxEntryInput,
   NormalizedSourceRecord,
+  PromoteSourceInput,
   ProjectionCheckpoint,
   SourceChunk,
   SourceInboxEntry,
@@ -17,6 +18,7 @@ import type {
   SourceIngestError,
   SourceClassification,
   SourceClassificationValue,
+  SourceAuthorityEligibility,
   SourceNormalizationResult,
   StudyContext,
   StudyContextMode,
@@ -125,6 +127,9 @@ export type SourceInboxStore = {
 export type ProvenanceLedgerStore = {
   readonly getSourceClassification: (sourceId: string) => SourceClassification;
   readonly classifySource: (input: ClassifySourceInput) => SourceClassification;
+  readonly getAuthorityEligibility: (sourceId: string) => SourceAuthorityEligibility;
+  readonly promoteSourceToAuthority: (input: PromoteSourceInput) => SourceClassification;
+  readonly promoteSourceToLearnerAddedExamScope: (input: PromoteSourceInput) => SourceClassification;
 };
 
 export type SynapsePersistenceStore = LearningEvidenceStore &
@@ -637,6 +642,63 @@ class SqliteLearningEvidenceStore implements SynapsePersistenceStore {
       defaulted: false,
       classifiedAt
     };
+  }
+
+  getAuthorityEligibility(sourceId: string): SourceAuthorityEligibility {
+    const classification = this.getSourceClassification(sourceId);
+
+    if (classification.classification === "authority_set") {
+      return {
+        sourceId,
+        studyContextId: classification.studyContextId,
+        classification: classification.classification,
+        eligible: true
+      };
+    }
+
+    return {
+      sourceId,
+      studyContextId: classification.studyContextId,
+      classification: classification.classification,
+      eligible: false,
+      reason: authorityIneligibilityReason(classification.classification)
+    };
+  }
+
+  promoteSourceToAuthority(input: PromoteSourceInput): SourceClassification {
+    const classification = this.classifySource({
+      sourceId: input.sourceId,
+      classification: "authority_set"
+    });
+    this.appendLearningEvent({
+      type: "SourcePromotedToAuthority",
+      category: "provenance",
+      aggregateId: input.sourceId,
+      studyContextId: classification.studyContextId,
+      payload: {
+        sourceId: input.sourceId,
+        classification: "authority_set"
+      }
+    });
+    return classification;
+  }
+
+  promoteSourceToLearnerAddedExamScope(input: PromoteSourceInput): SourceClassification {
+    const classification = this.classifySource({
+      sourceId: input.sourceId,
+      classification: "learner_added_exam_scope"
+    });
+    this.appendLearningEvent({
+      type: "SourcePromotedToLearnerAddedExamScope",
+      category: "provenance",
+      aggregateId: input.sourceId,
+      studyContextId: classification.studyContextId,
+      payload: {
+        sourceId: input.sourceId,
+        classification: "learner_added_exam_scope"
+      }
+    });
+    return classification;
   }
 
   private getSourceInboxEntry(id: string): SourceInboxEntry | undefined {
@@ -1254,6 +1316,19 @@ function validateSourceClassification(
   }
 
   return issues;
+}
+
+function authorityIneligibilityReason(classification: SourceClassificationValue): string {
+  switch (classification) {
+    case "learner_added_exam_scope":
+      return "learner_added_exam_scope_not_authority";
+    case "learner_overlay":
+      return "learner_overlay_not_authority";
+    case "unclassified":
+      return "source_not_authority";
+    case "authority_set":
+      return "eligible";
+  }
 }
 
 type ChunkDraft = {

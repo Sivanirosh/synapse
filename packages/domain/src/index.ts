@@ -149,3 +149,15 @@ export type ClassifySourceInput = {
   readonly sourceId: string;
   readonly classification: SourceClassificationValue;
 };
+
+export type PromoteSourceInput = {
+  readonly sourceId: string;
+};
+
+export type SourceAuthorityEligibility = {
+  readonly sourceId: string;
+  readonly studyContextId: string;
+  readonly classification: SourceClassificationValue;
+  readonly eligible: boolean;
+  readonly reason?: string;
+};

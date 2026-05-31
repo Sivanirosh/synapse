@@ -35,6 +35,9 @@ The first Provenance Ledger methods are:
 
 - `getSourceClassification(sourceId)`
 - `classifySource({ sourceId, classification })`
+- `getAuthorityEligibility(sourceId)`
+- `promoteSourceToAuthority({ sourceId })`
+- `promoteSourceToLearnerAddedExamScope({ sourceId })`
 
 `getSourceClassification` returns default classifications when no explicit row
 exists. `classifySource` persists an explicit classification and returns
@@ -43,8 +46,35 @@ exists. `classifySource` persists an explicit classification and returns
 Invalid source ids or unsupported classification transitions raise
 `ProvenanceClassificationError` with structured issues.
 
+## Authority Eligibility
+
+Authority-bound eligibility is intentionally narrow in the first contract:
+
+- `authority_set` is eligible.
+- `learner_added_exam_scope` is not course-core authority.
+- `learner_overlay` is not authority.
+- `unclassified` is not authority.
+
+`getAuthorityEligibility` returns `eligible: false` with a reason when a source
+cannot ground authority-bound review.
+
+## Promotion
+
+`promoteSourceToAuthority` is the source-backed promotion path. It changes the
+source classification to `authority_set` and appends `SourcePromotedToAuthority`
+Learning evidence with category `provenance`.
+
+`promoteSourceToLearnerAddedExamScope` is the learner-declared exam-prep path.
+It changes classification to `learner_added_exam_scope` and appends
+`SourcePromotedToLearnerAddedExamScope` Learning evidence. This does not make
+the source course-core authority.
+
+Saving or classifying material as `learner_overlay` does not promote it to
+authority and does not create authority-promotion evidence.
+
 The first classification path is covered by:
 
 ```bash
 pnpm test -- tests/provenance-classification.test.ts
+pnpm test -- tests/provenance-eligibility.test.ts
 ```
