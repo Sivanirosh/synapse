@@ -1,0 +1,15 @@
+# Synapse
+
+Synapse is a local-first web app for AI-native spaced retrieval practice. It
+preserves the core learning value of the legacy `sre-engine` app while moving
+to a web architecture designed for rapid, test-driven iteration.
+
+Start with:
+
+- `CONTEXT.md` for domain language.
+- `docs/adr/` for accepted architecture decisions.
+- `roadmap/00-matrix.md` for implementation order.
+- `AGENTS.md` for agent workflow conventions.
+
+The implementation stack is intentionally not scaffolded yet. `SYN-001` owns
+the first runnable TypeScript monorepo foundation.
