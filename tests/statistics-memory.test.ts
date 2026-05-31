@@ -65,7 +65,17 @@ describe("Statistics memory-health projection", () => {
         source: "scheduler",
         average: 0,
         facets: []
-      }
+      },
+      calibrationRate: {
+        calibrationOutcomes: 0,
+        totalReviewOutcomes: 0,
+        rate: 0
+      },
+      promptRejectionReasons: {},
+      scopeConfidence: {
+        facets: []
+      },
+      weakRetrievalFacets: []
     });
   });
 

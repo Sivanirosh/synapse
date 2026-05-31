@@ -117,4 +117,21 @@ describe("dependency boundaries", () => {
       }
     );
   });
+
+  it("rejects Statistics imports of Model Gateway", async () => {
+    await withFixture(
+      {
+        "packages/domain/src/statistics/illegal.ts": 'import "@synapse/domain/model-gateway";\n'
+      },
+      async (root) => {
+        const result = await checkBoundaries(root);
+
+        expect(result.violations).toContainEqual(
+          expect.objectContaining({
+            rule: "statistics-does-not-import-model-gateway"
+          })
+        );
+      }
+    );
+  });
 });

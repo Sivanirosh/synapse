@@ -362,6 +362,30 @@ export type StudyContextStatistics = {
       readonly value: number;
     }[];
   };
+  readonly calibrationRate: {
+    readonly calibrationOutcomes: number;
+    readonly totalReviewOutcomes: number;
+    readonly rate: number;
+  };
+  readonly promptRejectionReasons: {
+    readonly [reason: string]: number;
+  };
+  readonly scopeConfidence: {
+    readonly facets: readonly {
+      readonly retrievalFacetId: string;
+      readonly score: number;
+      readonly signals: readonly {
+        readonly outcome: string;
+        readonly delta: number;
+        readonly promptInstanceId?: string;
+        readonly eventId: string;
+      }[];
+    }[];
+  };
+  readonly weakRetrievalFacets: readonly {
+    readonly retrievalFacetId: string;
+    readonly reasons: readonly string[];
+  }[];
 };
 
 export type SchedulerCardState = "New" | "Learning" | "Review" | "Relearning";

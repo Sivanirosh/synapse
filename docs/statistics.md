@@ -21,6 +21,10 @@ The first returned fields are:
 - `reviewVolume`
 - `observedRetention`
 - `predictedRetrievability`
+- `calibrationRate`
+- `promptRejectionReasons`
+- `scopeConfidence`
+- `weakRetrievalFacets`
 
 `rebuildStatistics(input)` returns the same deterministic projection from the
 same Learning evidence and Scheduler state.
@@ -66,8 +70,52 @@ Due count:
 count(ratified Retrieval Facets where Scheduler state is due at now)
 ```
 
+Calibration rate:
+
+```text
+CalibrationOutcomeRecorded / (MemoryOutcomeRecorded + CalibrationOutcomeRecorded)
+```
+
+Empty windows return rate `0`.
+
+Prompt rejection reasons:
+
+```text
+count(CalibrationOutcomeRecorded grouped by outcome)
+```
+
+Scope confidence:
+
+```text
+start at 1.0 per Retrieval Facet with calibration evidence
+```
+
+Signals:
+
+- `Outside scope`: `-0.25`
+- `Not what I meant`: `-0.25`
+- `Bad prompt`: `0`
+- `Wrong expected answer`: `0`
+- `Useful, but different`: `0`
+
+Scores are clamped to `[0, 1]`. Prompt-quality reasons remain queryable but do
+not automatically lower scope confidence.
+
+Weak Retrieval Facets:
+
+```text
+observed retention < 0.5 after at least one Memory outcome
+or predicted retrievability < 0.6 after at least one Scheduler review
+```
+
+Weak facets report reason codes:
+
+- `observed_retention_below_0.5`
+- `predicted_retrievability_below_0.6`
+
 Covered by:
 
 ```bash
 pnpm test -- tests/statistics-memory.test.ts
+pnpm test -- tests/statistics-calibration.test.ts
 ```

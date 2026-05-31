@@ -1322,9 +1322,18 @@ class SqliteLearningEvidenceStore implements SynapsePersistenceStore {
     const windowStart = input.windowStart ? normalizeReviewDate(input.windowStart, "windowStart") : undefined;
     const windowEnd = input.windowEnd ? normalizeReviewDate(input.windowEnd, "windowEnd") : undefined;
     const facets = this.listScheduledRetrievalFacets(input.studyContextId);
-    const memoryEvents = this.readLearningEvents({ studyContextId: input.studyContextId }).filter(
+    const events = this.readLearningEvents({ studyContextId: input.studyContextId });
+    const memoryEvents = events.filter(
       (event) =>
         event.type === "MemoryOutcomeRecorded" &&
+        isWithinStatisticsWindow(event.occurredAt, {
+          windowStart,
+          windowEnd
+        })
+    );
+    const calibrationEvents = events.filter(
+      (event) =>
+        event.type === "CalibrationOutcomeRecorded" &&
         isWithinStatisticsWindow(event.occurredAt, {
           windowStart,
           windowEnd
@@ -1335,6 +1344,13 @@ class SqliteLearningEvidenceStore implements SynapsePersistenceStore {
       retrievalFacetId: facet.id,
       value: estimateRetrievability(facet.schedulerState, now)
     }));
+    const promptRejectionReasons = countCalibrationReasons(calibrationEvents);
+    const scopeConfidenceFacets = buildScopeConfidenceFacets(calibrationEvents);
+    const weakRetrievalFacets = buildWeakRetrievalFacets({
+      facets,
+      predictedFacets,
+      memoryEvents
+    });
 
     return {
       studyContextId: input.studyContextId,
@@ -1352,7 +1368,20 @@ class SqliteLearningEvidenceStore implements SynapsePersistenceStore {
             ? 0
             : predictedFacets.reduce((sum, facet) => sum + facet.value, 0) / predictedFacets.length,
         facets: predictedFacets
-      }
+      },
+      calibrationRate: {
+        calibrationOutcomes: calibrationEvents.length,
+        totalReviewOutcomes: memoryEvents.length + calibrationEvents.length,
+        rate:
+          memoryEvents.length + calibrationEvents.length === 0
+            ? 0
+            : calibrationEvents.length / (memoryEvents.length + calibrationEvents.length)
+      },
+      promptRejectionReasons,
+      scopeConfidence: {
+        facets: scopeConfidenceFacets
+      },
+      weakRetrievalFacets
     };
   }
 
@@ -2348,6 +2377,125 @@ function isWithinStatisticsWindow(
 
 function isRememberedMemoryRating(value: unknown): boolean {
   return value === "Hard" || value === "Good" || value === "Easy";
+}
+
+function countCalibrationReasons(events: readonly StoredLearningEvent[]): Record<string, number> {
+  return events.reduce<Record<string, number>>((counts, event) => {
+    const outcome = typeof event.payload.outcome === "string" ? event.payload.outcome : "Unknown";
+    counts[outcome] = (counts[outcome] ?? 0) + 1;
+    return counts;
+  }, {});
+}
+
+function buildScopeConfidenceFacets(events: readonly StoredLearningEvent[]): StudyContextStatistics["scopeConfidence"]["facets"] {
+  const byFacet = new Map<
+    string,
+    {
+      score: number;
+      signals: {
+        outcome: string;
+        delta: number;
+        promptInstanceId?: string;
+        eventId: string;
+      }[];
+    }
+  >();
+
+  for (const event of events) {
+    const retrievalFacetId = typeof event.payload.retrievalFacetId === "string" ? event.payload.retrievalFacetId : undefined;
+    const outcome = typeof event.payload.outcome === "string" ? event.payload.outcome : "Unknown";
+
+    if (!retrievalFacetId) {
+      continue;
+    }
+
+    const delta = scopeConfidenceDelta(outcome);
+    const entry = byFacet.get(retrievalFacetId) ?? {
+      score: 1,
+      signals: []
+    };
+    const promptInstanceId =
+      typeof event.payload.promptInstanceId === "string" ? event.payload.promptInstanceId : undefined;
+
+    entry.score = clamp01(entry.score + delta);
+    entry.signals.push({
+      outcome,
+      delta,
+      promptInstanceId,
+      eventId: event.id
+    });
+    byFacet.set(retrievalFacetId, entry);
+  }
+
+  return [...byFacet.entries()].map(([retrievalFacetId, entry]) => ({
+    retrievalFacetId,
+    score: entry.score,
+    signals: entry.signals
+  }));
+}
+
+function buildWeakRetrievalFacets(input: {
+  readonly facets: readonly RetrievalFacet[];
+  readonly predictedFacets: readonly {
+    readonly retrievalFacetId: string;
+    readonly value: number;
+  }[];
+  readonly memoryEvents: readonly StoredLearningEvent[];
+}): StudyContextStatistics["weakRetrievalFacets"] {
+  const predicted = new Map(input.predictedFacets.map((facet) => [facet.retrievalFacetId, facet.value]));
+  const memoryByFacet = new Map<string, { remembered: number; total: number }>();
+
+  for (const event of input.memoryEvents) {
+    const retrievalFacetId = typeof event.payload.retrievalFacetId === "string" ? event.payload.retrievalFacetId : undefined;
+
+    if (!retrievalFacetId) {
+      continue;
+    }
+
+    const current = memoryByFacet.get(retrievalFacetId) ?? { remembered: 0, total: 0 };
+    current.total += 1;
+
+    if (isRememberedMemoryRating(event.payload.rating)) {
+      current.remembered += 1;
+    }
+
+    memoryByFacet.set(retrievalFacetId, current);
+  }
+
+  return input.facets.flatMap((facet) => {
+    const reasons: string[] = [];
+    const memory = memoryByFacet.get(facet.id);
+    const retrievability = predicted.get(facet.id) ?? 0;
+
+    if (memory && memory.total > 0 && memory.remembered / memory.total < 0.5) {
+      reasons.push("observed_retention_below_0.5");
+    }
+
+    if (facet.schedulerState.reps > 0 && retrievability < 0.6) {
+      reasons.push("predicted_retrievability_below_0.6");
+    }
+
+    return reasons.length > 0
+      ? [
+          {
+            retrievalFacetId: facet.id,
+            reasons
+          }
+        ]
+      : [];
+  });
+}
+
+function scopeConfidenceDelta(outcome: string): number {
+  if (outcome === "Outside scope" || outcome === "Not what I meant") {
+    return -0.25;
+  }
+
+  return 0;
+}
+
+function clamp01(value: number): number {
+  return Math.max(0, Math.min(1, value));
 }
 
 function mapConceptRow(row: SqliteConceptRow): Concept {

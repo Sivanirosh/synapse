@@ -10,7 +10,8 @@ const RULES = {
   webAdapters: "web-does-not-import-adapters",
   flashcardModelGateway: "flashcard-does-not-import-model-gateway",
   flashcardLearningCopilot: "flashcard-does-not-import-learning-copilot",
-  providerSdkOnlyInAdapters: "provider-sdk-only-in-adapters"
+  providerSdkOnlyInAdapters: "provider-sdk-only-in-adapters",
+  statisticsModelGateway: "statistics-does-not-import-model-gateway"
 };
 
 export async function checkBoundaries(root = process.cwd()) {
@@ -92,6 +93,17 @@ export async function checkBoundaries(root = process.cwd()) {
             file: relativeFile,
             specifier,
             message: "Provider SDKs must stay behind Synapse adapter modules."
+          })
+        );
+      }
+
+      if (relativeFile.includes("/statistics/") && specifier.includes("model-gateway")) {
+        violations.push(
+          violation({
+            rule: RULES.statisticsModelGateway,
+            file: relativeFile,
+            specifier,
+            message: "Statistics must not import Model Gateway."
           })
         );
       }
