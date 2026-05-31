@@ -8,6 +8,7 @@ Start with:
 
 - `CONTEXT.md` for domain language.
 - `docs/adr/` for accepted architecture decisions.
+- `docs/persistence.md` for the local SQLite and Learning evidence log contract.
 - `roadmap/00-matrix.md` for implementation order.
 - `AGENTS.md` for agent workflow conventions.
 
