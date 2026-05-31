@@ -8,6 +8,8 @@ Status: `planned`
 
 Deliver Study Context creation, personal/course-exam mode storage, Source Inbox entries, and Source Ingestion for plain text and markdown. Source Ingestion produces normalized source records and chunks; it never creates scheduled Retrieval Facets.
 
+First markdown chunking rule: split deterministically by markdown headings, then by paragraphs inside each heading section. Preserve heading ancestry in chunk metadata. The first implementation should reject or split any chunk over the configured size limit rather than silently truncating it.
+
 ## Out Of Scope
 
 PDF parsing, OCR, web links, embeddings, automatic Concepts, automatic Retrieval Facets, polished drag-and-drop UI.
@@ -22,6 +24,8 @@ Tables or projections:
 - `source_chunks`
 - Learning evidence event: `SourceIngested`
 
+`source_chunks` must store deterministic ordering, heading path when available, source character offsets when available, and content fingerprint.
+
 ## API Changes
 
 HTTP endpoints:
@@ -31,6 +35,8 @@ HTTP endpoints:
 - `GET /study-contexts/:id/source-inbox` -> list Source Inbox items
 
 Request errors: invalid mode, empty source, unsupported media type, duplicate fingerprint, malformed markdown.
+
+Chunking errors: unsupported markdown shape, chunk over configured maximum after paragraph split, or missing normalized text.
 
 ## UI States
 
@@ -57,6 +63,8 @@ Local single-user. Later file picker permissions are deferred.
 4. GREEN: implement text/markdown Source Ingestion adapter.
 5. RED: assert no Retrieval Facets are created after ingestion.
 6. GREEN: keep ingestion output separate from Flashcard domain.
+7. RED: markdown headings and paragraphs produce deterministic chunks with heading metadata.
+8. GREEN: implement first chunking heuristic and size guard.
 
 ## Workflow Acceptance Test
 
@@ -71,7 +79,7 @@ Local single-user. Later file picker permissions are deferred.
 
 - Study Context mode is persisted.
 - Source Inbox accepts text/markdown.
-- Normalized source and chunks are queryable.
+- Normalized source and deterministic heading/paragraph chunks are queryable.
 - Ingestion creates no scheduled learning obligation.
 
 ## Definition Of Done
@@ -83,6 +91,7 @@ Local single-user. Later file picker permissions are deferred.
 - [ ] Migration / backward-compatibility behavior verified.
 - [ ] Unit tests pass.
 - [ ] Workflow acceptance test passes.
+- [ ] Learning efficacy behavior verified, or explicitly not applicable.
 - [ ] Docs updated: README, API reference, user-facing docs, or architecture docs as applicable.
 - [ ] Invariants checked: data integrity, idempotency, no orphaned records, no dangling references, and project-specific invariants.
 

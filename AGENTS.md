@@ -33,6 +33,12 @@ acceptance tests.
 - Implementation should be test-driven. Each vertical slice starts with a
   failing public-interface behavior test and ends with its workflow acceptance
   test.
+- Frontend owns Learning experience: layout, interaction model, visual
+  language, and client-side view state. Backend/domain modules own Learning
+  truth: durable learning state, Scheduler state, Provenance Ledger decisions,
+  Learning evidence, Statistics, and Open Learner Model policy. Web code should
+  consume contracts and UI-system modules instead of importing learning-domain
+  internals or adapters directly.
 
 ## Agent skills
 

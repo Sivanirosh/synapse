@@ -6,7 +6,7 @@ Status: `ready`
 
 ## Scope
 
-Create the TypeScript local monorepo skeleton and the test harness that all later tracer bullets use. This slice delivers no product behavior; it proves module seams, dependency direction, and repeatable commands. It also guards the central intra-domain rule that the Flashcard domain must not import Model Gateway or Learning Copilot.
+Create the TypeScript local monorepo skeleton and the test harness that all later tracer bullets use. This slice delivers no product behavior; it proves module seams, dependency direction, and repeatable commands. It also guards the central intra-domain rule that the Flashcard domain must not import Model Gateway or Learning Copilot, and the frontend/backend rule that web owns Learning experience while backend/domain modules own Learning truth.
 
 Assumed starting stack: `pnpm` workspaces, TypeScript, Vitest for domain/server tests, Playwright for workflow tests, Vite + React for `web`, and a local Node server module. Framework choices can be revised by ADR before implementation if rejected.
 
@@ -26,6 +26,7 @@ Public package seams:
 - `@synapse/server`
 - `@synapse/web`
 - `@synapse/adapters`
+- `@synapse/contracts`
 - `@synapse/ui-system`
 
 No HTTP endpoints yet.
@@ -55,25 +56,28 @@ Local single-user; no auth. Dependency-direction checks are the relevant enforce
 2. GREEN: scaffold minimal packages.
 3. RED: write dependency-direction test preventing `domain` from importing `server`, `web`, or `adapters`.
 4. GREEN: add package config and lint/test rule.
-5. RED: write intra-domain dependency test preventing `flashcard` from importing `model-gateway` or `learning-copilot`.
-6. GREEN: add module-boundary rule.
-7. RED: write a Playwright smoke test for the empty web shell.
-8. GREEN: render minimal shell.
+5. RED: write a frontend/backend seam test preventing `web` from importing domain internals or adapters directly.
+6. GREEN: add package-boundary rule and a `contracts` package for frontend-consumable API shapes.
+7. RED: write intra-domain dependency test preventing `flashcard` from importing `model-gateway` or `learning-copilot`.
+8. GREEN: add module-boundary rule.
+9. RED: write a Playwright smoke test for the empty web shell.
+10. GREEN: render minimal shell.
 
 ## Workflow Acceptance Test
 
 1. Developer runs the documented install command.
 2. System installs workspace dependencies.
 3. Developer runs typecheck and tests.
-4. Edge condition: a forbidden `domain -> adapters` import and a forbidden `flashcard -> model-gateway` import are introduced in fixtures.
+4. Edge condition: a forbidden `domain -> adapters` import, a forbidden `web -> domain/internal` import, and a forbidden `flashcard -> model-gateway` import are introduced in fixtures.
 5. System fails the dependency-direction test with a clear message.
-6. Invariant: product modules can only be reached through public package interfaces.
+6. Invariant: product modules can only be reached through public package interfaces, and frontend changes cannot alter Learning truth without crossing backend/domain contracts.
 
 ## Acceptance Criteria
 
 - Workspace commands exist for `test`, `typecheck`, and `test:workflow`.
 - Public package imports work.
 - Dependency-direction test fails on forbidden imports.
+- Frontend/backend seam test fails if web imports Learning truth internals or adapters directly.
 - Intra-domain dependency test fails on `flashcard -> model-gateway` or `flashcard -> learning-copilot`.
 - Empty web shell smoke test passes.
 - `SYN-001` can be used as the base for later red-green-refactor work.
@@ -87,6 +91,7 @@ Local single-user; no auth. Dependency-direction checks are the relevant enforce
 - [ ] Migration / backward-compatibility behavior verified.
 - [ ] Unit tests pass.
 - [ ] Workflow acceptance test passes.
+- [ ] Learning efficacy behavior verified, or explicitly not applicable.
 - [ ] Docs updated: README, API reference, user-facing docs, or architecture docs as applicable.
 - [ ] Invariants checked: data integrity, idempotency, no orphaned records, no dangling references, and project-specific invariants.
 

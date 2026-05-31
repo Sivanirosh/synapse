@@ -6,27 +6,28 @@ Status: `planned`
 
 ## Scope
 
-Implement the Scheduler module over Review events. The first adapter may be SM-2-compatible, but its public interface consumes only Retrieval Facet state and Memory outcomes. This slice does not write Learning evidence; Review Orchestrator owns outcome evidence in SYN-007.
+Implement the Scheduler module over Review events with FSRS as the first production Scheduler adapter. The public interface creates initial scheduler state for a newly ratified Retrieval Facet and consumes only Retrieval Facet scheduler state plus Memory outcomes for later transitions. This slice does not write Learning evidence; Review Orchestrator owns outcome evidence in SYN-007.
 
 ## Out Of Scope
 
-FSRS, fuzzing, per-Study Context tuning, prompt quality scoring, and direct Prompt Instance access.
+SM-2 compatibility shim, fuzzing, per-Study Context tuning, prompt quality scoring, legacy scheduling migration, and direct Prompt Instance access.
 
 ## Data Model Changes
 
 Tables or projections:
 
-- `facet_scheduler_state`
-- optional `scheduler_config`
+- `SchedulerState` contract for FSRS state
+- optional `scheduler_config` contract
 
-No Learning evidence events are owned by this slice. `MemoryOutcomeRecorded` is owned by SYN-007, which produces Review events for the Scheduler.
+This slice defines the scheduler-state shape and initial-state policy; persistence of scheduler state for Retrieval Facets happens when SYN-005 ratifies a candidate. No Learning evidence events are owned by this slice. `MemoryOutcomeRecorded` is owned by SYN-007, which produces Review events for the Scheduler.
 
 ## API Changes
 
 Public module interface:
 
+- `createInitialSchedulerState(input)`
 - `schedule(reviewEvent)`
-- `getDueRetrievalFacets(studyContextId, now)`
+- `isDue(schedulerState, now)`
 
 `ReviewEvent` contains retrieval facet id, previous scheduler state, Memory outcome, timestamp, optional response time.
 
@@ -34,11 +35,11 @@ Error contracts: unknown Retrieval Facet, unrated candidate, invalid previous st
 
 ## UI States
 
-No direct UI. Success: due Retrieval Facets can be queried. Empty: no due facets. Error: invalid Review event. Loading and permission-denied not applicable.
+No direct UI. Success: initial state and next state can be computed. Empty: not applicable. Error: invalid Review event or invalid previous state. Loading and permission-denied not applicable.
 
 ## Migration / Backward Compatibility
 
-No migration from C++ SM-2 records in this slice. Algorithm parity can be checked against `sre_engine` tests as reference.
+No migration from C++ SM-2 records in this slice. SM-2 parity is deferred until a legacy import or compatibility workflow requires it.
 
 ## Permissions Model
 
@@ -47,27 +48,33 @@ Local single-user. Scheduler accepts only well-formed Review events. Review Orch
 ## TDD Plan
 
 1. RED: `Good` on a new Retrieval Facet schedules a future due date.
-2. GREEN: implement minimal SM-2-compatible transition.
+2. GREEN: implement minimal FSRS transition through the Scheduler interface.
 3. RED: Calibration outcome is not representable as Scheduler input.
 4. GREEN: enforce Review event type.
 5. RED: Prompt Instance text is not accepted by Scheduler interface.
 6. GREEN: keep Review event small and typed.
+7. RED: deterministic FSRS fixture yields stable next due date, stability, and difficulty.
+8. GREEN: add adapter fixture coverage without exposing FSRS package details to callers.
+9. RED: initial state for a ratified Retrieval Facet is due immediately and uses the pinned FSRS new-card policy.
+10. GREEN: implement `createInitialSchedulerState`.
 
 ## Workflow Acceptance Test
 
-1. Test fixture creates a ratified Retrieval Facet with scheduler state due now.
-2. Test fixture constructs a Review event with Memory outcome `Good`.
-3. Scheduler consumes the Review event and returns updated scheduler state.
-4. Edge condition: test fixture attempts to construct Scheduler input from `Bad prompt`.
-5. System rejects it at the Review event interface because Calibration outcomes are not representable Scheduler input.
-6. Invariant: Scheduler state changes only from valid Review events containing Memory outcomes.
+1. Test fixture asks Scheduler to create initial state for a newly ratified Retrieval Facet.
+2. System returns an initial state due immediately with deterministic new-card defaults.
+3. Test fixture constructs a Review event with Memory outcome `Good`.
+4. Scheduler consumes the Review event through the FSRS Scheduler adapter and returns updated scheduler state.
+5. Edge condition: test fixture attempts to construct Scheduler input from `Bad prompt`.
+6. System rejects it at the Review event interface because Calibration outcomes are not representable Scheduler input.
+7. Invariant: Scheduler state changes only from valid Review events containing Memory outcomes.
 
 ## Acceptance Criteria
 
 - Scheduler consumes Review events only.
-- Memory outcomes update scheduler state.
+- Memory outcomes update FSRS scheduler state.
+- Scheduler owns initial scheduler-state shape and due-immediately policy.
 - Calibration outcomes never update intervals.
-- Due query returns ratified Retrieval Facets only.
+- FSRS implementation details do not leak into Review Orchestrator or Prompt renderer.
 
 ## Definition Of Done
 
@@ -78,10 +85,10 @@ Local single-user. Scheduler accepts only well-formed Review events. Review Orch
 - [ ] Migration / backward-compatibility behavior verified.
 - [ ] Unit tests pass.
 - [ ] Workflow acceptance test passes.
+- [ ] Learning efficacy behavior verified, or explicitly not applicable.
 - [ ] Docs updated: README, API reference, user-facing docs, or architecture docs as applicable.
 - [ ] Invariants checked: data integrity, idempotency, no orphaned records, no dangling references, and project-specific invariants.
 
 ## Open Questions Before `ready`
 
-- Exact first scheduler algorithm name exposed in user settings.
-- Whether initial due date is immediate or next-day after Ratification.
+- Exact FSRS package and pinned default parameter set for deterministic fixtures.

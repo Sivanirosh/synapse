@@ -15,6 +15,12 @@ _Avoid_: hosted web app, browser-only app, static PWA
 **AI-native learning app**: A local-first learning product where AI interaction is part of the primary study surface, not an optional side panel. AI may help explain, converse, transcribe, analyse study activity, and render practice surfaces, but learner-ratified Retrieval Facets and Scheduler state remain durable product data.
 _Avoid_: AI wrapper, chatbot with cards, generated-card app
 
+**Learning truth**: Durable learning state and policy that determine what Synapse believes about sources, Concepts, Retrieval Facets, Ratification, Scheduler state, Learning evidence, Provenance Ledger answers, Statistics, and Open Learner Model projections. Learning truth is owned by backend/domain modules, not by frontend presentation code.
+_Avoid_: UI state, local component truth, display model
+
+**Learning experience**: The frontend-owned presentation and interaction layer for learning: layout, visual language, component composition, interaction model, animation, progressive disclosure, and client-side view state. Learning experience may change freely as long as it calls backend/domain interfaces for Learning truth.
+_Avoid_: learning rules, scheduling policy, source of truth
+
 ### AI-Native Flashcard Domain
 
 **Foundation module set**: The initial Synapse scope: Flashcard domain, Scheduler, Chat tab, Voice pipeline, and Statistics. It is the base for prototyping new AI-native learning workflows without carrying over every mature or experimental surface from sre-engine.
@@ -59,8 +65,14 @@ _Avoid_: auto-generation, AI approval, import
 **Scope confidence**: A derived estimate of how likely the next generated Prompt Instance is to test the intended Retrieval Facet. Scope confidence is separate from memory strength and does not alter scheduler intervals unless a future Scheduler decision says so.
 _Avoid_: memory strength, confidence score, AI certainty
 
+**Scope confidence signal**: Learning evidence or prompt-rendering metadata used to derive Scope confidence, such as Outside scope, Not what I meant, Bad prompt, Wrong expected answer, or a deterministic scope anchor on a Prompt Instance. The first implementation derives Scope confidence from these signals, not from raw model judgement.
+_Avoid_: AI certainty, hidden evaluator score
+
 **Learning evidence**: Append-only facts that explain why a Retrieval Facet exists, which Prompt Instances were rendered, and which Memory outcomes or Calibration outcomes occurred. Learning evidence is historical; projections provide current state for fast UI and scheduling.
 _Avoid_: audit log, activity feed, event sourcing everywhere
+
+**Efficacy evidence**: Learning evidence that records whether a learning-facing interaction supported productive learning behavior, such as a hint being offered before an answer, a Socratic question being asked, a confidence check, a self-explanation prompt, a worked-example escalation, or answer reveal after learner action. Efficacy evidence never updates Scheduler state directly.
+_Avoid_: engagement metric, model score, satisfaction rating
 
 **Provenance Ledger**: The module that answers authority and overlay questions for Retrieval Facets, Prompt Instances, and review modes. It owns Authority Set, Learner Overlay, promotion, source anchors, and authority-bound review eligibility rules.
 _Avoid_: source checker, citation service, provenance helper
@@ -80,11 +92,23 @@ _Avoid_: failure, wrong answer, lapse
 **Scheduler**: The algorithm that computes the next due date after a Memory outcome for a ratified Retrieval Facet.
 _Avoid_: algorithm, engine
 
+**FSRS Scheduler adapter**: The first production Scheduler adapter for Synapse. It implements FSRS behind the Scheduler seam while still consuming only Review events and producing next scheduler state for Retrieval Facets.
+_Avoid_: FSRS service, AI scheduler, prompt-aware scheduler
+
 **Review event**: The Scheduler input produced when a Review session yields a Memory outcome for a Retrieval Facet. It contains the Retrieval Facet identity, prior scheduler state, Memory outcome, timestamp, and optional response time; it does not contain Prompt Instance text.
 _Avoid_: rating event, answer event, prompt result
 
 **Statistics**: Projection-backed learning measurements derived from Learning evidence and Scheduler state, such as due counts, retention, calibration rate, prompt rejection reasons, scope confidence trends, review volume, and weak Retrieval Facets.
 _Avoid_: analytics dashboard, reports, metrics
+
+**Open Learner Model**: A Statistics projection that exposes inspectable Concept-level mastery and the evidence behind it. It helps the learner regulate study by showing how Memory outcomes, Calibration outcomes, Efficacy evidence, Scope confidence, and weak Retrieval Facets affect the current mastery view.
+_Avoid_: black-box mastery score, AI grade, knowledge tracing model
+
+**Predicted retrievability**: The Scheduler-derived estimate that a Retrieval Facet can be recalled at a given time. With the first FSRS Scheduler adapter, this is the FSRS `R` value or equivalent retrievability estimate.
+_Avoid_: retention, mastery, confidence
+
+**Observed retention**: A Statistics measurement over past Memory outcomes: remembered outcomes divided by total Memory outcomes in the selected window. It is historical and separate from predicted retrievability.
+_Avoid_: predicted retrievability, mastery, pass rate
 
 ### Language Module
 
@@ -113,6 +137,9 @@ _Avoid_: LLM service, AI client, provider wrapper
 
 **Learning Copilot**: The AI behavior layer around the Flashcard domain. It may render Prompt Instances, critique answers, explain mistakes, propose Retrieval Facets, and coordinate Chat tab or Voice pipeline interactions through the Model Gateway.
 _Avoid_: Flashcard service, AI flashcards, tutor
+
+**Pedagogy loop**: The Learning Copilot behavior loop that decides how to help without short-circuiting retrieval practice: hint, Socratic question, self-explanation, confidence check, worked example, then answer reveal only when appropriate. It is a learning behavior policy, not durable study truth.
+_Avoid_: answer mode, tutor feature, chat style
 
 **Agent Runtime**: The module that owns multi-step AI workflows, tool execution order, checkpoint/resume, human approval, and traceable agent state. LangGraph may be an adapter behind this module, but product modules depend on Agent Runtime.
 _Avoid_: LangGraph app, agent service, chat engine
@@ -165,6 +192,8 @@ _Avoid_: transcription result, STT output
 - The **Chat tab** talks to the **Model Gateway**, which routes local model requests without leaking provider details into product modules.
 - The **Chat tab** can propose actions inside a **Study Context**, but durable state changes go through domain modules and **Ratification**.
 - The **Learning Copilot** depends on the Flashcard domain and the **Model Gateway**; the Flashcard domain does not depend on the **Learning Copilot**.
+- The **Learning Copilot** owns the **Pedagogy loop** so tutoring behavior changes stay local to one module.
+- The **Pedagogy loop** records **Efficacy evidence** when it withholds an answer, offers a scaffold, asks for self-explanation, or reveals an answer after learner action.
 - The **Chat tab** uses **Agent Runtime** for stateful AI workflows; **Agent Runtime** uses **Tool Registry** and **Model Gateway**.
 - **Tool Registry** exposes **Read tools**, **Proposal tools**, and **Commit tools** without letting model output mutate durable state directly.
 - **Commit tools** require explicit learner approval or **Ratification**.
@@ -181,9 +210,12 @@ _Avoid_: transcription result, STT output
 - A **Prompt Instance** is disposable evidence for a **Retrieval Facet** and owns no Scheduler interval.
 - The **Review Orchestrator** runs a **Review session** by drawing due **Retrieval Facets**, requesting **Prompt Instances**, and producing **Memory outcomes** or **Calibration outcomes**.
 - A **Memory outcome** becomes a **Review event** processed by the **Scheduler** to produce the next due date for the **Retrieval Facet**.
-- **Learning evidence** records Ratification, rendered **Prompt Instances**, **Memory outcomes**, **Calibration outcomes**, overlay saves, and authority promotions.
+- The **FSRS Scheduler adapter** is the first production Scheduler adapter and remains isolated behind the **Scheduler** seam.
+- **Calibration outcomes** and deterministic prompt metadata produce **Scope confidence signals** that **Statistics** can project without calling the Model Gateway.
+- **Learning evidence** records Ratification, rendered **Prompt Instances**, **Memory outcomes**, **Calibration outcomes**, **Efficacy evidence**, overlay saves, and authority promotions.
 - The **Provenance Ledger** decides whether **Retrieval Facets**, **Prompt Instances**, and **Learner Overlay** material are eligible for authority-bound review.
 - **Statistics** reads projections over **Learning evidence** and Scheduler state.
+- The **Open Learner Model** is a **Statistics** projection, not an AI judgement, and must expose the evidence behind Concept-level mastery.
 - A **Language session** contains ordered **Turns**; each Turn may yield zero or more **Mistakes**.
 - A **Mistake** may become a candidate **Retrieval Facet** through Ratification.
 
@@ -195,6 +227,9 @@ _Avoid_: transcription result, STT output
 - "Flashcard" is user-facing shorthand for the scheduled atom, but the precise domain term is **Retrieval Facet**.
 - A saved AI answer is **Learner Overlay** by default. It does not enter the **Authority Set** or expand exam scope without explicit promotion.
 - A prompt failure is not a memory failure. Use **Calibration outcome** when the Prompt Instance is wrong, out of scope, or not what the learner meant.
+- Efficacy is not a vague engagement metric. **Efficacy evidence** must describe concrete learning behavior at a module interface.
+- **Open Learner Model** does not mean opaque knowledge tracing. It means inspectable Statistics over recorded evidence.
+- **Observed retention** and **Predicted retrievability** are different Statistics measurements and must not be collapsed into one unlabeled score.
 
 ## Example Dialogue
 

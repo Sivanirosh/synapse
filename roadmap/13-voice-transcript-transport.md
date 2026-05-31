@@ -6,11 +6,11 @@ Status: `planned`
 
 ## Scope
 
-Implement Voice pipeline as Transcript transport. This slice defines routing from browser capture or fake transcript adapter into Chat tab and Review input without giving Voice pipeline authority to call Model Gateway or mutate Study memory.
+Implement Voice pipeline as Transcript transport. The first leaf routes browser capture or fake transcript adapter into Review input without giving Voice pipeline authority to call Model Gateway or mutate Study memory. Chat-tab routing uses the same target abstraction but is a separate leaf after the Chat tab exists.
 
 ## Out Of Scope
 
-Real Whisper integration, TTS, wake word, continuous VAD, mobile audio, model downloader UI.
+Real Whisper integration, TTS, wake word, continuous VAD, mobile audio, model downloader UI, and Chat transcript target wiring before SYN-012e exists.
 
 ## Data Model Changes
 
@@ -50,26 +50,27 @@ Browser microphone permission is required for real capture. Fake transcript adap
 
 ## TDD Plan
 
-1. RED: fake transcript routes to active Chat tab input.
-2. GREEN: implement transcript event and context routing.
-3. RED: fake transcript routes to active Review input.
-4. GREEN: add Review routing.
-5. RED: stale context is ignored with warning.
-6. GREEN: validate context/session.
+1. RED: fake transcript routes to active Review input.
+2. GREEN: implement transcript event and Review context routing.
+3. RED: stale context is ignored with warning.
+4. GREEN: validate context/session.
+5. RED: Chat target routing is absent unless the Chat leaf is installed.
+6. GREEN: keep target routing explicit and transport-only.
 
 ## Workflow Acceptance Test
 
 1. User opens Review session with one Prompt Instance.
 2. User activates fake Voice input for review context.
 3. System receives Transcript "Bayes updates prior odds".
-4. Edge condition: a second Transcript arrives with stale Chat tab context.
-5. System inserts only the review Transcript and ignores the stale one.
+4. Edge condition: a second Transcript arrives with stale Review context.
+5. System inserts only the active review Transcript and ignores the stale one.
 6. Invariant: Voice pipeline emits Transcripts only; it does not write Learning evidence or call Model Gateway.
 
 ## Acceptance Criteria
 
 - Voice pipeline is transport-only.
-- Transcript routing supports Chat and Review contexts.
+- Transcript routing supports Review context in the first leaf.
+- Chat context routing is explicitly deferred to a separate leaf after SYN-012e.
 - Permission-denied and stale-context states are handled.
 - Tests use fake transcript adapter.
 
@@ -82,6 +83,7 @@ Browser microphone permission is required for real capture. Fake transcript adap
 - [ ] Migration / backward-compatibility behavior verified.
 - [ ] Unit tests pass.
 - [ ] Workflow acceptance test passes.
+- [ ] Learning efficacy behavior verified, or explicitly not applicable.
 - [ ] Docs updated: README, API reference, user-facing docs, or architecture docs as applicable.
 - [ ] Invariants checked: data integrity, idempotency, no orphaned records, no dangling references, and project-specific invariants.
 

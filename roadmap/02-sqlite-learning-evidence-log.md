@@ -24,6 +24,15 @@ Initial SQLite schema:
 
 Event type names used in this slice's tests are opaque fixtures for the log contract. Later slices own the domain meaning of events such as `RetrievalFacetRatified` and `MemoryOutcomeRecorded`.
 
+The evidence log must support a shared event taxonomy without interpreting payloads:
+
+- `memory` evidence can produce Review events for Scheduler only when a later domain slice creates a valid Memory outcome.
+- `calibration` evidence records prompt-quality or scope issues and must not be Scheduler input.
+- `efficacy` evidence records pedagogical moves such as hints, Socratic turns, self-explanations, worked examples, and answer reveals and must not be Scheduler input.
+- `source`, `provenance`, `ratification`, and `overlay` evidence remain append-only Study memory.
+
+This slice does not implement the domain events, but it establishes that non-memory evidence categories can be appended and projected without any Scheduler coupling.
+
 ## API Changes
 
 Public module interface:
@@ -57,6 +66,8 @@ Local single-user. Filesystem access errors are surfaced as persistence errors.
 4. GREEN: add payload hash/idempotency check.
 5. RED: projection rebuild checkpoint survives failed rebuild.
 6. GREEN: add transactional rebuild behavior.
+7. RED: append/read opaque non-memory evidence category without exposing it to Scheduler.
+8. GREEN: store event category metadata as part of the evidence log contract.
 
 ## Workflow Acceptance Test
 
@@ -71,6 +82,7 @@ Local single-user. Filesystem access errors are surfaced as persistence errors.
 
 - SQLite migrations run repeatably.
 - Learning evidence append/read works through one public interface.
+- Evidence categories can distinguish memory evidence from calibration and efficacy evidence without interpreting domain payloads.
 - Append-only and idempotency invariants are tested.
 - Projection rebuild is transactional.
 
@@ -83,6 +95,7 @@ Local single-user. Filesystem access errors are surfaced as persistence errors.
 - [ ] Migration / backward-compatibility behavior verified.
 - [ ] Unit tests pass.
 - [ ] Workflow acceptance test passes.
+- [ ] Learning efficacy behavior verified, or explicitly not applicable.
 - [ ] Docs updated: README, API reference, user-facing docs, or architecture docs as applicable.
 - [ ] Invariants checked: data integrity, idempotency, no orphaned records, no dangling references, and project-specific invariants.
 

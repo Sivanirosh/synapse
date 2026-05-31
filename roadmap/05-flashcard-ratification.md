@@ -6,7 +6,7 @@ Status: `planned`
 
 ## Scope
 
-Implement the AI-native Flashcard domain atom: Concept, candidate Retrieval Facet, accepted Retrieval Facet, and Ratification. This slice proves that a bare seed or AI proposal does not create scheduler state until the learner ratifies a Retrieval Facet.
+Implement the AI-native Flashcard domain atom: Concept, candidate Retrieval Facet, accepted Retrieval Facet, and Ratification. This slice proves that a bare seed or AI proposal does not create scheduler state until the learner ratifies a Retrieval Facet. Ratification uses the Scheduler initial-state contract from SYN-006; the Flashcard domain does not define FSRS state shape.
 
 ## Out Of Scope
 
@@ -19,7 +19,7 @@ Tables or projections:
 - `concepts`
 - `retrieval_facets`
 - `facet_candidates`
-- `facet_scheduler_state`
+- `facet_scheduler_state` storing the Scheduler-defined initial state for ratified Retrieval Facets
 
 Learning evidence events:
 
@@ -66,8 +66,8 @@ Local single-user. Ratification is explicit learner approval and must be require
 2. GREEN: implement Concept creation.
 3. RED: proposed Retrieval Facet remains candidate and unscheduled.
 4. GREEN: add candidate persistence.
-5. RED: Ratification creates scheduler state and Learning evidence.
-6. GREEN: implement Ratification transaction.
+5. RED: Ratification calls Scheduler to create initial state and writes Learning evidence.
+6. GREEN: implement Ratification transaction using Scheduler-defined initial state.
 7. RED: route contract rejects duplicate or invalid Ratification.
 8. GREEN: add thin route wrapper over the module interface.
 
@@ -79,14 +79,14 @@ Local single-user. Ratification is explicit learner approval and must be require
 4. Edge condition: user closes app before accepting the proposal.
 5. System reopens with the proposal still unscheduled.
 6. User ratifies the proposal.
-7. Invariant: exactly one Retrieval Facet is scheduled and one Ratification event exists.
+7. Invariant: exactly one Retrieval Facet is scheduled with Scheduler-defined initial state and one Ratification event exists.
 
 ## Acceptance Criteria
 
 - Concepts never carry scheduler intervals.
 - Candidates never appear as due Retrieval Facets.
 - Ratification is the only path to scheduled Retrieval Facet state.
-- Ratification writes Learning evidence atomically with scheduler-state creation.
+- Ratification writes Learning evidence atomically with Scheduler-defined initial-state creation.
 - Ratification endpoint is a thin wrapper over the domain interface.
 
 ## Definition Of Done
@@ -98,6 +98,7 @@ Local single-user. Ratification is explicit learner approval and must be require
 - [ ] Migration / backward-compatibility behavior verified.
 - [ ] Unit tests pass.
 - [ ] Workflow acceptance test passes.
+- [ ] Learning efficacy behavior verified, or explicitly not applicable.
 - [ ] Docs updated: README, API reference, user-facing docs, or architecture docs as applicable.
 - [ ] Invariants checked: data integrity, idempotency, no orphaned records, no dangling references, and project-specific invariants.
 
@@ -105,3 +106,4 @@ Local single-user. Ratification is explicit learner approval and must be require
 
 - Minimal fields for `expectedRecall`.
 - Whether duplicate candidate detection is content-hash or source-anchor based.
+- Persistence shape for opaque Scheduler state produced by SYN-006.

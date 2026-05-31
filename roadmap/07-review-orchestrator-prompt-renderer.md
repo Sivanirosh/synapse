@@ -6,7 +6,7 @@ Status: `planned`
 
 ## Scope
 
-Implement Review Orchestrator and a deterministic Prompt renderer. This is the first complete review loop without a model: select due Retrieval Facet, render Prompt Instance, accept Memory or Calibration outcome, write Learning evidence, and call Scheduler only for Memory outcomes.
+Implement Review Orchestrator and a deterministic Prompt renderer. This is the first complete review loop without a model: select due Retrieval Facet, render Prompt Instance, expose active Prompt Instance context for later help requests, accept Memory or Calibration outcome, write Learning evidence, and call Scheduler only for Memory outcomes.
 
 ## Out Of Scope
 
@@ -31,6 +31,7 @@ Public module interface:
 
 - `startReviewSession(studyContextId, options)`
 - `currentPrompt(sessionId)`
+- `getActivePromptContext(sessionId)`
 - `submitMemoryOutcome(sessionId, outcome)`
 - `submitCalibrationOutcome(sessionId, outcome, reason)`
 
@@ -38,6 +39,7 @@ Thin server endpoints owned by this slice:
 
 - `POST /study-contexts/:id/review-sessions`
 - `POST /review-sessions/:id/outcomes`
+- `GET /review-sessions/:id/active-prompt-context`
 
 Error contracts: no due Retrieval Facets, stale session, unknown Prompt Instance, outcome submitted twice.
 
@@ -68,6 +70,8 @@ Local single-user. Review Orchestrator enforces that only due ratified Retrieval
 6. GREEN: add calibration path.
 7. RED: route contract rejects stale or duplicate outcome submission.
 8. GREEN: add thin route wrappers over the Orchestrator interface.
+9. RED: active Prompt Instance context is queryable without importing Learning Copilot.
+10. GREEN: expose review-help context for later Pedagogy loop composition.
 
 ## Workflow Acceptance Test
 
@@ -82,6 +86,7 @@ Local single-user. Review Orchestrator enforces that only due ratified Retrieval
 
 - Review Orchestrator can run without Model Gateway.
 - Prompt Instances are persisted as evidence.
+- Active Prompt Instance context is available for Learning Copilot without Review Orchestrator depending on Model Gateway.
 - Memory and Calibration branches are distinct.
 - Duplicate outcome submission is prevented.
 - Review session endpoints are thin wrappers over Review Orchestrator.
@@ -95,6 +100,7 @@ Local single-user. Review Orchestrator enforces that only due ratified Retrieval
 - [ ] Migration / backward-compatibility behavior verified.
 - [ ] Unit tests pass.
 - [ ] Workflow acceptance test passes.
+- [ ] Learning efficacy behavior verified, or explicitly not applicable.
 - [ ] Docs updated: README, API reference, user-facing docs, or architecture docs as applicable.
 - [ ] Invariants checked: data integrity, idempotency, no orphaned records, no dangling references, and project-specific invariants.
 
