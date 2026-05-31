@@ -31,7 +31,7 @@ here.
 | Path | Role |
 |---|---|
 | `roadmap/00-matrix.md` | Execution index and slice status |
-| `roadmap/01-*.md` … `roadmap/19-*.md` | Vertical-slice workpackages |
+| `roadmap/01-*.md` … `roadmap/36-*.md` | Vertical-slice workpackages |
 | `roadmap/14-*.md` … `roadmap/19-*.md` | Explicit deferral records |
 | `roadmap/github-issues.md` | Roadmap ↔ GitHub issue mapping |
 

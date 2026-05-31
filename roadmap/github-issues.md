@@ -77,6 +77,25 @@ SYN-014 through SYN-021. These issues are published as #40 through #47 with
 [#39](https://github.com/Sivanirosh/synapse/issues/39) as their tracking PRD.
 Agents should keep `SYN-014` / #40 as the next ready implementation slice.
 
+## Source-Grounded Architecture Deepening
+
+`SYN-023` through `SYN-030` were published as architecture-deepening leaf issues
+#48 through #55 and implemented after source-grounding through the retrieved
+repositories named in each workpackage. Each issue body preserved the
+`Source-Code Grounding` section from the workpackage and required implementation
+notes to cite the retrieved source files read through `opensrc`.
+
+| Roadmap slice | Workpackage | Suggested issue role |
+|---|---|---|
+| SYN-023 | `roadmap/29-model-gateway-structured-streams.md` | [#48](https://github.com/Sivanirosh/synapse/issues/48) |
+| SYN-024 | `roadmap/30-agent-runtime-real-tool-loop.md` | [#52](https://github.com/Sivanirosh/synapse/issues/52) |
+| SYN-025 | `roadmap/31-persistence-store-implementation-split.md` | [#49](https://github.com/Sivanirosh/synapse/issues/49) |
+| SYN-026 | `roadmap/32-local-http-route-modules.md` | [#53](https://github.com/Sivanirosh/synapse/issues/53) |
+| SYN-027 | `roadmap/33-scheduler-module-ts-fsrs.md` | [#50](https://github.com/Sivanirosh/synapse/issues/50) |
+| SYN-028 | `roadmap/34-study-memory-retrieval-module.md` | [#54](https://github.com/Sivanirosh/synapse/issues/54) |
+| SYN-029 | `roadmap/35-review-interaction-session.md` | [#51](https://github.com/Sivanirosh/synapse/issues/51) |
+| SYN-030 | `roadmap/36-ai-workflow-trace-evals.md` | [#55](https://github.com/Sivanirosh/synapse/issues/55) |
+
 Earliest startable tracking leaves:
 
 - SYN-008 can start with #25 after #2; #26 and #36 wait for their leaf blockers.
