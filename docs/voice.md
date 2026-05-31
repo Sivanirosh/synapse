@@ -32,6 +32,20 @@ If the active prompt no longer matches the expected prompt, the transcript is
 ignored with `stale_review_context`. No Memory outcome is submitted, and
 Scheduler state is unchanged.
 
+## Chat Target
+
+`createChatTranscriptTarget` routes transcript text into the active Chat input
+as if the learner typed it:
+
+- `activeThreadId`
+- `studyContextId`
+- `isThreadActive(threadId)`
+- `appendChatInput(input)`
+
+If the thread is stale or inactive, the transcript is ignored with
+`stale_chat_context`. The Voice pipeline does not call `createChatTurnRoute`,
+Agent Runtime, Model Gateway, Tool Registry, or any Chat Commit path.
+
 ## Permission And Device States
 
 The transport result exposes visible API state:

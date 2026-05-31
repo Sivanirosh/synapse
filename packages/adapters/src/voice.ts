@@ -1,5 +1,6 @@
 import type { ActivePromptContext } from "@synapse/domain";
 import type {
+  ChatTranscriptInput,
   ReviewTranscriptInput,
   VoiceCaptureResult,
   VoicePipelineResult,
@@ -25,6 +26,13 @@ export type ReviewTranscriptTargetInput = {
   readonly expectedPromptInstanceId: string;
   readonly getActivePromptContext: (sessionId: string) => ActivePromptContext;
   readonly appendReviewInput: (input: ReviewTranscriptInput) => void;
+};
+
+export type ChatTranscriptTargetInput = {
+  readonly activeThreadId: string;
+  readonly studyContextId: string;
+  readonly isThreadActive: (threadId: string) => boolean;
+  readonly appendChatInput: (input: ChatTranscriptInput) => void;
 };
 
 export function createFakeVoiceTranscriptAdapter(
@@ -104,6 +112,32 @@ export function createReviewTranscriptTarget(input: ReviewTranscriptTargetInput)
   };
 }
 
+export function createChatTranscriptTarget(input: ChatTranscriptTargetInput): VoiceTranscriptTarget {
+  return {
+    name: "chat",
+    async routeTranscript(event: VoiceTranscriptEvent): Promise<VoiceTranscriptRoutingResult> {
+      if (!input.isThreadActive(input.activeThreadId)) {
+        return staleChatContext(event.id);
+      }
+
+      input.appendChatInput({
+        threadId: input.activeThreadId,
+        studyContextId: input.studyContextId,
+        transcriptId: event.id,
+        text: event.text
+      });
+
+      return {
+        status: "routed",
+        target: "chat",
+        transcriptId: event.id,
+        threadId: input.activeThreadId,
+        studyContextId: input.studyContextId
+      };
+    }
+  };
+}
+
 export async function routeVoiceTranscripts({
   adapter,
   target
@@ -135,6 +169,18 @@ function staleReviewContext(transcriptId: string): VoiceTranscriptRoutingResult 
     warning: {
       code: "stale_review_context",
       message: "Transcript target no longer matches the active Review prompt"
+    }
+  };
+}
+
+function staleChatContext(transcriptId: string): VoiceTranscriptRoutingResult {
+  return {
+    status: "ignored",
+    target: "chat",
+    transcriptId,
+    warning: {
+      code: "stale_chat_context",
+      message: "Transcript target no longer matches the active Chat thread"
     }
   };
 }
