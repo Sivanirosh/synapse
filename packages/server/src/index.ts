@@ -1,5 +1,5 @@
 import type { HealthStatus } from "@synapse/contracts";
-import { FlashcardRatificationError, type SynapsePersistenceStore } from "@synapse/adapters";
+import { FlashcardRatificationError, ReviewSessionError, type SynapsePersistenceStore } from "@synapse/adapters";
 
 export const serverPackage = {
   name: "@synapse/server",
@@ -49,4 +49,102 @@ export function ratifyRetrievalFacetRoute(request: RatifyRetrievalFacetRouteRequ
 
     throw error;
   }
+}
+
+export type StartReviewSessionRouteRequest = {
+  readonly store: Pick<SynapsePersistenceStore, "startReviewSession">;
+  readonly studyContextId: string;
+  readonly body: {
+    readonly now?: string;
+  };
+};
+
+export function startReviewSessionRoute(request: StartReviewSessionRouteRequest) {
+  try {
+    const result = request.store.startReviewSession({
+      studyContextId: request.studyContextId,
+      now: request.body.now ?? new Date().toISOString()
+    });
+
+    return {
+      status: 201,
+      body: result
+    };
+  } catch (error) {
+    return reviewSessionErrorResponse(error);
+  }
+}
+
+export type GetActivePromptContextRouteRequest = {
+  readonly store: Pick<SynapsePersistenceStore, "getActivePromptContext">;
+  readonly sessionId: string;
+};
+
+export function getActivePromptContextRoute(request: GetActivePromptContextRouteRequest) {
+  try {
+    return {
+      status: 200,
+      body: {
+        activePromptContext: request.store.getActivePromptContext(request.sessionId)
+      }
+    };
+  } catch (error) {
+    return reviewSessionErrorResponse(error);
+  }
+}
+
+export type SubmitMemoryOutcomeRouteRequest = {
+  readonly store: Pick<SynapsePersistenceStore, "submitMemoryOutcome">;
+  readonly sessionId: string;
+  readonly body: {
+    readonly promptInstanceId: string;
+    readonly rating: "Again" | "Hard" | "Good" | "Easy";
+    readonly reviewedAt?: string;
+    readonly responseTimeMs?: number;
+  };
+};
+
+export function submitMemoryOutcomeRoute(request: SubmitMemoryOutcomeRouteRequest) {
+  try {
+    const result = request.store.submitMemoryOutcome({
+      sessionId: request.sessionId,
+      promptInstanceId: request.body.promptInstanceId,
+      rating: request.body.rating,
+      reviewedAt: request.body.reviewedAt ?? new Date().toISOString(),
+      responseTimeMs: request.body.responseTimeMs
+    });
+
+    return {
+      status: 200,
+      body: {
+        result
+      }
+    };
+  } catch (error) {
+    return reviewSessionErrorResponse(error);
+  }
+}
+
+function reviewSessionErrorResponse(error: unknown): never | {
+  readonly status: 409;
+  readonly body: {
+    readonly error: {
+      readonly code: "review_session_failed";
+      readonly issues: readonly unknown[];
+    };
+  };
+} {
+  if (error instanceof ReviewSessionError) {
+    return {
+      status: 409,
+      body: {
+        error: {
+          code: "review_session_failed",
+          issues: error.issues
+        }
+      }
+    };
+  }
+
+  throw error;
 }

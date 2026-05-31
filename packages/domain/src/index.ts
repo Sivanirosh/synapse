@@ -263,6 +263,54 @@ export type DeterministicPromptRendererInput = {
   readonly renderedAt: string;
 };
 
+export type ReviewSessionStatus = "active" | "completed";
+
+export type ReviewSession = {
+  readonly id: string;
+  readonly studyContextId: string;
+  readonly retrievalFacetId: string;
+  readonly promptInstanceId: string;
+  readonly status: ReviewSessionStatus;
+  readonly startedAt: string;
+  readonly completedAt?: string;
+};
+
+export type StartReviewSessionInput = {
+  readonly id?: string;
+  readonly studyContextId: string;
+  readonly now: string;
+};
+
+export type ReviewSessionStartResult = {
+  readonly session: ReviewSession;
+  readonly promptInstance: PromptInstance;
+};
+
+export type ActivePromptContext = {
+  readonly sessionId: string;
+  readonly studyContextId: string;
+  readonly retrievalFacetId: string;
+  readonly promptInstance: PromptInstance;
+  readonly expectedRecall: string;
+  readonly sourceAnchorIds: readonly string[];
+};
+
+export type SubmitMemoryOutcomeInput = {
+  readonly sessionId: string;
+  readonly promptInstanceId: string;
+  readonly rating: MemoryRating;
+  readonly reviewedAt: string;
+  readonly responseTimeMs?: number;
+};
+
+export type MemoryOutcomeResult = {
+  readonly session: ReviewSession;
+  readonly promptInstance: PromptInstance;
+  readonly reviewEvent: ReviewEvent;
+  readonly previousSchedulerState: SchedulerState;
+  readonly nextSchedulerState: SchedulerState;
+};
+
 export type MemoryRating = (typeof MEMORY_RATINGS)[number];
 export type SchedulerCardState = "New" | "Learning" | "Review" | "Relearning";
 

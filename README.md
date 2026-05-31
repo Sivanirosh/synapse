@@ -17,6 +17,7 @@ Start with:
 - `docs/flashcard-ratification.md` for Concepts, candidate Retrieval Facets,
   and learner Ratification.
 - `docs/prompt-renderer.md` for deterministic Prompt Instance rendering.
+- `docs/review-orchestrator.md` for the model-independent Review memory branch.
 - `roadmap/00-matrix.md` for implementation order.
 - `AGENTS.md` for agent workflow conventions.
 

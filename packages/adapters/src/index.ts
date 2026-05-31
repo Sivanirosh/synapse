@@ -1,7 +1,14 @@
 import { createHash, randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import { createInitialSchedulerState } from "@synapse/domain";
+import {
+  createInitialSchedulerState,
+  createReviewEvent,
+  isDue,
+  renderDeterministicPromptInstance,
+  schedule
+} from "@synapse/domain";
 import type {
+  ActivePromptContext,
   JsonObject,
   JsonValue,
   AddSourceInboxEntryInput,
@@ -13,12 +20,18 @@ import type {
   LearningEvidenceProjection,
   NormalizeSourceInboxEntryInput,
   NormalizedSourceRecord,
+  MemoryOutcomeResult,
   PromoteSourceInput,
+  PromptInstance,
   ProposeRetrievalFacetInput,
   ProjectionCheckpoint,
   RatifyRetrievalFacetInput,
   RetrievalFacet,
   RetrievalFacetCandidate,
+  ReviewSession,
+  ReviewSessionStartResult,
+  StartReviewSessionInput,
+  SubmitMemoryOutcomeInput,
   SourceChunk,
   SourceInboxEntry,
   SourceInboxContentType,
@@ -107,6 +120,13 @@ export class FlashcardRatificationError extends Error {
   }
 }
 
+export class ReviewSessionError extends Error {
+  constructor(readonly issues: readonly ValidationIssue[]) {
+    super("Review session request is invalid");
+    this.name = "ReviewSessionError";
+  }
+}
+
 export type LearningEventFilter = {
   readonly studyContextId?: string;
   readonly aggregateId?: string;
@@ -155,11 +175,19 @@ export type FlashcardStore = {
   readonly listScheduledRetrievalFacets: (studyContextId: string) => RetrievalFacet[];
 };
 
+export type ReviewOrchestratorStore = {
+  readonly startReviewSession: (input: StartReviewSessionInput) => ReviewSessionStartResult;
+  readonly currentPrompt: (sessionId: string) => PromptInstance | undefined;
+  readonly getActivePromptContext: (sessionId: string) => ActivePromptContext;
+  readonly submitMemoryOutcome: (input: SubmitMemoryOutcomeInput) => MemoryOutcomeResult;
+};
+
 export type SynapsePersistenceStore = LearningEvidenceStore &
   StudyContextStore &
   SourceInboxStore &
   ProvenanceLedgerStore &
-  FlashcardStore;
+  FlashcardStore &
+  ReviewOrchestratorStore;
 
 export function createInMemoryLearningEvidenceStore(): SynapsePersistenceStore {
   return createLearningEvidenceStore(":memory:");
@@ -946,6 +974,235 @@ class SqliteLearningEvidenceStore implements SynapsePersistenceStore {
     return rows.map(mapRetrievalFacetRow);
   }
 
+  startReviewSession(input: StartReviewSessionInput): ReviewSessionStartResult {
+    const now = normalizeReviewDate(input.now, "now");
+    const studyContext = this.getStudyContext(input.studyContextId);
+
+    if (!studyContext) {
+      throw new ReviewSessionError([
+        {
+          field: "studyContextId",
+          code: "not_found",
+          message: "Study Context does not exist"
+        }
+      ]);
+    }
+
+    const facet = this.listScheduledRetrievalFacets(input.studyContextId)
+      .filter((candidate) => isDue(candidate.schedulerState, now))
+      .sort((left, right) => left.schedulerState.due.localeCompare(right.schedulerState.due))[0];
+
+    if (!facet) {
+      throw new ReviewSessionError([
+        {
+          field: "studyContextId",
+          code: "no_due_retrieval_facets",
+          message: "No due Retrieval Facets exist for this Study Context"
+        }
+      ]);
+    }
+
+    const promptInstance = renderDeterministicPromptInstance({
+      retrievalFacet: facet,
+      renderedAt: now
+    });
+    const session: ReviewSession = {
+      id: input.id ?? randomUUID(),
+      studyContextId: input.studyContextId,
+      retrievalFacetId: facet.id,
+      promptInstanceId: promptInstance.id,
+      status: "active",
+      startedAt: now
+    };
+
+    if (!LEARNING_EVENT_ID_PATTERN.test(session.id)) {
+      throw new ReviewSessionError([
+        {
+          field: "id",
+          code: "invalid",
+          message: "Review session id must be a UUID string"
+        }
+      ]);
+    }
+
+    this.database.exec("BEGIN IMMEDIATE");
+
+    try {
+      this.database
+        .prepare(
+          `INSERT INTO review_sessions (
+            id,
+            study_context_id,
+            retrieval_facet_id,
+            prompt_instance_id,
+            status,
+            started_at,
+            completed_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          session.id,
+          session.studyContextId,
+          session.retrievalFacetId,
+          session.promptInstanceId,
+          session.status,
+          session.startedAt,
+          null
+        );
+      this.database
+        .prepare(
+          `INSERT INTO prompt_instances (
+            id,
+            session_id,
+            retrieval_facet_id,
+            study_context_id,
+            prompt_json,
+            rendered_at
+          ) VALUES (?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          promptInstance.id,
+          session.id,
+          promptInstance.retrievalFacetId,
+          promptInstance.studyContextId,
+          stableStringify(promptInstance as unknown as JsonObject),
+          promptInstance.renderedAt
+        );
+      this.appendLearningEvent({
+        type: "PromptInstanceRendered",
+        category: "memory",
+        aggregateId: promptInstance.id,
+        studyContextId: promptInstance.studyContextId,
+        payload: {
+          promptInstanceId: promptInstance.id,
+          reviewSessionId: session.id,
+          retrievalFacetId: promptInstance.retrievalFacetId,
+          references: promptInstance.references as unknown as JsonObject,
+          scopeAnchor: promptInstance.scopeAnchor as unknown as JsonObject
+        }
+      });
+      this.database.exec("COMMIT");
+    } catch (error) {
+      this.database.exec("ROLLBACK");
+      throw error;
+    }
+
+    return { session, promptInstance };
+  }
+
+  currentPrompt(sessionId: string): PromptInstance | undefined {
+    const session = this.getReviewSession(sessionId);
+
+    if (!session || session.status !== "active") {
+      return undefined;
+    }
+
+    return this.getPromptInstance(session.promptInstanceId);
+  }
+
+  getActivePromptContext(sessionId: string): ActivePromptContext {
+    const session = this.getReviewSession(sessionId);
+    const promptInstance = session ? this.getPromptInstance(session.promptInstanceId) : undefined;
+
+    if (!session || session.status !== "active" || !promptInstance) {
+      throw new ReviewSessionError([
+        {
+          field: "sessionId",
+          code: "stale_or_missing",
+          message: "Review session has no active Prompt Instance"
+        }
+      ]);
+    }
+
+    return {
+      sessionId: session.id,
+      studyContextId: session.studyContextId,
+      retrievalFacetId: session.retrievalFacetId,
+      promptInstance,
+      expectedRecall: promptInstance.expectedRecall,
+      sourceAnchorIds: promptInstance.references.sourceAnchorIds
+    };
+  }
+
+  submitMemoryOutcome(input: SubmitMemoryOutcomeInput): MemoryOutcomeResult {
+    const session = this.getReviewSession(input.sessionId);
+    const promptInstance = session ? this.getPromptInstance(session.promptInstanceId) : undefined;
+    const facet = session ? this.getRetrievalFacet(session.retrievalFacetId) : undefined;
+
+    if (!session || session.status !== "active" || !promptInstance || !facet) {
+      throw new ReviewSessionError([
+        {
+          field: "sessionId",
+          code: "stale_or_missing",
+          message: "Review session is not active"
+        }
+      ]);
+    }
+
+    if (input.promptInstanceId !== session.promptInstanceId) {
+      throw new ReviewSessionError([
+        {
+          field: "promptInstanceId",
+          code: "mismatch",
+          message: "Memory outcome Prompt Instance does not match the active session prompt"
+        }
+      ]);
+    }
+
+    const reviewEvent = createReviewEvent({
+      retrievalFacetId: facet.id,
+      previousState: facet.schedulerState,
+      rating: input.rating,
+      reviewedAt: input.reviewedAt,
+      responseTimeMs: input.responseTimeMs
+    });
+    const nextSchedulerState = schedule(reviewEvent);
+    const completedSession: ReviewSession = {
+      ...session,
+      status: "completed",
+      completedAt: reviewEvent.reviewedAt
+    };
+
+    this.database.exec("BEGIN IMMEDIATE");
+
+    try {
+      this.database
+        .prepare("UPDATE facet_scheduler_state SET scheduler_state_json = ? WHERE retrieval_facet_id = ?")
+        .run(stableStringify(nextSchedulerState as unknown as JsonObject), facet.id);
+      this.database
+        .prepare("UPDATE review_sessions SET status = 'completed', completed_at = ? WHERE id = ?")
+        .run(reviewEvent.reviewedAt, completedSession.id);
+      this.appendLearningEvent({
+        type: "MemoryOutcomeRecorded",
+        category: "memory",
+        aggregateId: promptInstance.id,
+        studyContextId: promptInstance.studyContextId,
+        payload: {
+          reviewSessionId: completedSession.id,
+          promptInstanceId: promptInstance.id,
+          retrievalFacetId: facet.id,
+          rating: reviewEvent.rating,
+          responseTimeMs: reviewEvent.responseTimeMs ?? null,
+          previousSchedulerState: reviewEvent.previousState as unknown as JsonObject,
+          nextSchedulerState: nextSchedulerState as unknown as JsonObject
+        },
+        occurredAt: reviewEvent.reviewedAt
+      });
+      this.database.exec("COMMIT");
+    } catch (error) {
+      this.database.exec("ROLLBACK");
+      throw error;
+    }
+
+    return {
+      session: completedSession,
+      promptInstance,
+      reviewEvent,
+      previousSchedulerState: facet.schedulerState,
+      nextSchedulerState
+    };
+  }
+
   private getSourceInboxEntry(id: string): SourceInboxEntry | undefined {
     const row = this.database
       .prepare(
@@ -1039,6 +1296,51 @@ class SqliteLearningEvidenceStore implements SynapsePersistenceStore {
       .get(candidateId) as SqliteRetrievalFacetRow | undefined;
 
     return row ? mapRetrievalFacetRow(row) : undefined;
+  }
+
+  private getRetrievalFacet(id: string): RetrievalFacet | undefined {
+    const row = this.database
+      .prepare(
+        `SELECT
+          rf.id,
+          rf.candidate_id,
+          rf.concept_id,
+          rf.study_context_id,
+          rf.expected_recall,
+          rf.source_anchor_ids_json,
+          rf.ratified_at,
+          fss.scheduler_state_json
+        FROM retrieval_facets rf
+        INNER JOIN facet_scheduler_state fss ON fss.retrieval_facet_id = rf.id
+        WHERE rf.id = ?`
+      )
+      .get(id) as SqliteRetrievalFacetRow | undefined;
+
+    return row ? mapRetrievalFacetRow(row) : undefined;
+  }
+
+  private getReviewSession(id: string): ReviewSession | undefined {
+    const row = this.database
+      .prepare(
+        `SELECT id, study_context_id, retrieval_facet_id, prompt_instance_id, status, started_at, completed_at
+        FROM review_sessions
+        WHERE id = ?`
+      )
+      .get(id) as SqliteReviewSessionRow | undefined;
+
+    return row ? mapReviewSessionRow(row) : undefined;
+  }
+
+  private getPromptInstance(id: string): PromptInstance | undefined {
+    const row = this.database
+      .prepare(
+        `SELECT id, session_id, retrieval_facet_id, study_context_id, prompt_json, rendered_at
+        FROM prompt_instances
+        WHERE id = ?`
+      )
+      .get(id) as SqlitePromptInstanceRow | undefined;
+
+    return row ? mapPromptInstanceRow(row) : undefined;
   }
 
   private insertSourceChunk(chunk: SourceChunk) {
@@ -1212,6 +1514,25 @@ type SqliteRetrievalFacetRow = {
   readonly scheduler_state_json: string;
 };
 
+type SqliteReviewSessionRow = {
+  readonly id: string;
+  readonly study_context_id: string;
+  readonly retrieval_facet_id: string;
+  readonly prompt_instance_id: string;
+  readonly status: ReviewSession["status"];
+  readonly started_at: string;
+  readonly completed_at: string | null;
+};
+
+type SqlitePromptInstanceRow = {
+  readonly id: string;
+  readonly session_id: string;
+  readonly retrieval_facet_id: string;
+  readonly study_context_id: string;
+  readonly prompt_json: string;
+  readonly rendered_at: string;
+};
+
 function applyMigrations(database: DatabaseSync) {
   database.exec(`
     PRAGMA foreign_keys = ON;
@@ -1362,6 +1683,30 @@ function applyMigrations(database: DatabaseSync) {
 
     INSERT OR IGNORE INTO schema_migrations (version, applied_at)
     VALUES (7, datetime('now'));
+
+    CREATE TABLE IF NOT EXISTS review_sessions (
+      sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+      id TEXT NOT NULL UNIQUE,
+      study_context_id TEXT NOT NULL REFERENCES study_contexts(id) ON DELETE CASCADE,
+      retrieval_facet_id TEXT NOT NULL REFERENCES retrieval_facets(id) ON DELETE CASCADE,
+      prompt_instance_id TEXT NOT NULL UNIQUE,
+      status TEXT NOT NULL,
+      started_at TEXT NOT NULL,
+      completed_at TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS prompt_instances (
+      sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+      id TEXT NOT NULL UNIQUE,
+      session_id TEXT NOT NULL UNIQUE REFERENCES review_sessions(id) ON DELETE CASCADE,
+      retrieval_facet_id TEXT NOT NULL REFERENCES retrieval_facets(id) ON DELETE CASCADE,
+      study_context_id TEXT NOT NULL REFERENCES study_contexts(id) ON DELETE CASCADE,
+      prompt_json TEXT NOT NULL,
+      rendered_at TEXT NOT NULL
+    );
+
+    INSERT OR IGNORE INTO schema_migrations (version, applied_at)
+    VALUES (8, datetime('now'));
   `);
 }
 
@@ -1800,6 +2145,30 @@ function validateRatificationInput(
   return issues;
 }
 
+function normalizeReviewDate(value: unknown, field: string): string {
+  if (typeof value !== "string" || value.trim().length === 0) {
+    throw new ReviewSessionError([
+      {
+        field,
+        code: "required",
+        message: `${field} is required`
+      }
+    ]);
+  }
+
+  if (Number.isNaN(new Date(value).getTime())) {
+    throw new ReviewSessionError([
+      {
+        field,
+        code: "invalid",
+        message: `${field} must be a valid date`
+      }
+    ]);
+  }
+
+  return new Date(value).toISOString();
+}
+
 function mapConceptRow(row: SqliteConceptRow): Concept {
   return {
     id: row.id,
@@ -1832,6 +2201,22 @@ function mapRetrievalFacetRow(row: SqliteRetrievalFacetRow): RetrievalFacet {
     schedulerState: JSON.parse(row.scheduler_state_json) as RetrievalFacet["schedulerState"],
     ratifiedAt: row.ratified_at
   };
+}
+
+function mapReviewSessionRow(row: SqliteReviewSessionRow): ReviewSession {
+  return {
+    id: row.id,
+    studyContextId: row.study_context_id,
+    retrievalFacetId: row.retrieval_facet_id,
+    promptInstanceId: row.prompt_instance_id,
+    status: row.status,
+    startedAt: row.started_at,
+    completedAt: row.completed_at ?? undefined
+  };
+}
+
+function mapPromptInstanceRow(row: SqlitePromptInstanceRow): PromptInstance {
+  return JSON.parse(row.prompt_json) as PromptInstance;
 }
 
 type ChunkDraft = {
