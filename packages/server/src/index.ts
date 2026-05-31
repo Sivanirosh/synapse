@@ -305,3 +305,51 @@ export async function createCopilotTutorTurnRoute(request: CreateCopilotTutorTur
     throw error;
   }
 }
+
+export type GetStudyContextStatisticsRouteRequest = {
+  readonly store: Pick<SynapsePersistenceStore, "getStudyContextStatistics">;
+  readonly studyContextId: string;
+  readonly query: {
+    readonly now?: string;
+    readonly windowStart?: string;
+    readonly windowEnd?: string;
+  };
+};
+
+export function getStudyContextStatisticsRoute(request: GetStudyContextStatisticsRouteRequest) {
+  return {
+    status: 200,
+    body: {
+      statistics: request.store.getStudyContextStatistics({
+        studyContextId: request.studyContextId,
+        now: request.query.now ?? new Date().toISOString(),
+        windowStart: request.query.windowStart,
+        windowEnd: request.query.windowEnd
+      })
+    }
+  };
+}
+
+export type GetOpenLearnerModelRouteRequest = {
+  readonly store: Pick<SynapsePersistenceStore, "getOpenLearnerModel">;
+  readonly studyContextId: string;
+  readonly query: {
+    readonly now?: string;
+    readonly windowStart?: string;
+    readonly windowEnd?: string;
+  };
+};
+
+export function getOpenLearnerModelRoute(request: GetOpenLearnerModelRouteRequest) {
+  return {
+    status: 200,
+    body: {
+      openLearnerModel: request.store.getOpenLearnerModel({
+        studyContextId: request.studyContextId,
+        now: request.query.now ?? new Date().toISOString(),
+        windowStart: request.query.windowStart,
+        windowEnd: request.query.windowEnd
+      })
+    }
+  };
+}

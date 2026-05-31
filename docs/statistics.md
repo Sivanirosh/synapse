@@ -29,6 +29,10 @@ The first returned fields are:
 `rebuildStatistics(input)` returns the same deterministic projection from the
 same Learning evidence and Scheduler state.
 
+`getOpenLearnerModel(input)` returns an inspectable Concept-level mastery
+projection. `rebuildOpenLearnerModel(input)` returns the same deterministic
+projection.
+
 ## Formulas
 
 Review volume:
@@ -113,9 +117,61 @@ Weak facets report reason codes:
 - `observed_retention_below_0.5`
 - `predicted_retrievability_below_0.6`
 
+## Open Learner Model
+
+Open Learner Model concepts contain:
+
+- `conceptId`
+- `label`
+- `ratifiedFacetCount`
+- `candidateOnlyCount`
+- `schedulerBacked`
+- `masteryScore`
+- predicted retrievability summary
+- observed retention summary
+- calibration burden
+- Efficacy evidence counts
+- weak Retrieval Facets
+- evidence trace ids
+
+Candidate-only Concepts are represented with:
+
+```text
+schedulerBacked = false
+masteryScore = null
+```
+
+Ratified Concepts are scheduler-backed. The first mastery score is inspectable:
+
+```text
+if no ratified facets:
+  null
+else if Memory evidence exists:
+  average(predictedRetrievability.average, observedRetention.rate)
+else:
+  predictedRetrievability.average
+```
+
+Evidence trace ids are grouped by producer:
+
+- `memory`
+- `calibration`
+- `efficacy`
+- `scopeConfidence`
+
+The Open Learner Model does not call Model Gateway and does not store opaque
+mastery judgements.
+
+Thin server wrappers:
+
+- `getStudyContextStatisticsRoute(request)`
+- `getOpenLearnerModelRoute(request)`
+
 Covered by:
 
 ```bash
 pnpm test -- tests/statistics-memory.test.ts
 pnpm test -- tests/statistics-calibration.test.ts
+pnpm test -- tests/open-learner-model.test.ts
+pnpm test -- tests/statistics-routes.test.ts
 ```

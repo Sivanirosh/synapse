@@ -27,6 +27,7 @@ import type {
   NormalizeSourceInboxEntryInput,
   NormalizedSourceRecord,
   MemoryOutcomeResult,
+  OpenLearnerModel,
   PromoteSourceInput,
   PromptInstance,
   ProposeRetrievalFacetInput,
@@ -194,6 +195,8 @@ export type ReviewOrchestratorStore = {
 export type StatisticsStore = {
   readonly getStudyContextStatistics: (input: GetStudyContextStatisticsInput) => StudyContextStatistics;
   readonly rebuildStatistics: (input: GetStudyContextStatisticsInput) => StudyContextStatistics;
+  readonly getOpenLearnerModel: (input: GetStudyContextStatisticsInput) => OpenLearnerModel;
+  readonly rebuildOpenLearnerModel: (input: GetStudyContextStatisticsInput) => OpenLearnerModel;
 };
 
 export type SynapsePersistenceStore = LearningEvidenceStore &
@@ -1389,6 +1392,93 @@ class SqliteLearningEvidenceStore implements SynapsePersistenceStore {
     return this.getStudyContextStatistics(input);
   }
 
+  getOpenLearnerModel(input: GetStudyContextStatisticsInput): OpenLearnerModel {
+    const now = normalizeReviewDate(input.now, "now");
+    const windowStart = input.windowStart ? normalizeReviewDate(input.windowStart, "windowStart") : undefined;
+    const windowEnd = input.windowEnd ? normalizeReviewDate(input.windowEnd, "windowEnd") : undefined;
+    const events = this.readLearningEvents({ studyContextId: input.studyContextId }).filter((event) =>
+      isWithinStatisticsWindow(event.occurredAt, { windowStart, windowEnd })
+    );
+    const allFacets = this.listScheduledRetrievalFacets(input.studyContextId);
+
+    return {
+      studyContextId: input.studyContextId,
+      concepts: this.listConcepts(input.studyContextId).map((concept) => {
+        const candidates = this.listFacetCandidates(concept.id);
+        const facets = allFacets.filter((facet) => facet.conceptId === concept.id);
+        const facetIds = new Set(facets.map((facet) => facet.id));
+        const memoryEvents = events.filter(
+          (event) => event.type === "MemoryOutcomeRecorded" && isFacetEvent(event, facetIds)
+        );
+        const calibrationEvents = events.filter(
+          (event) => event.type === "CalibrationOutcomeRecorded" && isFacetEvent(event, facetIds)
+        );
+        const efficacyEvents = events.filter(
+          (event) => event.type === "EfficacyEvidenceRecorded" && isFacetEvent(event, facetIds)
+        );
+        const predictedFacets = facets.map((facet) => ({
+          retrievalFacetId: facet.id,
+          value: estimateRetrievability(facet.schedulerState, now)
+        }));
+        const remembered = memoryEvents.filter((event) => isRememberedMemoryRating(event.payload.rating)).length;
+        const observedRetention = {
+          remembered,
+          total: memoryEvents.length,
+          rate: memoryEvents.length === 0 ? 0 : remembered / memoryEvents.length
+        };
+        const predictedAverage =
+          predictedFacets.length === 0
+            ? 0
+            : predictedFacets.reduce((sum, facet) => sum + facet.value, 0) / predictedFacets.length;
+        const calibrationBurden = {
+          calibrationOutcomes: calibrationEvents.length,
+          rate:
+            memoryEvents.length + calibrationEvents.length === 0
+              ? 0
+              : calibrationEvents.length / (memoryEvents.length + calibrationEvents.length)
+        };
+        const weakRetrievalFacets = buildWeakRetrievalFacets({
+          facets,
+          predictedFacets,
+          memoryEvents
+        });
+        const scopeConfidence = buildScopeConfidenceFacets(calibrationEvents);
+
+        return {
+          conceptId: concept.id,
+          label: concept.label,
+          ratifiedFacetCount: facets.length,
+          candidateOnlyCount: candidates.filter((candidate) => candidate.status === "candidate").length,
+          schedulerBacked: facets.length > 0,
+          masteryScore:
+            facets.length === 0
+              ? null
+              : observedRetention.total > 0
+                ? (predictedAverage + observedRetention.rate) / 2
+                : predictedAverage,
+          predictedRetrievability: {
+            average: predictedAverage,
+            facets: predictedFacets
+          },
+          observedRetention,
+          calibrationBurden,
+          efficacyEvidenceCounts: countEfficacyMoves(efficacyEvents),
+          weakRetrievalFacets,
+          evidenceTraceIds: {
+            memory: memoryEvents.map((event) => event.id),
+            calibration: calibrationEvents.map((event) => event.id),
+            efficacy: efficacyEvents.map((event) => event.id),
+            scopeConfidence: scopeConfidence.flatMap((facet) => facet.signals.map((signal) => signal.eventId))
+          }
+        };
+      })
+    };
+  }
+
+  rebuildOpenLearnerModel(input: GetStudyContextStatisticsInput): OpenLearnerModel {
+    return this.getOpenLearnerModel(input);
+  }
+
   private getSourceInboxEntry(id: string): SourceInboxEntry | undefined {
     const row = this.database
       .prepare(
@@ -2484,6 +2574,38 @@ function buildWeakRetrievalFacets(input: {
         ]
       : [];
   });
+}
+
+function isFacetEvent(event: StoredLearningEvent, facetIds: ReadonlySet<string>): boolean {
+  return typeof event.payload.retrievalFacetId === "string" && facetIds.has(event.payload.retrievalFacetId);
+}
+
+function countEfficacyMoves(events: readonly StoredLearningEvent[]): OpenLearnerModel["concepts"][number]["efficacyEvidenceCounts"] {
+  const counts = {
+    hint: 0,
+    socratic_question: 0,
+    worked_example: 0,
+    answer_reveal: 0
+  };
+
+  for (const event of events) {
+    switch (event.payload.move) {
+      case "hint":
+        counts.hint += 1;
+        break;
+      case "socratic_question":
+        counts.socratic_question += 1;
+        break;
+      case "worked_example":
+        counts.worked_example += 1;
+        break;
+      case "answer_reveal":
+        counts.answer_reveal += 1;
+        break;
+    }
+  }
+
+  return counts;
 }
 
 function scopeConfidenceDelta(outcome: string): number {

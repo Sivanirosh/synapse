@@ -388,6 +388,52 @@ export type StudyContextStatistics = {
   }[];
 };
 
+export type OpenLearnerModel = {
+  readonly studyContextId: string;
+  readonly concepts: readonly OpenLearnerConceptMastery[];
+};
+
+export type OpenLearnerConceptMastery = {
+  readonly conceptId: string;
+  readonly label: string;
+  readonly ratifiedFacetCount: number;
+  readonly candidateOnlyCount: number;
+  readonly schedulerBacked: boolean;
+  readonly masteryScore: number | null;
+  readonly predictedRetrievability: {
+    readonly average: number;
+    readonly facets: readonly {
+      readonly retrievalFacetId: string;
+      readonly value: number;
+    }[];
+  };
+  readonly observedRetention: {
+    readonly remembered: number;
+    readonly total: number;
+    readonly rate: number;
+  };
+  readonly calibrationBurden: {
+    readonly calibrationOutcomes: number;
+    readonly rate: number;
+  };
+  readonly efficacyEvidenceCounts: {
+    readonly hint: number;
+    readonly socratic_question: number;
+    readonly worked_example: number;
+    readonly answer_reveal: number;
+  };
+  readonly weakRetrievalFacets: readonly {
+    readonly retrievalFacetId: string;
+    readonly reasons: readonly string[];
+  }[];
+  readonly evidenceTraceIds: {
+    readonly memory: readonly string[];
+    readonly calibration: readonly string[];
+    readonly efficacy: readonly string[];
+    readonly scopeConfidence: readonly string[];
+  };
+};
+
 export type SchedulerCardState = "New" | "Learning" | "Review" | "Relearning";
 
 export type SchedulerState = {
