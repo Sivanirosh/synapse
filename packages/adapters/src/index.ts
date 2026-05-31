@@ -1,6 +1,13 @@
 import { createHash, randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import type { JsonObject, JsonValue, LearningEventInput, StoredLearningEvent } from "@synapse/domain";
+import type {
+  JsonObject,
+  JsonValue,
+  LearningEventInput,
+  LearningEvidenceProjection,
+  ProjectionCheckpoint,
+  StoredLearningEvent
+} from "@synapse/domain";
 
 const LEARNING_EVENT_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const LEARNING_EVIDENCE_CATEGORIES = new Set([
@@ -40,6 +47,12 @@ export type LearningEventFilter = {
 export type LearningEvidenceStore = {
   readonly appendLearningEvent: (event: LearningEventInput) => StoredLearningEvent;
   readonly readLearningEvents: (filter?: LearningEventFilter) => StoredLearningEvent[];
+  readonly rebuildProjection: <TState extends JsonObject>(
+    projection: LearningEvidenceProjection<TState>
+  ) => ProjectionCheckpoint<TState>;
+  readonly getProjectionCheckpoint: <TState extends JsonObject = JsonObject>(
+    name: string
+  ) => ProjectionCheckpoint<TState> | undefined;
 };
 
 export function createInMemoryLearningEvidenceStore(): LearningEvidenceStore {
@@ -154,6 +167,68 @@ class SqliteLearningEvidenceStore implements LearningEvidenceStore {
       recordedAt: row.recorded_at
     }));
   }
+
+  rebuildProjection<TState extends JsonObject>(
+    projection: LearningEvidenceProjection<TState>
+  ): ProjectionCheckpoint<TState> {
+    const events = this.readLearningEvents();
+    const state = events.reduce((current, event) => projection.apply(current, event), projection.initialState());
+    const checkpoint: ProjectionCheckpoint<TState> = {
+      name: projection.name,
+      lastSequence: events.at(-1)?.sequence ?? 0,
+      state,
+      rebuiltAt: new Date().toISOString()
+    };
+    const stateJson = stableStringify(checkpoint.state);
+
+    this.database.exec("BEGIN IMMEDIATE");
+
+    try {
+      this.database
+        .prepare(
+          `INSERT INTO projection_state (
+            name,
+            last_sequence,
+            state_json,
+            rebuilt_at
+          ) VALUES (?, ?, ?, ?)
+          ON CONFLICT(name) DO UPDATE SET
+            last_sequence = excluded.last_sequence,
+            state_json = excluded.state_json,
+            rebuilt_at = excluded.rebuilt_at`
+        )
+        .run(checkpoint.name, checkpoint.lastSequence, stateJson, checkpoint.rebuiltAt);
+      this.database.exec("COMMIT");
+    } catch (error) {
+      this.database.exec("ROLLBACK");
+      throw error;
+    }
+
+    return checkpoint;
+  }
+
+  getProjectionCheckpoint<TState extends JsonObject = JsonObject>(
+    name: string
+  ): ProjectionCheckpoint<TState> | undefined {
+    const row = this.database
+      .prepare(
+        `SELECT name, last_sequence, state_json, rebuilt_at
+        FROM projection_state
+        WHERE name = ?`
+      )
+      .get(name) as SqliteProjectionStateRow | undefined;
+
+    if (!row) {
+      return undefined;
+    }
+
+    return {
+      name: row.name,
+      lastSequence: row.last_sequence,
+      state: JSON.parse(row.state_json) as TState,
+      rebuiltAt: row.rebuilt_at
+    };
+  }
 }
 
 type NormalizedLearningEvent = Required<Pick<LearningEventInput, "id" | "occurredAt">> &
@@ -174,6 +249,13 @@ type SqliteLearningEventRow = {
   readonly causation_id: string | null;
   readonly correlation_id: string | null;
   readonly recorded_at: string;
+};
+
+type SqliteProjectionStateRow = {
+  readonly name: string;
+  readonly last_sequence: number;
+  readonly state_json: string;
+  readonly rebuilt_at: string;
 };
 
 function applyMigrations(database: DatabaseSync) {
@@ -202,6 +284,16 @@ function applyMigrations(database: DatabaseSync) {
 
     INSERT OR IGNORE INTO schema_migrations (version, applied_at)
     VALUES (1, datetime('now'));
+
+    CREATE TABLE IF NOT EXISTS projection_state (
+      name TEXT PRIMARY KEY,
+      last_sequence INTEGER NOT NULL,
+      state_json TEXT NOT NULL,
+      rebuilt_at TEXT NOT NULL
+    );
+
+    INSERT OR IGNORE INTO schema_migrations (version, applied_at)
+    VALUES (2, datetime('now'));
   `);
 }
 

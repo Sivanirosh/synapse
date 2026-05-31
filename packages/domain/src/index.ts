@@ -13,7 +13,8 @@ export type LearningEvidenceCategory =
   | "overlay";
 
 export type JsonPrimitive = string | number | boolean | null;
-export type JsonValue = JsonPrimitive | JsonObject | JsonValue[];
+export type JsonArray = readonly JsonValue[];
+export type JsonValue = JsonPrimitive | JsonObject | JsonArray;
 export type JsonObject = { readonly [key: string]: JsonValue };
 
 export type LearningEventInput = {
@@ -34,3 +35,16 @@ export type StoredLearningEvent = Required<Pick<LearningEventInput, "id" | "occu
     readonly payloadHash: string;
     readonly recordedAt: string;
   };
+
+export type LearningEvidenceProjection<TState extends JsonObject = JsonObject> = {
+  readonly name: string;
+  readonly initialState: () => TState;
+  readonly apply: (state: TState, event: StoredLearningEvent) => TState;
+};
+
+export type ProjectionCheckpoint<TState extends JsonObject = JsonObject> = {
+  readonly name: string;
+  readonly lastSequence: number;
+  readonly state: TState;
+  readonly rebuiltAt: string;
+};
