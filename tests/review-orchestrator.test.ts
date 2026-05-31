@@ -47,7 +47,7 @@ describe("Review Orchestrator memory branch", () => {
     expect(started.promptInstance).toMatchObject({
       retrievalFacetId: facet.id,
       promptKind: "recall",
-      promptText: "Write the answer from memory before revealing the expected answer.",
+      promptText: "Write the answer from memory.",
       expectedRecall: "Recall Bayes formula"
     });
     expect(store.currentPrompt(started.session.id)).toEqual(started.promptInstance);
@@ -77,6 +77,27 @@ describe("Review Orchestrator memory branch", () => {
     });
     expect(activeContext).not.toHaveProperty("schedulerState");
     expect(activeContext.promptInstance).not.toHaveProperty("schedulerState");
+  });
+
+  it("treats duplicate active session starts for the same Prompt Instance as idempotent", () => {
+    const { store, context, facet } = createDueFacet();
+
+    const first = store.startReviewSession({
+      studyContextId: context.id,
+      now: ratifiedAt
+    });
+    const second = store.startReviewSession({
+      studyContextId: context.id,
+      now: ratifiedAt
+    });
+
+    expect(second).toEqual(first);
+    expect(second.session).toMatchObject({
+      retrievalFacetId: facet.id,
+      promptInstanceId: first.promptInstance.id,
+      status: "active"
+    });
+    expect(store.readLearningEvents().filter((event) => event.type === "PromptInstanceRendered")).toHaveLength(1);
   });
 
   it("records a Memory outcome and updates Scheduler through a Review event", () => {

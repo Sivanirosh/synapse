@@ -1,13 +1,16 @@
 import {
+  createAiSdkOpenAiCompatibleModelGateway,
   createConfiguredLocalModelGateway,
   createInMemoryLearningEvidenceStore,
   createLearningEvidenceStore,
+  createModelBackedAgentRuntime,
   createStudyCommitToolRegistry,
   runFeedbackJob,
   type SynapsePersistenceStore
 } from "@synapse/adapters";
+import type { ChatDockThread, ModelConnectionConfig, UpdateModelConnectionRequest } from "@synapse/contracts";
 import { ModelGatewayError, type ModelGateway, type ModelGatewayRequest, type ModelGatewayResponse } from "@synapse/domain/model-gateway";
-import type { AgentRuntime, AgentRuntimeEvent, AgentRuntimeResult, AgentRuntimeStartInput } from "@synapse/domain/agent-runtime";
+import type { AgentRuntime } from "@synapse/domain/agent-runtime";
 import type { PromptFormat, RetrievalFacet } from "@synapse/domain";
 import { isDue } from "@synapse/domain";
 import {
@@ -18,6 +21,7 @@ import {
   getOpenLearnerModelRoute,
   getSemanticIndexStatusRoute,
   getStudyContextStatisticsRoute,
+  continueChatApprovalRoute,
   listAuthoringCandidatesRoute,
   listVersionedSkillAssetsRoute,
   openChatDockRoute,
@@ -34,8 +38,7 @@ import {
   submitCalibrationOutcomeRoute,
   submitLearnerResponseRoute,
   submitMemoryOutcomeRoute
-} from "./index.ts";
-import type { ChatDockThread } from "@synapse/contracts";
+} from "./routes/index.ts";
 
 const JSON_HEADERS = {
   "content-type": "application/json; charset=utf-8",
@@ -45,6 +48,9 @@ const JSON_HEADERS = {
 };
 
 const DEFAULT_NOW = "2026-05-31T12:00:00.000Z";
+const DEFAULT_LLAMA_CPP_BASE_URL = "http://127.0.0.1:8081";
+const DEFAULT_OLLAMA_BASE_URL = "http://127.0.0.1:11434";
+const DEFAULT_OPENAI_COMPATIBLE_BASE_URL = "https://api.openai.com/v1";
 
 export type SynapseLocalApiOptions = {
   readonly store?: SynapsePersistenceStore;
@@ -71,8 +77,8 @@ export function createSynapseLocalApi(options: SynapseLocalApiOptions = {}): Syn
     (options.databasePath || env.SYNAPSE_DB
       ? createLearningEvidenceStore(options.databasePath ?? env.SYNAPSE_DB!)
       : createInMemoryLearningEvidenceStore());
-  const modelGateway = options.modelGateway ?? createModelGatewayForRuntime(env);
-  const agentRuntime = options.agentRuntime ?? createGroundedLocalAgentRuntime(store);
+  let modelConnection = createModelConnectionState(env);
+  let modelGateway = options.modelGateway ?? createModelGatewayForConnection(modelConnection, env);
   const threads = new Map<string, ChatDockThread>();
   const pendingReviewSessionStarts = new Map<string, Promise<{ readonly status: number; readonly body: unknown }>>();
 
@@ -80,10 +86,26 @@ export function createSynapseLocalApi(options: SynapseLocalApiOptions = {}): Syn
     seedDemoStudyMemory(store, now);
   }
 
+  function createAgentRuntime() {
+    return options.agentRuntime ?? createModelBackedAgentRuntime({
+      store,
+      modelGateway,
+      toolRegistry: createStudyCommitToolRegistry(store),
+      model: env.SYNAPSE_CHAT_MODEL ?? env.SYNAPSE_MODEL,
+      timeoutMs: parseOptionalPositiveNumber(env.SYNAPSE_CHAT_TIMEOUT_MS ?? env.SYNAPSE_MODEL_TIMEOUT_MS)
+    });
+  }
+
+  let agentRuntime = createAgentRuntime();
+
   return {
     store,
-    modelGateway,
-    agentRuntime,
+    get modelGateway() {
+      return modelGateway;
+    },
+    get agentRuntime() {
+      return agentRuntime;
+    },
     async handle(request: Request): Promise<Response> {
       if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: JSON_HEADERS });
 
@@ -91,6 +113,10 @@ export function createSynapseLocalApi(options: SynapseLocalApiOptions = {}): Syn
       const parts = url.pathname.replace(/^\/api\/?/, "").split("/").filter(Boolean);
 
       try {
+        if (request.method === "GET" && parts.length === 0) {
+          return json(createApiIndex());
+        }
+
         if (request.method === "POST" && parts.length === 2 && parts[0] === "test" && parts[1] === "reset") {
           if (env.SYNAPSE_MODEL_RUNTIME !== "deterministic") {
             return jsonError("test_reset_unavailable", "Test reset is available only for deterministic local API runs", 403);
@@ -99,6 +125,7 @@ export function createSynapseLocalApi(options: SynapseLocalApiOptions = {}): Syn
           threads.clear();
           pendingReviewSessionStarts.clear();
           seedDemoStudyMemory(store, now);
+          agentRuntime = createAgentRuntime();
           return json({ ok: true });
         }
 
@@ -113,6 +140,19 @@ export function createSynapseLocalApi(options: SynapseLocalApiOptions = {}): Syn
               body: request.method === "POST" ? await optionalJson(request) : undefined
             })
           );
+        }
+
+        if (request.method === "GET" && parts.length === 1 && parts[0] === "model-connection") {
+          return json({ modelConnection: redactModelConnection(modelConnection) });
+        }
+
+        if (request.method === "PATCH" && parts.length === 1 && parts[0] === "model-connection") {
+          modelConnection = updateModelConnectionState(modelConnection, await requiredJson<UpdateModelConnectionRequest>(request));
+          if (!options.modelGateway) {
+            modelGateway = createModelGatewayForConnection(modelConnection, env);
+            agentRuntime = createAgentRuntime();
+          }
+          return json({ modelConnection: redactModelConnection(modelConnection) });
         }
 
         if (request.method === "GET" && parts.length === 1 && parts[0] === "dashboard") {
@@ -345,6 +385,14 @@ export function createSynapseLocalApi(options: SynapseLocalApiOptions = {}): Syn
           );
         }
 
+        if (request.method === "POST" && parts.length === 1 && parts[0] === "chat-approval") {
+          return routeResponse(await continueChatApprovalRoute({
+            agentRuntime,
+            toolRegistry: createStudyCommitToolRegistry(store),
+            body: await requiredJson(request)
+          }));
+        }
+
         if (request.method === "POST" && parts.length === 3 && parts[0] === "contexts" && parts[2] === "chat-turn") {
           const body = await requiredJson<{ readonly userTurn: string; readonly now?: string }>(request);
           return routeResponse(await createChatTurnRoute({
@@ -429,12 +477,130 @@ export function createSynapseLocalApi(options: SynapseLocalApiOptions = {}): Syn
   };
 }
 
-function createModelGatewayForRuntime(env: Readonly<Record<string, string | undefined>>): ModelGateway {
-  if (env.SYNAPSE_MODEL_RUNTIME === "deterministic") {
+type ModelConnectionState = ModelConnectionConfig & {
+  readonly apiKey?: string;
+};
+
+function createModelGatewayForConnection(
+  config: ModelConnectionState,
+  env: Readonly<Record<string, string | undefined>>
+): ModelGateway {
+  if (config.runtime === "deterministic" || env.SYNAPSE_MODEL_RUNTIME === "deterministic") {
     return createDeterministicSynapseModelGateway();
   }
 
-  return createConfiguredLocalModelGateway(env);
+  if (config.source === "api") {
+    return createAiSdkOpenAiCompatibleModelGateway({
+      providerName: config.providerName,
+      baseUrl: config.baseUrl,
+      model: config.model,
+      apiKey: config.apiKey,
+      temperature: config.temperature,
+      timeoutMs: config.timeoutMs
+    });
+  }
+
+  return createConfiguredLocalModelGateway({
+    ...env,
+    SYNAPSE_MODEL_RUNTIME: config.runtime,
+    SYNAPSE_MODEL_BASE_URL: config.baseUrl,
+    SYNAPSE_MODEL: config.model,
+    SYNAPSE_MODEL_API_KEY: config.apiKey,
+    SYNAPSE_MODEL_TEMPERATURE: config.temperature === undefined ? undefined : String(config.temperature),
+    SYNAPSE_MODEL_TIMEOUT_MS: config.timeoutMs === undefined ? undefined : String(config.timeoutMs)
+  });
+}
+
+function createModelConnectionState(env: Readonly<Record<string, string | undefined>>): ModelConnectionState {
+  if (env.SYNAPSE_MODEL_RUNTIME === "deterministic") {
+    return {
+      source: "local",
+      runtime: "deterministic",
+      providerName: "deterministic",
+      baseUrl: "memory://deterministic",
+      model: "deterministic-local",
+      apiKeyConfigured: false
+    };
+  }
+
+  const source = env.SYNAPSE_MODEL_SOURCE === "api" ? "api" : "local";
+  const runtime = source === "api" ? "openai-compatible" : parseModelConnectionLocalRuntime(env.SYNAPSE_MODEL_RUNTIME);
+  const baseUrl =
+    source === "api"
+      ? env.SYNAPSE_MODEL_BASE_URL ?? env.SYNAPSE_MODEL_API_BASE_URL ?? DEFAULT_OPENAI_COMPATIBLE_BASE_URL
+      : env.SYNAPSE_MODEL_BASE_URL ??
+        (runtime === "ollama" ? env.OLLAMA_BASE_URL ?? DEFAULT_OLLAMA_BASE_URL : env.LLAMA_CPP_BASE_URL ?? DEFAULT_LLAMA_CPP_BASE_URL);
+  const apiKey = env.SYNAPSE_MODEL_API_KEY;
+
+  return {
+    source,
+    runtime,
+    providerName: env.SYNAPSE_MODEL_PROVIDER_NAME ?? (source === "api" ? "openai-compatible" : runtime),
+    baseUrl,
+    model: env.SYNAPSE_MODEL ?? env.LLAMA_CPP_MODEL ?? env.OLLAMA_MODEL ?? defaultModelForRuntime(runtime),
+    temperature: parseOptionalPositiveNumber(env.SYNAPSE_MODEL_TEMPERATURE),
+    timeoutMs: parseOptionalPositiveNumber(env.SYNAPSE_MODEL_TIMEOUT_MS),
+    apiKey,
+    apiKeyConfigured: Boolean(apiKey)
+  };
+}
+
+function updateModelConnectionState(
+  current: ModelConnectionState,
+  request: UpdateModelConnectionRequest
+): ModelConnectionState {
+  const source = request.source ?? current.source;
+  const runtime = source === "api" ? "openai-compatible" : normalizeModelConnectionRuntime(request.runtime ?? current.runtime);
+  const baseUrl = normalizeRequiredString(request.baseUrl ?? current.baseUrl, "baseUrl");
+  const model = normalizeRequiredString(request.model ?? current.model, "model");
+  const providerName = normalizeRequiredString(request.providerName ?? (source === "api" ? current.providerName : runtime), "providerName");
+  const apiKey = request.apiKey === undefined ? current.apiKey : request.apiKey.trim() || undefined;
+
+  return {
+    source,
+    runtime,
+    providerName,
+    baseUrl,
+    model,
+    temperature: request.temperature ?? current.temperature,
+    timeoutMs: request.timeoutMs ?? current.timeoutMs,
+    apiKey,
+    apiKeyConfigured: Boolean(apiKey)
+  };
+}
+
+function redactModelConnection(config: ModelConnectionState): ModelConnectionConfig {
+  return {
+    source: config.source,
+    runtime: config.runtime,
+    providerName: config.providerName,
+    baseUrl: config.baseUrl,
+    model: config.model,
+    temperature: config.temperature,
+    timeoutMs: config.timeoutMs,
+    apiKeyConfigured: config.apiKeyConfigured
+  };
+}
+
+function createApiIndex() {
+  return {
+    status: "ok",
+    app: "synapse",
+    basePath: "/api",
+    providerBoundary: "local-model-gateway",
+    endpoints: {
+      health: "GET /api/health",
+      localModel: "GET /api/local-model/check",
+      modelConnection: "GET/PATCH /api/model-connection",
+      dashboard: "GET /api/dashboard",
+      contexts: "GET /api/contexts",
+      contextChat: "POST /api/contexts/:studyContextId/chat-open",
+      chatDockTurn: "POST /api/chat-dock-turn",
+      chatTurn: "POST /api/contexts/:studyContextId/chat-turn",
+      reviewSession: "POST /api/contexts/:studyContextId/review/sessions",
+      authoringWorkspace: "GET /api/contexts/:studyContextId/authoring-workspace"
+    }
+  };
 }
 
 function createDeterministicSynapseModelGateway(): ModelGateway {
@@ -536,13 +702,70 @@ function createDeterministicSynapseModelGateway(): ModelGateway {
         });
       }
 
+      if ((request.toolCallPolicy ?? "none") === "allow") {
+        const agentTurn = readAgentTurnRequest(request);
+        const wantsProposal = /card|flashcard|question|quiz|retrieval|misconception/i.test(agentTurn.userTurn);
+        const sourceAnchorId = agentTurn.sourceAnchorIds[0] ?? agentTurn.sourceIds[0];
+
+        if (wantsProposal && sourceAnchorId) {
+          return modelResponse({
+            id,
+            model: request.model,
+            text: "I can read this Study Context and prepare a ratifiable proposal without changing scheduling directly.",
+            toolCalls: [
+              {
+                toolName: "sourceContext.read",
+                argumentsJson: "{}"
+              },
+              {
+                toolName: "retrievalFacet.propose",
+                argumentsJson: JSON.stringify({
+                  conceptSeed: "Normalizer misconception",
+                  expectedRecall: "The evidence term normalizes the posterior in Bayes theorem.",
+                  sourceAnchorIds: [sourceAnchorId]
+                })
+              }
+            ]
+          });
+        }
+      }
+
       return modelResponse({
         id,
         model: request.model,
-        text: "I grounded this answer in your current Study Context and kept durable learning changes behind approval."
+        text: "I can read this Study Context and ground the answer while keeping durable learning changes behind approval."
       });
     }
   };
+}
+
+function readAgentTurnRequest(request: ModelGatewayRequest): {
+  readonly userTurn: string;
+  readonly sourceAnchorIds: readonly string[];
+  readonly sourceIds: readonly string[];
+} {
+  const userMessage = request.messages.find((message) => message.role === "user");
+  if (!userMessage) return { userTurn: "", sourceAnchorIds: [], sourceIds: [] };
+
+  try {
+    const payload = JSON.parse(userMessage.content) as {
+      readonly userTurn?: unknown;
+      readonly reviewAnchor?: { readonly sourceAnchorIds?: unknown };
+      readonly sources?: readonly { readonly id?: unknown }[];
+    };
+
+    return {
+      userTurn: typeof payload.userTurn === "string" ? payload.userTurn : "",
+      sourceAnchorIds: Array.isArray(payload.reviewAnchor?.sourceAnchorIds)
+        ? payload.reviewAnchor.sourceAnchorIds.filter((value): value is string => typeof value === "string")
+        : [],
+      sourceIds: Array.isArray(payload.sources)
+        ? payload.sources.map((source) => source.id).filter((value): value is string => typeof value === "string")
+        : []
+    };
+  } catch {
+    return { userTurn: "", sourceAnchorIds: [], sourceIds: [] };
+  }
 }
 
 function readFeedbackRequestSourceAnchors(request: ModelGatewayRequest): string[] {
@@ -565,118 +788,33 @@ function readFeedbackRequestSourceAnchors(request: ModelGatewayRequest): string[
 function modelResponse({
   id,
   model,
-  text
+  text,
+  toolCalls = []
 }: {
   readonly id: string;
   readonly model: string;
   readonly text: string;
+  readonly toolCalls?: readonly {
+    readonly toolName: string;
+    readonly argumentsJson: string;
+  }[];
 }): ModelGatewayResponse {
+  const finishReason = toolCalls.length > 0 ? "tool-calls" : "stop";
   return {
     id,
     model,
     text,
-    finishReason: "stop",
+    finishReason,
     chunks: [
-      { type: "text-delta", text },
-      { type: "finish", finishReason: "stop" }
+      ...(text.length > 0 ? [{ type: "text-delta" as const, text }] : []),
+      ...toolCalls.map((toolCall) => ({
+        type: "tool-call" as const,
+        toolName: toolCall.toolName,
+        argumentsJson: toolCall.argumentsJson
+      })),
+      { type: "finish" as const, finishReason }
     ]
   };
-}
-
-function createGroundedLocalAgentRuntime(store: SynapsePersistenceStore): AgentRuntime {
-  return {
-    async startWorkflow(input: AgentRuntimeStartInput): Promise<AgentRuntimeResult> {
-      const threadId = input.threadId ?? `thread_${hashString(`${input.workflowId}:${input.userTurn}`)}`;
-      const checkpointId = `checkpoint_${hashString(`${threadId}:${Date.now()}`)}`;
-      const sourceIds = readReviewAnchorSourceIds(input.metadata) ?? store.listNormalizedSources(input.studyContextId ?? "").map((source) => source.id);
-      const wantsCard = /card|flashcard|question|quiz|retrieval/i.test(input.userTurn);
-      const events: AgentRuntimeEvent[] = [
-        {
-          id: `${checkpointId}_output`,
-          workflowId: input.workflowId,
-          studyContextId: input.studyContextId,
-          threadId,
-          checkpointId,
-          createdAt: new Date().toISOString(),
-          type: "output",
-          text:
-            input.workflowId === "review-follow-up-chat"
-              ? "I can use the review answer, feedback verdict, and source anchors to clarify the misconception."
-              : "I can read this Study Context and propose changes, but I will not mutate scheduling directly."
-        },
-        {
-          id: `${checkpointId}_read`,
-          workflowId: input.workflowId,
-          studyContextId: input.studyContextId,
-          threadId,
-          checkpointId,
-          createdAt: new Date().toISOString(),
-          type: "tool-request",
-          toolCallId: `${checkpointId}_source_read`,
-          toolName: "sourceContext.read",
-          arguments: {}
-        },
-        ...(wantsCard && sourceIds.length > 0
-          ? [
-              {
-                id: `${checkpointId}_proposal`,
-                workflowId: input.workflowId,
-                studyContextId: input.studyContextId,
-                threadId,
-                checkpointId,
-                createdAt: new Date().toISOString(),
-                type: "tool-request" as const,
-                toolCallId: `${checkpointId}_proposal_tool`,
-                toolName: "retrievalFacet.propose",
-                arguments: {
-                  conceptSeed: "Follow-up misconception",
-                  expectedRecall: "A misconception should become a ratified Retrieval Facet before scheduling.",
-                  sourceAnchorIds: [sourceIds[0]!]
-                }
-              },
-              {
-                id: `${checkpointId}_approval`,
-                workflowId: input.workflowId,
-                studyContextId: input.studyContextId,
-                threadId,
-                checkpointId,
-                createdAt: new Date().toISOString(),
-                type: "approval-request" as const,
-                approval: {
-                  id: `${checkpointId}_approval_request`,
-                  requiredFor: "ratification" as const,
-                  toolCallId: `${checkpointId}_ratify_tool`,
-                  toolName: "retrievalFacet.ratify",
-                  proposedAction: "Send the proposed Retrieval Facet to Ratification",
-                  arguments: { candidateId: "pending-from-chat" }
-                }
-              }
-            ]
-          : [])
-      ];
-
-      return {
-        threadId,
-        checkpointId,
-        status: events.some((event) => event.type === "approval-request") ? "waiting-for-approval" : "completed",
-        events
-      };
-    },
-    async continueWorkflow() {
-      throw new Error("Continue is not implemented for the local deterministic runtime yet");
-    },
-    getCheckpoint() {
-      return undefined;
-    }
-  };
-}
-
-function readReviewAnchorSourceIds(metadata: AgentRuntimeStartInput["metadata"]): string[] | undefined {
-  if (!metadata || typeof metadata !== "object") return undefined;
-  const reviewAnchor = (metadata as { readonly reviewAnchor?: unknown }).reviewAnchor;
-  if (!reviewAnchor || typeof reviewAnchor !== "object") return undefined;
-  const sourceAnchorIds = (reviewAnchor as { readonly sourceAnchorIds?: unknown }).sourceAnchorIds;
-  return Array.isArray(sourceAnchorIds) ? sourceAnchorIds.filter((value): value is string => typeof value === "string") : undefined;
 }
 
 function seedDemoStudyMemory(store: SynapsePersistenceStore, now: string) {
@@ -987,6 +1125,35 @@ function jsonError(code: string, message: string, status: number): Response {
 
 function notFound(code: string): Response {
   return jsonError(code, "The requested resource was not found", 404);
+}
+
+function parseOptionalPositiveNumber(value: string | undefined): number | undefined {
+  if (!value) return undefined;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
+}
+
+function parseModelConnectionLocalRuntime(value: string | undefined): "ollama" | "llama.cpp" {
+  return value === "ollama" ? "ollama" : "llama.cpp";
+}
+
+function normalizeModelConnectionRuntime(value: ModelConnectionConfig["runtime"]): "ollama" | "llama.cpp" {
+  if (value === "ollama" || value === "llama.cpp") return value;
+  return "llama.cpp";
+}
+
+function defaultModelForRuntime(runtime: ModelConnectionConfig["runtime"]): string {
+  if (runtime === "ollama") return "llama3.2";
+  if (runtime === "deterministic") return "deterministic-local";
+  return "local-model";
+}
+
+function normalizeRequiredString(value: string, field: string): string {
+  const normalized = value.trim();
+  if (normalized.length === 0) {
+    throw new Error(`Model connection ${field} is required`);
+  }
+  return normalized;
 }
 
 function hashString(value: string): string {

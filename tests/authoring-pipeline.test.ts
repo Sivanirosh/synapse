@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createDeterministicModelGateway, createInMemoryLearningEvidenceStore } from "@synapse/adapters";
+import type { ModelGateway, ModelGatewayRequest } from "@synapse/domain/model-gateway";
 
 function createAuthoringSource() {
   const store = createInMemoryLearningEvidenceStore();
@@ -183,5 +184,89 @@ describe("Native Authoring pipeline", () => {
     expect(store.listFacetCandidates(result.createdConceptIds[0]!).some((candidate) => candidate.status === "candidate")).toBe(true);
     expect(store.getAuthoringRun(result.run.id)).toEqual(result.run);
     expect(store.listAuthoringCandidates(result.run.id)).toEqual(result.candidates);
+  });
+
+  it("repairs invalid generated candidates once before preserving rejections", async () => {
+    const { store, context, source } = createAuthoringSource();
+    const requests: ModelGatewayRequest[] = [];
+    const modelGateway: ModelGateway = {
+      async run(request) {
+        requests.push(request);
+        const isRepair = Boolean(request.metadata?.repair);
+        const text = JSON.stringify({
+          candidates: [
+            isRepair
+              ? {
+                  conceptLabel: "Bayes theorem",
+                  expectedRecall: "Posterior is proportional to likelihood times prior.",
+                  answerKey: {
+                    expected: "Posterior is proportional to likelihood times prior."
+                  },
+                  promptFormatPolicy: {
+                    primary: "recall",
+                    alternates: []
+                  },
+                  sourceAnchorIds: [source.id]
+                }
+              : {
+                  conceptLabel: "Bayes theorem",
+                  expectedRecall: "Posterior is proportional to likelihood times prior.",
+                  answerKey: {
+                    expected: "Posterior is proportional to likelihood times prior."
+                  },
+                  promptFormatPolicy: {
+                    primary: "recall",
+                    alternates: []
+                  },
+                  sourceAnchorIds: ["outside-source"]
+                }
+          ]
+        });
+
+        return {
+          id: isRepair ? "authoring-repair-1" : "authoring-initial-1",
+          model: request.model,
+          text,
+          chunks: [
+            { type: "text-delta", text },
+            { type: "finish", finishReason: "stop" }
+          ],
+          finishReason: "stop"
+        };
+      }
+    };
+
+    const result = await store.startAuthoringRun({
+      modelGateway,
+      studyContextId: context.id,
+      sourceIds: [source.id],
+      skillAssetIds: ["builtin.recall-from-source"],
+      languagePolicy: {
+        sourceLanguage: "en",
+        outputLanguage: "en"
+      },
+      requestedAt: "2026-01-02T08:30:00.000Z"
+    });
+
+    expect(requests).toHaveLength(2);
+    expect(requests[0]).toMatchObject({
+      responseFormat: "json",
+      responseJsonName: "AuthoringCandidates"
+    });
+    expect(requests[1]!.metadata?.repair).toMatchObject({
+      validationIssues: [
+        expect.objectContaining({
+          candidateIndex: 0
+        })
+      ]
+    });
+    expect(result.run.status).toBe("completed");
+    expect(result.candidates).toEqual([
+      expect.objectContaining({
+        status: "queued_for_ratification",
+        conceptLabel: "Bayes theorem",
+        validationIssues: []
+      })
+    ]);
   });
 });

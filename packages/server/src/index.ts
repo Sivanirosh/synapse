@@ -291,6 +291,20 @@ export type CreateChatTurnRouteRequest = {
   };
 };
 
+export type ContinueChatApprovalRouteRequest = {
+  readonly agentRuntime: AgentRuntime;
+  readonly toolRegistry: ToolRegistry;
+  readonly body: {
+    readonly threadId: string;
+    readonly checkpointId?: string;
+    readonly approvalRequestId: string;
+    readonly approved: boolean;
+    readonly decidedAt?: string;
+    readonly reason?: string;
+    readonly now?: string;
+  };
+};
+
 export type OpenChatDockRouteRequest = {
   readonly studyContextId: string;
   readonly body: {
@@ -421,6 +435,16 @@ export async function sendChatDockTurnRoute(request: SendChatDockTurnRouteReques
             promptInstanceId: request.thread.anchor.promptInstance.id,
             learnerResponseId: request.thread.anchor.learnerResponse.id,
             feedbackVerdictId: request.thread.anchor.feedbackVerdict.id,
+            promptText: request.thread.anchor.promptInstance.promptText,
+            expectedAnswer: request.thread.anchor.answerKey.expected,
+            learnerResponse: request.thread.anchor.learnerResponse.payload as ContractJsonObject,
+            feedback: {
+              correctness: request.thread.anchor.feedbackVerdict.correctness,
+              missingPieces: request.thread.anchor.feedbackVerdict.missingPieces,
+              misconceptionTags: request.thread.anchor.feedbackVerdict.misconceptionTags,
+              suggestedMemoryOutcome: request.thread.anchor.feedbackVerdict.suggestedMemoryOutcome ?? null,
+              feedbackText: request.thread.anchor.feedbackVerdict.feedbackText
+            },
             sourceAnchorIds: request.thread.anchor.sourceAnchorIds
           }
         : null
@@ -474,6 +498,69 @@ export async function createChatTurnRoute(request: CreateChatTurnRouteRequest): 
     status: 200,
     body: {
       studyContextId: request.studyContextId,
+      threadId: runtimeResult.threadId,
+      checkpointId: runtimeResult.checkpointId,
+      events
+    }
+  };
+}
+
+export async function continueChatApprovalRoute(request: ContinueChatApprovalRouteRequest): Promise<
+  | {
+      readonly status: 200;
+      readonly body: ChatTurnResponse;
+    }
+  | {
+      readonly status: 404;
+      readonly body: {
+        readonly error: {
+          readonly code: "checkpoint_not_found";
+          readonly message: string;
+        };
+      };
+    }
+> {
+  const checkpoint = request.agentRuntime.getCheckpoint({ threadId: request.body.threadId });
+
+  if (!checkpoint) {
+    return {
+      status: 404,
+      body: {
+        error: {
+          code: "checkpoint_not_found",
+          message: "Agent Runtime checkpoint was not found"
+        }
+      }
+    };
+  }
+
+  const runtimeResult = await request.agentRuntime.continueWorkflow({
+    threadId: request.body.threadId,
+    checkpointId: request.body.checkpointId,
+    resume: {
+      type: "approval-decision",
+      approvalRequestId: request.body.approvalRequestId,
+      approved: request.body.approved,
+      decidedAt: request.body.decidedAt,
+      reason: request.body.reason
+    },
+    metadata: {
+      route: "chat-approval",
+      now: request.body.now ?? null
+    }
+  });
+  const studyContextId = checkpoint.studyContextId ?? "";
+  const events = await mapAgentRuntimeEvents({
+    runtimeEvents: runtimeResult.events,
+    toolRegistry: request.toolRegistry,
+    studyContextId,
+    now: request.body.now
+  });
+
+  return {
+    status: 200,
+    body: {
+      studyContextId,
       threadId: runtimeResult.threadId,
       checkpointId: runtimeResult.checkpointId,
       events
@@ -573,6 +660,10 @@ async function mapAgentRuntimeEvents({
         kind: "grounded-response",
         text: event.text
       });
+    } else if (event.type === "tool-result") {
+      events.push(mapRuntimeToolResult(event));
+    } else if (event.type === "tool-error") {
+      events.push(mapToolError(event));
     } else if (event.type === "tool-request") {
       const result = await toolRegistry.execute({
         toolName: event.toolName,
@@ -590,6 +681,41 @@ async function mapAgentRuntimeEvents({
   }
 
   return events;
+}
+
+function mapRuntimeToolResult(event: Extract<AgentRuntimeEvent, { readonly type: "tool-result" }>): ChatTurnEvent {
+  if (event.mutationClass === "proposal") {
+    return {
+      kind: "proposal",
+      toolName: event.toolName,
+      mutationClass: "proposal",
+      result: event.result as ContractJsonObject
+    };
+  }
+
+  return {
+    kind: "tool-result",
+    toolName: event.toolName,
+    mutationClass: "read",
+    result: {
+      ...event.result,
+      ...(event.mutationClass === "commit" ? { mutationClass: "commit" } : {})
+    } as ContractJsonObject
+  };
+}
+
+function mapToolError(event: Extract<AgentRuntimeEvent, { readonly type: "tool-error" }>): ChatTurnEvent {
+  return {
+    kind: "tool-result",
+    toolName: event.toolName,
+    mutationClass: "read",
+    result: {
+      error: {
+        code: event.errorCode,
+        message: event.message
+      }
+    }
+  };
 }
 
 function mapToolResult(result: ToolExecutionResult): ChatTurnEvent {

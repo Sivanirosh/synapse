@@ -5,6 +5,7 @@ import {
   listAuthoringCandidatesRoute,
   listVersionedSkillAssetsRoute,
   previewAuthoringRunRoute,
+  ratifyRetrievalFacetRoute,
   sendAuthoringCandidateToRatificationRoute,
   startAuthoringRunRoute
 } from "@synapse/server";
@@ -154,12 +155,28 @@ describe("Native Authoring route contracts", () => {
         candidates: [expect.objectContaining({ id: candidateId })]
       }
     });
-    expect(sendAuthoringCandidateToRatificationRoute({ store, candidateId })).toMatchObject({
+    const handedOff = sendAuthoringCandidateToRatificationRoute({ store, candidateId });
+
+    expect(handedOff).toMatchObject({
       status: 200,
       body: {
         candidate: {
           id: candidateId,
           ratificationCandidateId: expect.any(String)
+        }
+      }
+    });
+    expect(
+      ratifyRetrievalFacetRoute({
+        store,
+        candidateId: handedOff.body.candidate.ratificationCandidateId!,
+        body: {}
+      })
+    ).toMatchObject({
+      status: 201,
+      body: {
+        retrievalFacet: {
+          expectedRecall: "Posterior is proportional to likelihood times prior."
         }
       }
     });

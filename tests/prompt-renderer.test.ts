@@ -80,7 +80,7 @@ describe("deterministic Prompt renderer", () => {
       retrievalFacetId: facet.id,
       studyContextId: facet.studyContextId,
       promptKind: "recall",
-      promptText: "Write the answer from memory before revealing the expected answer.",
+      promptText: "Write the answer from memory.",
       expectedRecall: "Posterior is proportional to likelihood times prior.",
       answerKey: facet.answerKey,
       renderedAt
