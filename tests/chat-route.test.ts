@@ -3,9 +3,10 @@ import {
   createDeterministicAgentRuntime,
   createDeterministicModelGateway,
   createInMemoryLearningEvidenceStore,
+  createModelBackedAgentRuntime,
   createStudyCommitToolRegistry
 } from "@synapse/adapters";
-import { createChatTurnRoute } from "@synapse/server";
+import { continueChatApprovalRoute, createChatTurnRoute } from "@synapse/server";
 
 function createGroundedStudyContext() {
   const store = createInMemoryLearningEvidenceStore();
@@ -158,5 +159,65 @@ describe("Study Context Chat route", () => {
       })
     ]);
     expect(store.readLearningEvents().map((event) => event.type)).toContain("EfficacyEvidenceRecorded");
+  });
+
+  it("resumes approval decisions through the chat approval route", async () => {
+    const { store, context, source } = createGroundedStudyContext();
+    store.promoteSourceToAuthority({ sourceId: source.id });
+    const concept = store.createConcept({ studyContextId: context.id, seed: "Impulse" });
+    const candidate = store.proposeRetrievalFacet({
+      conceptId: concept.id,
+      expectedRecall: "Impulse is force multiplied by time.",
+      sourceAnchorIds: [source.id]
+    });
+    const agentRuntime = createModelBackedAgentRuntime({
+      store,
+      toolRegistry: createStudyCommitToolRegistry(store),
+      modelGateway: createDeterministicModelGateway({
+        chunks: [
+          {
+            type: "tool-call",
+            toolName: "retrievalFacet.ratify",
+            argumentsJson: JSON.stringify({ candidateId: candidate.id })
+          },
+          { type: "finish", finishReason: "tool-calls" }
+        ]
+      }),
+      now: () => "2026-01-02T08:30:00.000Z"
+    });
+    const started = await createChatTurnRoute({
+      agentRuntime,
+      toolRegistry: createStudyCommitToolRegistry(store),
+      studyContextId: context.id,
+      body: {
+        userTurn: "Ratify this.",
+        now: "2026-01-02T08:30:00.000Z"
+      }
+    });
+    const approval = started.body.events.find((event) => event.kind === "approval-request")!;
+
+    const resumed = await continueChatApprovalRoute({
+      agentRuntime,
+      toolRegistry: createStudyCommitToolRegistry(store),
+      body: {
+        threadId: started.body.threadId,
+        checkpointId: started.body.checkpointId,
+        approvalRequestId: approval.approval.id,
+        approved: true,
+        decidedAt: "2026-01-02T08:31:00.000Z"
+      }
+    });
+
+    expect(resumed.status).toBe(200);
+    expect(resumed.body.events).toEqual([
+      expect.objectContaining({
+        kind: "tool-result",
+        toolName: "retrievalFacet.ratify",
+        result: expect.objectContaining({
+          mutationClass: "commit"
+        })
+      })
+    ]);
+    expect(store.listScheduledRetrievalFacets(context.id)).toHaveLength(1);
   });
 });

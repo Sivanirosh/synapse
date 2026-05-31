@@ -55,6 +55,8 @@ export type AgentRuntimeApprovalRequest = {
   readonly arguments: AgentRuntimeJsonObject;
 };
 
+export type AgentRuntimeToolMutationClass = "read" | "proposal" | "commit";
+
 export type AgentRuntimeEventBase = {
   readonly id: string;
   readonly workflowId: string;
@@ -76,6 +78,22 @@ export type AgentRuntimeToolRequestEvent = AgentRuntimeEventBase & {
   readonly arguments: AgentRuntimeJsonObject;
 };
 
+export type AgentRuntimeToolResultEvent = AgentRuntimeEventBase & {
+  readonly type: "tool-result";
+  readonly toolCallId: string;
+  readonly toolName: string;
+  readonly mutationClass: AgentRuntimeToolMutationClass;
+  readonly result: AgentRuntimeJsonObject;
+};
+
+export type AgentRuntimeToolErrorEvent = AgentRuntimeEventBase & {
+  readonly type: "tool-error";
+  readonly toolCallId: string;
+  readonly toolName: string;
+  readonly errorCode: string;
+  readonly message: string;
+};
+
 export type AgentRuntimeInterruptEvent = AgentRuntimeEventBase & {
   readonly type: "interrupt";
   readonly reason: string;
@@ -90,6 +108,8 @@ export type AgentRuntimeApprovalRequestEvent = AgentRuntimeEventBase & {
 export type AgentRuntimeEvent =
   | AgentRuntimeOutputEvent
   | AgentRuntimeToolRequestEvent
+  | AgentRuntimeToolResultEvent
+  | AgentRuntimeToolErrorEvent
   | AgentRuntimeInterruptEvent
   | AgentRuntimeApprovalRequestEvent;
 

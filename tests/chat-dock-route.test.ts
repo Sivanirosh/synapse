@@ -2,8 +2,10 @@ import { describe, expect, it } from "vitest";
 import {
   createDeterministicAgentRuntime,
   createInMemoryLearningEvidenceStore,
+  createModelBackedAgentRuntime,
   createStudyCommitToolRegistry
 } from "@synapse/adapters";
+import type { ModelGateway, ModelGatewayRequest } from "@synapse/domain/model-gateway";
 import {
   openChatDockRoute,
   sendChatDockTurnRoute,
@@ -100,6 +102,74 @@ describe("Chat Dock routes", () => {
       }
     });
     expect(response.body.thread).not.toHaveProperty("anchor");
+  });
+
+  it("uses the local Model Gateway for chat dock grounded responses", async () => {
+    const { store, context } = createReviewWithVerdict();
+    const thread = openChatDockRoute({
+      studyContextId: context.id,
+      body: {
+        scope: { mode: "context_only" },
+        openedAt: "2026-01-02T08:30:13.000Z"
+      }
+    }).body.thread;
+    const requests: ModelGatewayRequest[] = [];
+    const modelGateway: ModelGateway = {
+      async run(request) {
+        requests.push(request);
+        return {
+          id: "model_chat_1",
+          model: request.model,
+          text: "Revise Bayes by first recalling the posterior, likelihood, and prior relation from the provided source.",
+          chunks: [
+            {
+              type: "text-delta",
+              text: "Revise Bayes by first recalling the posterior, likelihood, and prior relation from the provided source."
+            },
+            { type: "finish", finishReason: "stop" }
+          ],
+          finishReason: "stop"
+        };
+      }
+    };
+
+    const response = await sendChatDockTurnRoute({
+      agentRuntime: createModelBackedAgentRuntime({
+        store,
+        modelGateway,
+        model: "gemma4:e4b",
+        now: () => "2026-01-02T08:30:14.000Z"
+      }),
+      toolRegistry: createStudyCommitToolRegistry(store),
+      thread,
+      body: {
+        userTurn: "Can you help me revise this?",
+        now: "2026-01-02T08:30:14.000Z"
+      }
+    });
+
+    expect(requests).toHaveLength(1);
+    expect(requests[0]).toMatchObject({
+      model: "gemma4:e4b",
+      responseFormat: "text",
+      toolCallPolicy: "none"
+    });
+    const userPayload = JSON.parse(requests[0]!.messages.find((message) => message.role === "user")!.content);
+    expect(userPayload).toMatchObject({
+      workflowId: "study-context-chat",
+      userTurn: "Can you help me revise this?",
+      studyContext: {
+        id: context.id,
+        name: "Bayes revision"
+      }
+    });
+    expect(userPayload.sources[0].text).toContain("Bayes theorem uses the evidence term");
+    expect(response.body.events).toEqual([
+      {
+        kind: "grounded-response",
+        text: "Revise Bayes by first recalling the posterior, likelihood, and prior relation from the provided source."
+      }
+    ]);
   });
 
   it("starts a review follow-up thread from a persisted Feedback Verdict anchor", () => {
