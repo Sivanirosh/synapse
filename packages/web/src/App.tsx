@@ -1,10 +1,11 @@
-import type { ChatSurfaceSnapshot } from "@synapse/contracts";
+import type { ChatSurfaceSnapshot, VoiceSurfaceSnapshot } from "@synapse/contracts";
 import { getAppearanceTokens, translate, type AppearanceMode, type InterfaceLocale } from "@synapse/ui-system";
 
 export type AppProps = {
   readonly appearanceMode?: AppearanceMode;
   readonly interfaceLocale?: InterfaceLocale;
   readonly chatSurface?: ChatSurfaceSnapshot;
+  readonly voiceSurface?: VoiceSurfaceSnapshot;
 };
 
 const defaultChatSurface: ChatSurfaceSnapshot = {
@@ -14,10 +15,20 @@ const defaultChatSurface: ChatSurfaceSnapshot = {
   tutorTurn: "Scaffolded tutor turn"
 };
 
+const defaultVoiceSurface: VoiceSurfaceSnapshot = {
+  states: [
+    { label: "Listening", state: "listening" },
+    { label: "Transcript ready", state: "transcript-ready" },
+    { label: "Permission denied", state: "permission-denied" },
+    { label: "Device unavailable", state: "device-unavailable" }
+  ]
+};
+
 export function App({
   appearanceMode = "system",
   interfaceLocale = "en",
-  chatSurface = defaultChatSurface
+  chatSurface = defaultChatSurface,
+  voiceSurface = defaultVoiceSurface
 }: AppProps = {}) {
   const appearanceTokens = getAppearanceTokens(appearanceMode);
 
@@ -119,6 +130,43 @@ export function App({
             </li>
           ))}
         </ol>
+      </section>
+      <section
+        aria-labelledby="voice-title"
+        style={{
+          borderTop: `1px solid ${appearanceTokens.color.borderSubtle}`,
+          marginTop: "32px",
+          paddingTop: "24px"
+        }}
+      >
+        <h2 id="voice-title" style={{ marginTop: 0 }}>
+          Voice
+        </h2>
+        <ul
+          aria-label="Voice pipeline states"
+          style={{
+            display: "grid",
+            gap: "10px",
+            gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))",
+            listStyle: "none",
+            margin: 0,
+            padding: 0
+          }}
+        >
+          {voiceSurface.states.map((item) => (
+            <li
+              key={item.state}
+              style={{
+                border: `1px solid ${appearanceTokens.color.borderSubtle}`,
+                borderRadius: appearanceTokens.radius.panel,
+                color: appearanceTokens.color.textPrimary,
+                padding: "10px 12px"
+              }}
+            >
+              {item.label}
+            </li>
+          ))}
+        </ul>
       </section>
     </main>
   );

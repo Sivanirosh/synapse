@@ -166,4 +166,38 @@ describe("dependency boundaries", () => {
       }
     );
   });
+
+  it("keeps the Voice pipeline transport-only", async () => {
+    await withFixture(
+      {
+        "packages/adapters/src/voice/illegal.ts":
+          'import "@synapse/domain/model-gateway";\nimport "@synapse/domain/agent-runtime";\n',
+        "packages/adapters/src/voice/review-target.ts": 'import type { ActivePromptContext } from "@synapse/domain";\n'
+      },
+      async (root) => {
+        const result = await checkBoundaries(root);
+
+        expect(result.violations).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              rule: "voice-pipeline-transport-only",
+              file: "packages/adapters/src/voice/illegal.ts",
+              import: "@synapse/domain/model-gateway"
+            }),
+            expect.objectContaining({
+              rule: "voice-pipeline-transport-only",
+              file: "packages/adapters/src/voice/illegal.ts",
+              import: "@synapse/domain/agent-runtime"
+            })
+          ])
+        );
+        expect(result.violations).not.toContainEqual(
+          expect.objectContaining({
+            rule: "voice-pipeline-transport-only",
+            file: "packages/adapters/src/voice/review-target.ts"
+          })
+        );
+      }
+    );
+  });
 });

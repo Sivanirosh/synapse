@@ -12,7 +12,8 @@ const RULES = {
   flashcardLearningCopilot: "flashcard-does-not-import-learning-copilot",
   providerSdkOnlyInAdapters: "provider-sdk-only-in-adapters",
   statisticsModelGateway: "statistics-does-not-import-model-gateway",
-  langGraphOnlyInAdapters: "langgraph-only-in-adapters"
+  langGraphOnlyInAdapters: "langgraph-only-in-adapters",
+  voiceTransportOnly: "voice-pipeline-transport-only"
 };
 
 export async function checkBoundaries(root = process.cwd()) {
@@ -119,6 +120,17 @@ export async function checkBoundaries(root = process.cwd()) {
           })
         );
       }
+
+      if (isVoiceFile(relativeFile) && isVoiceForbiddenSpecifier(specifier)) {
+        violations.push(
+          violation({
+            rule: RULES.voiceTransportOnly,
+            file: relativeFile,
+            specifier,
+            message: "Voice pipeline modules must stay transport-only."
+          })
+        );
+      }
     }
   }
 
@@ -186,6 +198,18 @@ function isLangGraphSpecifier(specifier) {
     specifier.startsWith("langgraph/") ||
     specifier === "@langchain/langgraph" ||
     specifier.startsWith("@langchain/langgraph/")
+  );
+}
+
+function isVoiceFile(relativeFile) {
+  return relativeFile.includes("/voice/") || relativeFile.endsWith("/voice.ts");
+}
+
+function isVoiceForbiddenSpecifier(specifier) {
+  return (
+    specifier.includes("model-gateway") ||
+    specifier.includes("agent-runtime") ||
+    specifier.includes("tool-registry")
   );
 }
 

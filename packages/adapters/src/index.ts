@@ -4,6 +4,7 @@ export * from "./agent-runtime";
 export * from "./learning-copilot";
 export * from "./model-gateway";
 export * from "./tool-registry";
+export * from "./voice";
 import {
   createInitialSchedulerState,
   createReviewEvent,

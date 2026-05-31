@@ -10,4 +10,8 @@ test("first-run shell renders without a selected Study Context", async ({ page }
   await expect(page.getByText("Proposal draft")).toBeVisible();
   await expect(page.getByText("Approval required")).toBeVisible();
   await expect(page.getByText("Scaffolded tutor turn")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Voice" })).toBeVisible();
+  await expect(page.getByText("Transcript ready")).toBeVisible();
+  await expect(page.getByText("Permission denied")).toBeVisible();
+  await expect(page.getByText("Device unavailable")).toBeVisible();
 });

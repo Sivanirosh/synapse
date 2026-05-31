@@ -22,6 +22,7 @@ Start with:
 - `docs/agent-runtime.md` for workflow events, approvals, and checkpoint boundaries.
 - `docs/tool-registry.md` for governed Read, Proposal, and Commit tool classes.
 - `docs/chat.md` for Chat route events, Thread memory, and pedagogy-loop reuse.
+- `docs/voice.md` for transport-only transcript routing and Voice status states.
 - `docs/learning-copilot-proposals.md` for source-grounded AI proposal behavior.
 - `docs/learning-copilot-tutor.md` for Pedagogy loop tutor turns and Efficacy evidence.
 - `docs/statistics.md` for memory-health metric definitions.

@@ -62,6 +62,13 @@ export type ChatSurfaceSnapshot = {
   readonly tutorTurn: string;
 };
 
+export type VoiceSurfaceSnapshot = {
+  readonly states: readonly {
+    readonly label: string;
+    readonly state: "idle" | "listening" | "permission-denied" | "device-unavailable" | "transcript-ready";
+  }[];
+};
+
 export const contractsPackage = {
   name: "@synapse/contracts",
   owns: "Frontend-consumable API shapes"
