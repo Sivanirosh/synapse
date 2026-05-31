@@ -66,3 +66,24 @@ export type StudyContext = {
   readonly createdAt: string;
   readonly updatedAt: string;
 };
+
+export type SourceInboxContentType = "text/plain" | "text/markdown";
+
+export type AddSourceInboxEntryInput = {
+  readonly id?: string;
+  readonly studyContextId: string;
+  readonly contentType: SourceInboxContentType;
+  readonly title?: string;
+  readonly body: string;
+};
+
+export type SourceInboxEntry = {
+  readonly id: string;
+  readonly studyContextId: string;
+  readonly contentType: SourceInboxContentType;
+  readonly title?: string;
+  readonly body: string;
+  readonly bodyHash: string;
+  readonly characterCount: number;
+  readonly createdAt: string;
+};

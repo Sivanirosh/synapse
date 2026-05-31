@@ -3,10 +3,13 @@ import { DatabaseSync } from "node:sqlite";
 import type {
   JsonObject,
   JsonValue,
+  AddSourceInboxEntryInput,
   CreateStudyContextInput,
   LearningEventInput,
   LearningEvidenceProjection,
   ProjectionCheckpoint,
+  SourceInboxEntry,
+  SourceInboxContentType,
   StudyContext,
   StudyContextMode,
   StoredLearningEvent
@@ -24,6 +27,8 @@ const LEARNING_EVIDENCE_CATEGORIES = new Set([
 ]);
 const STUDY_CONTEXT_MODES = new Set(["personal", "course-exam"]);
 const STUDY_LANGUAGE_PATTERN = /^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/;
+const SOURCE_INBOX_CONTENT_TYPES = new Set(["text/plain", "text/markdown"]);
+const MAX_SOURCE_INBOX_CHARACTERS = 200_000;
 
 export const adaptersPackage = {
   name: "@synapse/adapters",
@@ -57,6 +62,13 @@ export class StudyContextValidationError extends Error {
   }
 }
 
+export class SourceInboxValidationError extends Error {
+  constructor(readonly issues: readonly ValidationIssue[]) {
+    super("Source Inbox entry request is invalid");
+    this.name = "SourceInboxValidationError";
+  }
+}
+
 export type LearningEventFilter = {
   readonly studyContextId?: string;
   readonly aggregateId?: string;
@@ -79,7 +91,12 @@ export type StudyContextStore = {
   readonly listStudyContexts: () => StudyContext[];
 };
 
-export type SynapsePersistenceStore = LearningEvidenceStore & StudyContextStore;
+export type SourceInboxStore = {
+  readonly addSourceInboxEntry: (input: AddSourceInboxEntryInput) => SourceInboxEntry;
+  readonly listSourceInboxEntries: (studyContextId: string) => SourceInboxEntry[];
+};
+
+export type SynapsePersistenceStore = LearningEvidenceStore & StudyContextStore & SourceInboxStore;
 
 export function createInMemoryLearningEvidenceStore(): SynapsePersistenceStore {
   return createLearningEvidenceStore(":memory:");
@@ -298,6 +315,49 @@ class SqliteLearningEvidenceStore implements SynapsePersistenceStore {
 
     return rows.map(mapStudyContextRow);
   }
+
+  addSourceInboxEntry(input: AddSourceInboxEntryInput): SourceInboxEntry {
+    const entry = normalizeSourceInboxEntry(input, this.getStudyContext(input.studyContextId));
+
+    this.database
+      .prepare(
+        `INSERT INTO source_inbox_items (
+          id,
+          study_context_id,
+          content_type,
+          title,
+          body,
+          body_hash,
+          character_count,
+          created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        entry.id,
+        entry.studyContextId,
+        entry.contentType,
+        entry.title ?? null,
+        entry.body,
+        entry.bodyHash,
+        entry.characterCount,
+        entry.createdAt
+      );
+
+    return entry;
+  }
+
+  listSourceInboxEntries(studyContextId: string): SourceInboxEntry[] {
+    const rows = this.database
+      .prepare(
+        `SELECT id, study_context_id, content_type, title, body, body_hash, character_count, created_at
+        FROM source_inbox_items
+        WHERE study_context_id = ?
+        ORDER BY sequence ASC`
+      )
+      .all(studyContextId) as SqliteSourceInboxEntryRow[];
+
+    return rows.map(mapSourceInboxEntryRow);
+  }
 }
 
 type NormalizedLearningEvent = Required<Pick<LearningEventInput, "id" | "occurredAt">> &
@@ -334,6 +394,17 @@ type SqliteStudyContextRow = {
   readonly study_language: string;
   readonly created_at: string;
   readonly updated_at: string;
+};
+
+type SqliteSourceInboxEntryRow = {
+  readonly id: string;
+  readonly study_context_id: string;
+  readonly content_type: SourceInboxContentType;
+  readonly title: string | null;
+  readonly body: string;
+  readonly body_hash: string;
+  readonly character_count: number;
+  readonly created_at: string;
 };
 
 function applyMigrations(database: DatabaseSync) {
@@ -384,6 +455,21 @@ function applyMigrations(database: DatabaseSync) {
 
     INSERT OR IGNORE INTO schema_migrations (version, applied_at)
     VALUES (3, datetime('now'));
+
+    CREATE TABLE IF NOT EXISTS source_inbox_items (
+      sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+      id TEXT NOT NULL UNIQUE,
+      study_context_id TEXT NOT NULL REFERENCES study_contexts(id) ON DELETE CASCADE,
+      content_type TEXT NOT NULL,
+      title TEXT,
+      body TEXT NOT NULL,
+      body_hash TEXT NOT NULL,
+      character_count INTEGER NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
+    INSERT OR IGNORE INTO schema_migrations (version, applied_at)
+    VALUES (4, datetime('now'));
   `);
 }
 
@@ -541,5 +627,84 @@ function mapStudyContextRow(row: SqliteStudyContextRow): StudyContext {
     studyLanguage: row.study_language,
     createdAt: row.created_at,
     updatedAt: row.updated_at
+  };
+}
+
+function normalizeSourceInboxEntry(
+  input: AddSourceInboxEntryInput,
+  studyContext: StudyContext | undefined
+): SourceInboxEntry {
+  const issues: ValidationIssue[] = [];
+  const id = input.id ?? randomUUID();
+  const body = typeof input.body === "string" ? input.body : "";
+  const title = typeof input.title === "string" && input.title.trim().length > 0 ? input.title.trim() : undefined;
+  const contentType = input.contentType as string;
+
+  if (!LEARNING_EVENT_ID_PATTERN.test(id)) {
+    issues.push({
+      field: "id",
+      code: "invalid",
+      message: "Source Inbox entry id must be a UUID string"
+    });
+  }
+
+  if (!studyContext) {
+    issues.push({
+      field: "studyContextId",
+      code: "not_found",
+      message: "Study Context does not exist"
+    });
+  }
+
+  if (!SOURCE_INBOX_CONTENT_TYPES.has(contentType)) {
+    issues.push({
+      field: "contentType",
+      code: "unsupported",
+      message: "Source Inbox accepts text/plain and text/markdown entries"
+    });
+  }
+
+  if (body.trim().length === 0) {
+    issues.push({
+      field: "body",
+      code: "required",
+      message: "Source Inbox entry body is required"
+    });
+  }
+
+  if (body.length > MAX_SOURCE_INBOX_CHARACTERS) {
+    issues.push({
+      field: "body",
+      code: "too_large",
+      message: `Source Inbox entry body must be ${MAX_SOURCE_INBOX_CHARACTERS} characters or fewer`
+    });
+  }
+
+  if (issues.length > 0) {
+    throw new SourceInboxValidationError(issues);
+  }
+
+  return {
+    id,
+    studyContextId: input.studyContextId,
+    contentType: contentType as SourceInboxContentType,
+    title,
+    body,
+    bodyHash: hashPayload(`${contentType}\0${body}`),
+    characterCount: body.length,
+    createdAt: new Date().toISOString()
+  };
+}
+
+function mapSourceInboxEntryRow(row: SqliteSourceInboxEntryRow): SourceInboxEntry {
+  return {
+    id: row.id,
+    studyContextId: row.study_context_id,
+    contentType: row.content_type,
+    title: row.title ?? undefined,
+    body: row.body,
+    bodyHash: row.body_hash,
+    characterCount: row.character_count,
+    createdAt: row.created_at
   };
 }

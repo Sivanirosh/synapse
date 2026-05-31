@@ -10,6 +10,7 @@ Start with:
 - `docs/adr/` for accepted architecture decisions.
 - `docs/persistence.md` for the local SQLite and Learning evidence log contract.
 - `docs/study-context.md` for Study Context identity, mode, and Study language.
+- `docs/source-inbox.md` for accepted source entry types, limits, and errors.
 - `roadmap/00-matrix.md` for implementation order.
 - `AGENTS.md` for agent workflow conventions.
 
