@@ -23,12 +23,17 @@ adapter:
 - `submitMemoryOutcome(input)` accepts `Again`, `Hard`, `Good`, or `Easy`,
   records `MemoryOutcomeRecorded` evidence, creates a Scheduler Review event,
   and persists the next Scheduler state.
+- `submitCalibrationOutcome(input)` accepts `Bad prompt`, `Outside scope`,
+  `Wrong expected answer`, `Not what I meant`, or `Useful, but different`,
+  records `CalibrationOutcomeRecorded` evidence, and leaves Scheduler state
+  unchanged.
 
 Thin server route wrappers are available:
 
 - `startReviewSessionRoute(request)`
 - `getActivePromptContextRoute(request)`
 - `submitMemoryOutcomeRoute(request)`
+- `submitCalibrationOutcomeRoute(request)`
 
 ## Active Prompt Context
 
@@ -56,8 +61,24 @@ that context.
 5. The adapter persists the new state and `MemoryOutcomeRecorded` evidence in
    one transaction.
 
-Calibration outcomes, duplicate-submit policy, and AI-rendered prompts are
-owned by later slices.
+## Calibration Outcome Flow
+
+Calibration outcomes are prompt-quality or scope-correction signals. They do
+not represent memory strength.
+
+1. `submitCalibrationOutcome` checks the active session and Prompt Instance.
+2. It records `CalibrationOutcomeRecorded` evidence with the prompt scope
+   anchor.
+3. It marks the session completed.
+4. It does not call Scheduler and does not update `facet_scheduler_state`.
+
+## Duplicate Outcomes
+
+The first Memory or Calibration outcome completes the Review session. Any later
+outcome submission for the same session is rejected with
+`code: "duplicate_outcome"`.
+
+AI-rendered prompts are owned by later slices.
 
 Covered by:
 

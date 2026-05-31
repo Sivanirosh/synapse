@@ -4,11 +4,13 @@ import {
   createInitialSchedulerState,
   createReviewEvent,
   isDue,
+  isCalibrationOutcome,
   renderDeterministicPromptInstance,
   schedule
 } from "@synapse/domain";
 import type {
   ActivePromptContext,
+  CalibrationOutcomeResult,
   JsonObject,
   JsonValue,
   AddSourceInboxEntryInput,
@@ -30,6 +32,7 @@ import type {
   RetrievalFacetCandidate,
   ReviewSession,
   ReviewSessionStartResult,
+  SubmitCalibrationOutcomeInput,
   StartReviewSessionInput,
   SubmitMemoryOutcomeInput,
   SourceChunk,
@@ -180,6 +183,7 @@ export type ReviewOrchestratorStore = {
   readonly currentPrompt: (sessionId: string) => PromptInstance | undefined;
   readonly getActivePromptContext: (sessionId: string) => ActivePromptContext;
   readonly submitMemoryOutcome: (input: SubmitMemoryOutcomeInput) => MemoryOutcomeResult;
+  readonly submitCalibrationOutcome: (input: SubmitCalibrationOutcomeInput) => CalibrationOutcomeResult;
 };
 
 export type SynapsePersistenceStore = LearningEvidenceStore &
@@ -1129,6 +1133,16 @@ class SqliteLearningEvidenceStore implements SynapsePersistenceStore {
     const promptInstance = session ? this.getPromptInstance(session.promptInstanceId) : undefined;
     const facet = session ? this.getRetrievalFacet(session.retrievalFacetId) : undefined;
 
+    if (session && session.status !== "active") {
+      throw new ReviewSessionError([
+        {
+          field: "sessionId",
+          code: "duplicate_outcome",
+          message: "Review session already has a recorded outcome"
+        }
+      ]);
+    }
+
     if (!session || session.status !== "active" || !promptInstance || !facet) {
       throw new ReviewSessionError([
         {
@@ -1200,6 +1214,95 @@ class SqliteLearningEvidenceStore implements SynapsePersistenceStore {
       reviewEvent,
       previousSchedulerState: facet.schedulerState,
       nextSchedulerState
+    };
+  }
+
+  submitCalibrationOutcome(input: SubmitCalibrationOutcomeInput): CalibrationOutcomeResult {
+    const session = this.getReviewSession(input.sessionId);
+    const promptInstance = session ? this.getPromptInstance(session.promptInstanceId) : undefined;
+    const facet = session ? this.getRetrievalFacet(session.retrievalFacetId) : undefined;
+    const recordedAt = normalizeReviewDate(input.recordedAt, "recordedAt");
+
+    if (session && session.status !== "active") {
+      throw new ReviewSessionError([
+        {
+          field: "sessionId",
+          code: "duplicate_outcome",
+          message: "Review session already has a recorded outcome"
+        }
+      ]);
+    }
+
+    if (!session || session.status !== "active" || !promptInstance || !facet) {
+      throw new ReviewSessionError([
+        {
+          field: "sessionId",
+          code: "stale_or_missing",
+          message: "Review session is not active"
+        }
+      ]);
+    }
+
+    if (input.promptInstanceId !== session.promptInstanceId) {
+      throw new ReviewSessionError([
+        {
+          field: "promptInstanceId",
+          code: "mismatch",
+          message: "Calibration outcome Prompt Instance does not match the active session prompt"
+        }
+      ]);
+    }
+
+    if (!isCalibrationOutcome(input.outcome)) {
+      throw new ReviewSessionError([
+        {
+          field: "outcome",
+          code: "unsupported",
+          message: "Unsupported Calibration outcome"
+        }
+      ]);
+    }
+
+    const completedSession: ReviewSession = {
+      ...session,
+      status: "completed",
+      completedAt: recordedAt
+    };
+
+    this.database.exec("BEGIN IMMEDIATE");
+
+    try {
+      this.database
+        .prepare("UPDATE review_sessions SET status = 'completed', completed_at = ? WHERE id = ?")
+        .run(recordedAt, completedSession.id);
+      this.appendLearningEvent({
+        type: "CalibrationOutcomeRecorded",
+        category: "calibration",
+        aggregateId: promptInstance.id,
+        studyContextId: promptInstance.studyContextId,
+        payload: {
+          reviewSessionId: completedSession.id,
+          promptInstanceId: promptInstance.id,
+          retrievalFacetId: facet.id,
+          outcome: input.outcome,
+          reason: input.reason ?? null,
+          schedulerStateUnchanged: true,
+          scopeAnchor: promptInstance.scopeAnchor as unknown as JsonObject
+        },
+        occurredAt: recordedAt
+      });
+      this.database.exec("COMMIT");
+    } catch (error) {
+      this.database.exec("ROLLBACK");
+      throw error;
+    }
+
+    return {
+      session: completedSession,
+      promptInstance,
+      calibrationOutcome: input.outcome,
+      reason: input.reason,
+      schedulerState: facet.schedulerState
     };
   }
 

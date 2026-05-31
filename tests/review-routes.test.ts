@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { createInMemoryLearningEvidenceStore } from "@synapse/adapters";
-import { getActivePromptContextRoute, startReviewSessionRoute, submitMemoryOutcomeRoute } from "@synapse/server";
+import {
+  getActivePromptContextRoute,
+  startReviewSessionRoute,
+  submitCalibrationOutcomeRoute,
+  submitMemoryOutcomeRoute
+} from "@synapse/server";
 
 const ratifiedAt = "2026-01-02T08:30:00.000Z";
 
@@ -73,6 +78,50 @@ describe("Review Orchestrator route contracts", () => {
     expect(submitted.body.result.nextSchedulerState).toMatchObject({
       reps: 1,
       rating: "Good"
+    });
+  });
+
+  it("wraps Calibration outcome submission and duplicate rejection", () => {
+    const { store, context } = createStoreWithDueFacet();
+    const started = startReviewSessionRoute({
+      store,
+      studyContextId: context.id,
+      body: { now: ratifiedAt }
+    });
+    const sessionId = started.body.session.id;
+    const promptInstanceId = started.body.promptInstance.id;
+
+    const calibration = submitCalibrationOutcomeRoute({
+      store,
+      sessionId,
+      body: {
+        promptInstanceId,
+        outcome: "Wrong expected answer",
+        recordedAt: "2026-01-02T08:31:00.000Z"
+      }
+    });
+
+    expect(calibration.status).toBe(200);
+    expect(calibration.body.result.calibrationOutcome).toBe("Wrong expected answer");
+
+    expect(
+      submitMemoryOutcomeRoute({
+        store,
+        sessionId,
+        body: {
+          promptInstanceId,
+          rating: "Good",
+          reviewedAt: "2026-01-02T08:32:00.000Z"
+        }
+      })
+    ).toMatchObject({
+      status: 409,
+      body: {
+        error: {
+          code: "review_session_failed",
+          issues: [expect.objectContaining({ code: "duplicate_outcome" })]
+        }
+      }
     });
   });
 });

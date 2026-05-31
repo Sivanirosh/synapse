@@ -15,6 +15,13 @@ const FSRS_PARAMETERS = generatorParameters({
 });
 const FSRS_SCHEDULER = fsrs(FSRS_PARAMETERS);
 const MEMORY_RATINGS = ["Again", "Hard", "Good", "Easy"] as const;
+const CALIBRATION_OUTCOMES = [
+  "Bad prompt",
+  "Outside scope",
+  "Wrong expected answer",
+  "Not what I meant",
+  "Useful, but different"
+] as const;
 const REVIEW_EVENT_KEYS = new Set([
   "retrievalFacetId",
   "previousState",
@@ -312,6 +319,24 @@ export type MemoryOutcomeResult = {
 };
 
 export type MemoryRating = (typeof MEMORY_RATINGS)[number];
+export type CalibrationOutcome = (typeof CALIBRATION_OUTCOMES)[number];
+
+export type SubmitCalibrationOutcomeInput = {
+  readonly sessionId: string;
+  readonly promptInstanceId: string;
+  readonly outcome: CalibrationOutcome;
+  readonly recordedAt: string;
+  readonly reason?: string;
+};
+
+export type CalibrationOutcomeResult = {
+  readonly session: ReviewSession;
+  readonly promptInstance: PromptInstance;
+  readonly calibrationOutcome: CalibrationOutcome;
+  readonly reason?: string;
+  readonly schedulerState: SchedulerState;
+};
+
 export type SchedulerCardState = "New" | "Learning" | "Review" | "Relearning";
 
 export type SchedulerState = {
@@ -561,6 +586,10 @@ function isSchedulerState(value: unknown): value is SchedulerState {
 
 function isMemoryRating(value: unknown): value is MemoryRating {
   return typeof value === "string" && (MEMORY_RATINGS as readonly string[]).includes(value);
+}
+
+export function isCalibrationOutcome(value: unknown): value is CalibrationOutcome {
+  return typeof value === "string" && (CALIBRATION_OUTCOMES as readonly string[]).includes(value);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

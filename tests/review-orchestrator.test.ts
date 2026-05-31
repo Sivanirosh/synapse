@@ -119,6 +119,66 @@ describe("Review Orchestrator memory branch", () => {
     ]);
   });
 
+  it.each(["Bad prompt", "Outside scope", "Wrong expected answer", "Not what I meant", "Useful, but different"] as const)(
+    "records Calibration outcome '%s' without changing Scheduler state",
+    (outcome) => {
+      const { store, context } = createDueFacet();
+      const started = store.startReviewSession({
+        studyContextId: context.id,
+        now: ratifiedAt
+      });
+      const beforeState = store.listScheduledRetrievalFacets(context.id)[0]!.schedulerState;
+
+      const result = store.submitCalibrationOutcome({
+        sessionId: started.session.id,
+        promptInstanceId: started.promptInstance.id,
+        outcome,
+        reason: "Prompt did not test the intended target.",
+        recordedAt: reviewedAt
+      });
+
+      expect(result.session).toMatchObject({
+        id: started.session.id,
+        status: "completed",
+        completedAt: reviewedAt
+      });
+      expect(result.calibrationOutcome).toBe(outcome);
+      expect(store.listScheduledRetrievalFacets(context.id)[0]!.schedulerState).toEqual(beforeState);
+      expect(store.readLearningEvents().map((event) => event.type)).toEqual([
+        "ConceptCreated",
+        "RetrievalFacetProposed",
+        "RetrievalFacetRatified",
+        "PromptInstanceRendered",
+        "CalibrationOutcomeRecorded"
+      ]);
+    }
+  );
+
+  it("rejects duplicate outcome submission for the same Prompt Instance", () => {
+    const { store, context } = createDueFacet();
+    const started = store.startReviewSession({
+      studyContextId: context.id,
+      now: ratifiedAt
+    });
+
+    store.submitCalibrationOutcome({
+      sessionId: started.session.id,
+      promptInstanceId: started.promptInstance.id,
+      outcome: "Wrong expected answer",
+      recordedAt: reviewedAt
+    });
+
+    expect(() =>
+      store.submitMemoryOutcome({
+        sessionId: started.session.id,
+        promptInstanceId: started.promptInstance.id,
+        rating: "Good",
+        reviewedAt: "2026-01-02T08:32:00.000Z"
+      })
+    ).toThrow(ReviewSessionError);
+    expect(store.readLearningEvents().filter((event) => event.type.endsWith("OutcomeRecorded"))).toHaveLength(1);
+  });
+
   it("rejects starting a session when no Retrieval Facets are due", () => {
     const { store, context } = createDueFacet();
 

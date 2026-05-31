@@ -125,6 +125,38 @@ export function submitMemoryOutcomeRoute(request: SubmitMemoryOutcomeRouteReques
   }
 }
 
+export type SubmitCalibrationOutcomeRouteRequest = {
+  readonly store: Pick<SynapsePersistenceStore, "submitCalibrationOutcome">;
+  readonly sessionId: string;
+  readonly body: {
+    readonly promptInstanceId: string;
+    readonly outcome: "Bad prompt" | "Outside scope" | "Wrong expected answer" | "Not what I meant" | "Useful, but different";
+    readonly recordedAt?: string;
+    readonly reason?: string;
+  };
+};
+
+export function submitCalibrationOutcomeRoute(request: SubmitCalibrationOutcomeRouteRequest) {
+  try {
+    const result = request.store.submitCalibrationOutcome({
+      sessionId: request.sessionId,
+      promptInstanceId: request.body.promptInstanceId,
+      outcome: request.body.outcome,
+      recordedAt: request.body.recordedAt ?? new Date().toISOString(),
+      reason: request.body.reason
+    });
+
+    return {
+      status: 200,
+      body: {
+        result
+      }
+    };
+  } catch (error) {
+    return reviewSessionErrorResponse(error);
+  }
+}
+
 function reviewSessionErrorResponse(error: unknown): never | {
   readonly status: 409;
   readonly body: {
