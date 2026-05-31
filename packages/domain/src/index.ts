@@ -87,3 +87,46 @@ export type SourceInboxEntry = {
   readonly characterCount: number;
   readonly createdAt: string;
 };
+
+export type NormalizeSourceInboxEntryInput = {
+  readonly sourceInboxEntryId: string;
+  readonly maxChunkCharacters?: number;
+};
+
+export type NormalizedSourceRecord = {
+  readonly id: string;
+  readonly sourceInboxEntryId: string;
+  readonly studyContextId: string;
+  readonly contentType: SourceInboxContentType;
+  readonly title?: string;
+  readonly fingerprint: string;
+  readonly normalizedText: string;
+  readonly characterCount: number;
+  readonly createdAt: string;
+};
+
+export type SourceChunk = {
+  readonly id: string;
+  readonly sourceId: string;
+  readonly sequence: number;
+  readonly headingPath: readonly string[];
+  readonly text: string;
+  readonly fingerprint: string;
+  readonly startOffset?: number;
+  readonly endOffset?: number;
+  readonly createdAt: string;
+};
+
+export type SourceIngestError = {
+  readonly id: string;
+  readonly sourceInboxEntryId: string;
+  readonly code: string;
+  readonly message: string;
+  readonly createdAt: string;
+};
+
+export type SourceNormalizationResult = {
+  readonly source?: NormalizedSourceRecord;
+  readonly chunks: readonly SourceChunk[];
+  readonly errors: readonly SourceIngestError[];
+};

@@ -7,9 +7,14 @@ import type {
   CreateStudyContextInput,
   LearningEventInput,
   LearningEvidenceProjection,
+  NormalizeSourceInboxEntryInput,
+  NormalizedSourceRecord,
   ProjectionCheckpoint,
+  SourceChunk,
   SourceInboxEntry,
   SourceInboxContentType,
+  SourceIngestError,
+  SourceNormalizationResult,
   StudyContext,
   StudyContextMode,
   StoredLearningEvent
@@ -29,6 +34,7 @@ const STUDY_CONTEXT_MODES = new Set(["personal", "course-exam"]);
 const STUDY_LANGUAGE_PATTERN = /^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/;
 const SOURCE_INBOX_CONTENT_TYPES = new Set(["text/plain", "text/markdown"]);
 const MAX_SOURCE_INBOX_CHARACTERS = 200_000;
+const DEFAULT_MAX_CHUNK_CHARACTERS = 4_000;
 
 export const adaptersPackage = {
   name: "@synapse/adapters",
@@ -94,6 +100,10 @@ export type StudyContextStore = {
 export type SourceInboxStore = {
   readonly addSourceInboxEntry: (input: AddSourceInboxEntryInput) => SourceInboxEntry;
   readonly listSourceInboxEntries: (studyContextId: string) => SourceInboxEntry[];
+  readonly normalizeSourceInboxEntry: (input: NormalizeSourceInboxEntryInput) => SourceNormalizationResult;
+  readonly listNormalizedSources: (studyContextId: string) => NormalizedSourceRecord[];
+  readonly listSourceChunks: (sourceId: string) => SourceChunk[];
+  readonly listSourceIngestErrors: (sourceInboxEntryId: string) => SourceIngestError[];
 };
 
 export type SynapsePersistenceStore = LearningEvidenceStore & StudyContextStore & SourceInboxStore;
@@ -358,6 +368,258 @@ class SqliteLearningEvidenceStore implements SynapsePersistenceStore {
 
     return rows.map(mapSourceInboxEntryRow);
   }
+
+  normalizeSourceInboxEntry(input: NormalizeSourceInboxEntryInput): SourceNormalizationResult {
+    const existingSource = this.getNormalizedSourceByInboxEntry(input.sourceInboxEntryId);
+
+    if (existingSource) {
+      return {
+        source: existingSource,
+        chunks: this.listSourceChunks(existingSource.id),
+        errors: this.listSourceIngestErrors(input.sourceInboxEntryId)
+      };
+    }
+
+    const existingErrors = this.listSourceIngestErrors(input.sourceInboxEntryId);
+
+    if (existingErrors.length > 0) {
+      return {
+        chunks: [],
+        errors: existingErrors
+      };
+    }
+
+    const entry = this.getSourceInboxEntry(input.sourceInboxEntryId);
+
+    if (!entry) {
+      const error = this.insertSourceIngestError({
+        sourceInboxEntryId: input.sourceInboxEntryId,
+        code: "source_inbox_entry_not_found",
+        message: "Source Inbox entry does not exist"
+      });
+      return {
+        chunks: [],
+        errors: [error]
+      };
+    }
+
+    const maxChunkCharacters = input.maxChunkCharacters ?? DEFAULT_MAX_CHUNK_CHARACTERS;
+    const normalizedText = normalizeSourceText(entry.body);
+    const chunkDrafts = chunkSourceText({
+      text: normalizedText,
+      contentType: entry.contentType,
+      maxChunkCharacters
+    });
+
+    if (chunkDrafts.errors.length > 0) {
+      const errors = chunkDrafts.errors.map((error) =>
+        this.insertSourceIngestError({
+          sourceInboxEntryId: input.sourceInboxEntryId,
+          code: error.code,
+          message: error.message
+        })
+      );
+
+      return {
+        chunks: [],
+        errors
+      };
+    }
+
+    const now = new Date().toISOString();
+    const source: NormalizedSourceRecord = {
+      id: randomUUID(),
+      sourceInboxEntryId: entry.id,
+      studyContextId: entry.studyContextId,
+      contentType: entry.contentType,
+      title: entry.title,
+      fingerprint: hashPayload(`${entry.contentType}\0${normalizedText}`),
+      normalizedText,
+      characterCount: normalizedText.length,
+      createdAt: now
+    };
+    const chunks = chunkDrafts.chunks.map((chunk, index): SourceChunk => {
+      const sequence = index + 1;
+      return {
+        id: randomUUID(),
+        sourceId: source.id,
+        sequence,
+        headingPath: chunk.headingPath,
+        text: chunk.text,
+        fingerprint: hashPayload(`${source.fingerprint}\0${sequence}\0${chunk.text}`),
+        startOffset: chunk.startOffset,
+        endOffset: chunk.endOffset,
+        createdAt: now
+      };
+    });
+
+    this.database.exec("BEGIN IMMEDIATE");
+
+    try {
+      this.database
+        .prepare(
+          `INSERT INTO normalized_sources (
+            id,
+            source_inbox_entry_id,
+            study_context_id,
+            content_type,
+            title,
+            fingerprint,
+            normalized_text,
+            character_count,
+            created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          source.id,
+          source.sourceInboxEntryId,
+          source.studyContextId,
+          source.contentType,
+          source.title ?? null,
+          source.fingerprint,
+          source.normalizedText,
+          source.characterCount,
+          source.createdAt
+        );
+
+      for (const chunk of chunks) {
+        this.insertSourceChunk(chunk);
+      }
+
+      this.database.exec("COMMIT");
+    } catch (error) {
+      this.database.exec("ROLLBACK");
+      throw error;
+    }
+
+    return {
+      source,
+      chunks,
+      errors: []
+    };
+  }
+
+  listNormalizedSources(studyContextId: string): NormalizedSourceRecord[] {
+    const rows = this.database
+      .prepare(
+        `SELECT id, source_inbox_entry_id, study_context_id, content_type, title, fingerprint,
+          normalized_text, character_count, created_at
+        FROM normalized_sources
+        WHERE study_context_id = ?
+        ORDER BY sequence ASC`
+      )
+      .all(studyContextId) as SqliteNormalizedSourceRow[];
+
+    return rows.map(mapNormalizedSourceRow);
+  }
+
+  listSourceChunks(sourceId: string): SourceChunk[] {
+    const rows = this.database
+      .prepare(
+        `SELECT id, source_id, chunk_sequence, heading_path_json, text, fingerprint,
+          start_offset, end_offset, created_at
+        FROM source_chunks
+        WHERE source_id = ?
+        ORDER BY chunk_sequence ASC`
+      )
+      .all(sourceId) as SqliteSourceChunkRow[];
+
+    return rows.map(mapSourceChunkRow);
+  }
+
+  listSourceIngestErrors(sourceInboxEntryId: string): SourceIngestError[] {
+    const rows = this.database
+      .prepare(
+        `SELECT id, source_inbox_entry_id, code, message, created_at
+        FROM source_ingest_errors
+        WHERE source_inbox_entry_id = ?
+        ORDER BY sequence ASC`
+      )
+      .all(sourceInboxEntryId) as SqliteSourceIngestErrorRow[];
+
+    return rows.map(mapSourceIngestErrorRow);
+  }
+
+  private getSourceInboxEntry(id: string): SourceInboxEntry | undefined {
+    const row = this.database
+      .prepare(
+        `SELECT id, study_context_id, content_type, title, body, body_hash, character_count, created_at
+        FROM source_inbox_items
+        WHERE id = ?`
+      )
+      .get(id) as SqliteSourceInboxEntryRow | undefined;
+
+    return row ? mapSourceInboxEntryRow(row) : undefined;
+  }
+
+  private getNormalizedSourceByInboxEntry(sourceInboxEntryId: string): NormalizedSourceRecord | undefined {
+    const row = this.database
+      .prepare(
+        `SELECT id, source_inbox_entry_id, study_context_id, content_type, title, fingerprint,
+          normalized_text, character_count, created_at
+        FROM normalized_sources
+        WHERE source_inbox_entry_id = ?`
+      )
+      .get(sourceInboxEntryId) as SqliteNormalizedSourceRow | undefined;
+
+    return row ? mapNormalizedSourceRow(row) : undefined;
+  }
+
+  private insertSourceChunk(chunk: SourceChunk) {
+    this.database
+      .prepare(
+        `INSERT INTO source_chunks (
+          id,
+          source_id,
+          chunk_sequence,
+          heading_path_json,
+          text,
+          fingerprint,
+          start_offset,
+          end_offset,
+          created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        chunk.id,
+        chunk.sourceId,
+        chunk.sequence,
+        stableStringify(chunk.headingPath),
+        chunk.text,
+        chunk.fingerprint,
+        chunk.startOffset ?? null,
+        chunk.endOffset ?? null,
+        chunk.createdAt
+      );
+  }
+
+  private insertSourceIngestError(input: {
+    readonly sourceInboxEntryId: string;
+    readonly code: string;
+    readonly message: string;
+  }): SourceIngestError {
+    const error: SourceIngestError = {
+      id: randomUUID(),
+      sourceInboxEntryId: input.sourceInboxEntryId,
+      code: input.code,
+      message: input.message,
+      createdAt: new Date().toISOString()
+    };
+
+    this.database
+      .prepare(
+        `INSERT INTO source_ingest_errors (
+          id,
+          source_inbox_entry_id,
+          code,
+          message,
+          created_at
+        ) VALUES (?, ?, ?, ?, ?)`
+      )
+      .run(error.id, error.sourceInboxEntryId, error.code, error.message, error.createdAt);
+
+    return error;
+  }
 }
 
 type NormalizedLearningEvent = Required<Pick<LearningEventInput, "id" | "occurredAt">> &
@@ -404,6 +666,38 @@ type SqliteSourceInboxEntryRow = {
   readonly body: string;
   readonly body_hash: string;
   readonly character_count: number;
+  readonly created_at: string;
+};
+
+type SqliteNormalizedSourceRow = {
+  readonly id: string;
+  readonly source_inbox_entry_id: string;
+  readonly study_context_id: string;
+  readonly content_type: SourceInboxContentType;
+  readonly title: string | null;
+  readonly fingerprint: string;
+  readonly normalized_text: string;
+  readonly character_count: number;
+  readonly created_at: string;
+};
+
+type SqliteSourceChunkRow = {
+  readonly id: string;
+  readonly source_id: string;
+  readonly chunk_sequence: number;
+  readonly heading_path_json: string;
+  readonly text: string;
+  readonly fingerprint: string;
+  readonly start_offset: number | null;
+  readonly end_offset: number | null;
+  readonly created_at: string;
+};
+
+type SqliteSourceIngestErrorRow = {
+  readonly id: string;
+  readonly source_inbox_entry_id: string;
+  readonly code: string;
+  readonly message: string;
   readonly created_at: string;
 };
 
@@ -470,6 +764,45 @@ function applyMigrations(database: DatabaseSync) {
 
     INSERT OR IGNORE INTO schema_migrations (version, applied_at)
     VALUES (4, datetime('now'));
+
+    CREATE TABLE IF NOT EXISTS normalized_sources (
+      sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+      id TEXT NOT NULL UNIQUE,
+      source_inbox_entry_id TEXT NOT NULL UNIQUE REFERENCES source_inbox_items(id) ON DELETE CASCADE,
+      study_context_id TEXT NOT NULL REFERENCES study_contexts(id) ON DELETE CASCADE,
+      content_type TEXT NOT NULL,
+      title TEXT,
+      fingerprint TEXT NOT NULL,
+      normalized_text TEXT NOT NULL,
+      character_count INTEGER NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS source_chunks (
+      sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+      id TEXT NOT NULL UNIQUE,
+      source_id TEXT NOT NULL REFERENCES normalized_sources(id) ON DELETE CASCADE,
+      chunk_sequence INTEGER NOT NULL,
+      heading_path_json TEXT NOT NULL,
+      text TEXT NOT NULL,
+      fingerprint TEXT NOT NULL,
+      start_offset INTEGER,
+      end_offset INTEGER,
+      created_at TEXT NOT NULL,
+      UNIQUE(source_id, chunk_sequence)
+    );
+
+    CREATE TABLE IF NOT EXISTS source_ingest_errors (
+      sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+      id TEXT NOT NULL UNIQUE,
+      source_inbox_entry_id TEXT NOT NULL,
+      code TEXT NOT NULL,
+      message TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
+    INSERT OR IGNORE INTO schema_migrations (version, applied_at)
+    VALUES (5, datetime('now'));
   `);
 }
 
@@ -707,4 +1040,167 @@ function mapSourceInboxEntryRow(row: SqliteSourceInboxEntryRow): SourceInboxEntr
     characterCount: row.character_count,
     createdAt: row.created_at
   };
+}
+
+function mapNormalizedSourceRow(row: SqliteNormalizedSourceRow): NormalizedSourceRecord {
+  return {
+    id: row.id,
+    sourceInboxEntryId: row.source_inbox_entry_id,
+    studyContextId: row.study_context_id,
+    contentType: row.content_type,
+    title: row.title ?? undefined,
+    fingerprint: row.fingerprint,
+    normalizedText: row.normalized_text,
+    characterCount: row.character_count,
+    createdAt: row.created_at
+  };
+}
+
+function mapSourceChunkRow(row: SqliteSourceChunkRow): SourceChunk {
+  return {
+    id: row.id,
+    sourceId: row.source_id,
+    sequence: row.chunk_sequence,
+    headingPath: JSON.parse(row.heading_path_json) as readonly string[],
+    text: row.text,
+    fingerprint: row.fingerprint,
+    startOffset: row.start_offset ?? undefined,
+    endOffset: row.end_offset ?? undefined,
+    createdAt: row.created_at
+  };
+}
+
+function mapSourceIngestErrorRow(row: SqliteSourceIngestErrorRow): SourceIngestError {
+  return {
+    id: row.id,
+    sourceInboxEntryId: row.source_inbox_entry_id,
+    code: row.code,
+    message: row.message,
+    createdAt: row.created_at
+  };
+}
+
+type ChunkDraft = {
+  readonly headingPath: readonly string[];
+  readonly text: string;
+  readonly startOffset?: number;
+  readonly endOffset?: number;
+};
+
+function normalizeSourceText(text: string): string {
+  return text.replace(/\r\n?/g, "\n").trim();
+}
+
+function chunkSourceText(input: {
+  readonly text: string;
+  readonly contentType: SourceInboxContentType;
+  readonly maxChunkCharacters: number;
+}): { readonly chunks: readonly ChunkDraft[]; readonly errors: readonly { code: string; message: string }[] } {
+  const chunks = input.contentType === "text/markdown" ? chunkMarkdown(input.text) : chunkParagraphs(input.text, []);
+  const oversized = chunks.find((chunk) => chunk.text.length > input.maxChunkCharacters);
+
+  if (oversized) {
+    return {
+      chunks: [],
+      errors: [
+        {
+          code: "chunk_too_large",
+          message: `Source chunk exceeds ${input.maxChunkCharacters} characters`
+        }
+      ]
+    };
+  }
+
+  return {
+    chunks,
+    errors: []
+  };
+}
+
+function chunkParagraphs(text: string, headingPath: readonly string[]): ChunkDraft[] {
+  return collectParagraphChunks(
+    text.split("\n").map((content, index, lines) => {
+      const startOffset = lines.slice(0, index).join("\n").length + (index === 0 ? 0 : 1);
+      return {
+        content,
+        startOffset,
+        endOffset: startOffset + content.length
+      };
+    }),
+    headingPath
+  );
+}
+
+function chunkMarkdown(text: string): ChunkDraft[] {
+  const lines = text.split("\n");
+  const lineRecords = lines.map((content, index) => {
+    const startOffset = lines.slice(0, index).join("\n").length + (index === 0 ? 0 : 1);
+    return {
+      content,
+      startOffset,
+      endOffset: startOffset + content.length
+    };
+  });
+  const chunks: ChunkDraft[] = [];
+  const headingStack: { level: number; title: string }[] = [];
+  let paragraphLines: typeof lineRecords = [];
+
+  const flushParagraph = () => {
+    chunks.push(...collectParagraphChunks(paragraphLines, headingStack.map((heading) => heading.title)));
+    paragraphLines = [];
+  };
+
+  for (const line of lineRecords) {
+    const heading = line.content.match(/^(#{1,6})\s+(.+?)\s*#*$/);
+
+    if (heading) {
+      flushParagraph();
+      const level = heading[1].length;
+      const title = heading[2].trim();
+      while (headingStack.at(-1) && headingStack.at(-1)!.level >= level) {
+        headingStack.pop();
+      }
+      headingStack.push({ level, title });
+      continue;
+    }
+
+    paragraphLines.push(line);
+  }
+
+  flushParagraph();
+  return chunks;
+}
+
+function collectParagraphChunks(
+  lines: readonly { readonly content: string; readonly startOffset: number; readonly endOffset: number }[],
+  headingPath: readonly string[]
+): ChunkDraft[] {
+  const chunks: ChunkDraft[] = [];
+  let current: typeof lines = [];
+
+  const flush = () => {
+    const nonBlank = current.filter((line) => line.content.trim().length > 0);
+
+    if (nonBlank.length > 0) {
+      chunks.push({
+        headingPath,
+        text: nonBlank.map((line) => line.content.trim()).join("\n"),
+        startOffset: nonBlank[0].startOffset,
+        endOffset: nonBlank.at(-1)!.endOffset
+      });
+    }
+
+    current = [];
+  };
+
+  for (const line of lines) {
+    if (line.content.trim().length === 0) {
+      flush();
+    } else {
+      current = [...current, line];
+    }
+  }
+
+  flush();
+  return chunks;
 }
