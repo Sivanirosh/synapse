@@ -11,7 +11,8 @@
   },
   "dependencies": {
     "@synapse/adapters": "workspace:*",
-    "@synapse/contracts": "workspace:*"
+    "@synapse/contracts": "workspace:*",
+    "@synapse/domain": "workspace:*"
   },
   "devDependencies": {
     "typescript": "^5.8.3"

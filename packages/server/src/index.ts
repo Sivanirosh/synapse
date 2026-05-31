@@ -1,4 +1,4 @@
-import type { HealthStatus } from "@synapse/contracts";
+import type { ChatTurnEvent, ChatTurnResponse, ContractJsonObject, HealthStatus } from "@synapse/contracts";
 import {
   FlashcardRatificationError,
   LearningCopilotProposalError,
@@ -8,7 +8,9 @@ import {
   proposeLearningCopilotFromSource,
   type SynapsePersistenceStore
 } from "@synapse/adapters";
+import type { AgentRuntime, AgentRuntimeEvent } from "@synapse/domain/agent-runtime";
 import type { ModelGateway } from "@synapse/domain/model-gateway";
+import type { ToolExecutionResult, ToolRegistry } from "@synapse/domain/tool-registry";
 
 export const serverPackage = {
   name: "@synapse/server",
@@ -19,6 +21,152 @@ export function createHealthStatus(): HealthStatus {
   return {
     status: "ok",
     app: "synapse"
+  };
+}
+
+export type CreateChatTurnRouteRequest = {
+  readonly agentRuntime: AgentRuntime;
+  readonly toolRegistry: ToolRegistry;
+  readonly store?: Pick<SynapsePersistenceStore, "getActivePromptContext" | "appendLearningEvent">;
+  readonly modelGateway?: ModelGateway;
+  readonly studyContextId: string;
+  readonly body: {
+    readonly userTurn: string;
+    readonly mode?: "grounded" | "tutor";
+    readonly threadId?: string;
+    readonly now?: string;
+    readonly sessionId?: string;
+    readonly escalationState?: "first_scaffold" | "answer_allowed";
+    readonly model?: string;
+  };
+};
+
+export async function createChatTurnRoute(request: CreateChatTurnRouteRequest): Promise<{
+  readonly status: 200;
+  readonly body: ChatTurnResponse;
+}> {
+  if (request.body.mode === "tutor") {
+    return createChatTutorTurn(request);
+  }
+
+  const runtimeResult = await request.agentRuntime.startWorkflow({
+    workflowId: "study-context-chat",
+    studyContextId: request.studyContextId,
+    threadId: request.body.threadId,
+    userTurn: request.body.userTurn,
+    metadata: {
+      route: "chat",
+      now: request.body.now ?? null
+    }
+  });
+  const events: ChatTurnEvent[] = [];
+
+  for (const event of runtimeResult.events) {
+    if (event.type === "output") {
+      events.push({
+        kind: "grounded-response",
+        text: event.text
+      });
+    } else if (event.type === "tool-request") {
+      const result = await request.toolRegistry.execute({
+        toolName: event.toolName,
+        scope: {
+          studyContextId: request.studyContextId,
+          now: request.body.now
+        },
+        arguments: event.arguments
+      });
+
+      events.push(mapToolResult(result));
+    } else if (event.type === "approval-request") {
+      events.push(mapApprovalRequest(event));
+    }
+  }
+
+  return {
+    status: 200,
+    body: {
+      studyContextId: request.studyContextId,
+      threadId: runtimeResult.threadId,
+      checkpointId: runtimeResult.checkpointId,
+      events
+    }
+  };
+}
+
+async function createChatTutorTurn(request: CreateChatTurnRouteRequest): Promise<{
+  readonly status: 200;
+  readonly body: ChatTurnResponse;
+}> {
+  if (!request.store || !request.modelGateway || !request.body.sessionId) {
+    throw new LearningCopilotTutorError([
+      {
+        field: "mode",
+        code: "tutor_context_required",
+        message: "Chat tutor mode requires store, modelGateway, and sessionId"
+      }
+    ]);
+  }
+
+  const activePromptContext = request.store.getActivePromptContext(request.body.sessionId);
+  const result = await nextTutorTurn({
+    store: request.store,
+    modelGateway: request.modelGateway,
+    activePromptContext,
+    learnerRequest: request.body.userTurn,
+    requestedAt: request.body.now ?? new Date().toISOString(),
+    escalationState: request.body.escalationState,
+    model: request.body.model
+  });
+
+  return {
+    status: 200,
+    body: {
+      studyContextId: request.studyContextId,
+      threadId: `tutor_${result.sessionId}`,
+      checkpointId: result.promptInstanceId,
+      events: [
+        {
+          kind: "tutor-turn",
+          move: result.move,
+          message: result.message,
+          retrievalFacetId: result.retrievalFacetId,
+          promptInstanceId: result.promptInstanceId
+        }
+      ]
+    }
+  };
+}
+
+function mapToolResult(result: ToolExecutionResult): ChatTurnEvent {
+  if (result.mutationClass === "proposal") {
+    return {
+      kind: "proposal",
+      toolName: result.toolName,
+      mutationClass: "proposal",
+      result: result.result as ContractJsonObject
+    };
+  }
+
+  return {
+    kind: "tool-result",
+    toolName: result.toolName,
+    mutationClass: "read",
+    result: result.result as ContractJsonObject
+  };
+}
+
+function mapApprovalRequest(event: Extract<AgentRuntimeEvent, { readonly type: "approval-request" }>): ChatTurnEvent {
+  return {
+    kind: "approval-request",
+    approval: {
+      id: event.approval.id,
+      requiredFor: event.approval.requiredFor,
+      toolCallId: event.approval.toolCallId,
+      toolName: event.approval.toolName,
+      proposedAction: event.approval.proposedAction,
+      arguments: event.approval.arguments as ContractJsonObject
+    }
   };
 }
 

@@ -95,6 +95,9 @@ importers:
       '@synapse/contracts':
         specifier: workspace:*
         version: link:../contracts
+      '@synapse/domain':
+        specifier: workspace:*
+        version: link:../domain
     devDependencies:
       typescript:
         specifier: ^5.8.3
