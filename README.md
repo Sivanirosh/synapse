@@ -13,6 +13,7 @@ Start with:
 - `docs/source-inbox.md` for accepted source entry types, limits, and errors.
 - `docs/source-ingestion.md` for normalized source and chunk contracts.
 - `docs/provenance-ledger.md` for source classification values and defaults.
+- `docs/scheduler.md` for the FSRS ReviewEvent scheduler contract.
 - `roadmap/00-matrix.md` for implementation order.
 - `AGENTS.md` for agent workflow conventions.
 

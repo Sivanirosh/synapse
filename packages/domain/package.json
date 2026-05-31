@@ -11,5 +11,8 @@
   },
   "devDependencies": {
     "typescript": "^5.8.3"
+  },
+  "dependencies": {
+    "ts-fsrs": "5.4.1"
   }
 }
