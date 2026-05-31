@@ -23,6 +23,7 @@ Start with:
 - `docs/learning-copilot-tutor.md` for Pedagogy loop tutor turns and Efficacy evidence.
 - `docs/statistics.md` for memory-health metric definitions.
 - `docs/appearance.md` for semantic UI tokens and Appearance preference state.
+- `docs/preferences.md` for Interface locale and Study language ownership.
 - `roadmap/00-matrix.md` for implementation order.
 - `AGENTS.md` for agent workflow conventions.
 

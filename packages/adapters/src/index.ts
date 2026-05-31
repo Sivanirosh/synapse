@@ -51,7 +51,8 @@ import type {
   SourceNormalizationResult,
   StudyContext,
   StudyContextMode,
-  StoredLearningEvent
+  StoredLearningEvent,
+  UpdateStudyContextLanguageInput
 } from "@synapse/domain";
 
 const LEARNING_EVENT_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -156,6 +157,7 @@ export type StudyContextStore = {
   readonly createStudyContext: (input: CreateStudyContextInput) => StudyContext;
   readonly getStudyContext: (id: string) => StudyContext | undefined;
   readonly listStudyContexts: () => StudyContext[];
+  readonly updateStudyContextLanguage: (input: UpdateStudyContextLanguageInput) => StudyContext;
 };
 
 export type SourceInboxStore = {
@@ -423,6 +425,43 @@ class SqliteLearningEvidenceStore implements SynapsePersistenceStore {
       .all() as SqliteStudyContextRow[];
 
     return rows.map(mapStudyContextRow);
+  }
+
+  updateStudyContextLanguage(input: UpdateStudyContextLanguageInput): StudyContext {
+    const existing = this.getStudyContext(input.studyContextId);
+    const studyLanguage = typeof input.studyLanguage === "string" ? input.studyLanguage.trim() : "";
+
+    if (!existing) {
+      throw new StudyContextValidationError([
+        {
+          field: "studyContextId",
+          code: "not_found",
+          message: "Study Context does not exist"
+        }
+      ]);
+    }
+
+    if (!STUDY_LANGUAGE_PATTERN.test(studyLanguage)) {
+      throw new StudyContextValidationError([
+        {
+          field: "studyLanguage",
+          code: "invalid",
+          message: "Study language must be a BCP 47-style language tag"
+        }
+      ]);
+    }
+
+    const updated: StudyContext = {
+      ...existing,
+      studyLanguage,
+      updatedAt: new Date().toISOString()
+    };
+
+    this.database
+      .prepare("UPDATE study_contexts SET study_language = ?, updated_at = ? WHERE id = ?")
+      .run(updated.studyLanguage, updated.updatedAt, updated.id);
+
+    return updated;
   }
 
   addSourceInboxEntry(input: AddSourceInboxEntryInput): SourceInboxEntry {

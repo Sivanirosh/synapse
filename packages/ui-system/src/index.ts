@@ -42,7 +42,16 @@ export type AppearancePreferenceStorage = {
   readonly setItem: (key: string, value: string) => void;
 };
 
+export type InterfaceLocale = "en" | "fr";
+
+export type InterfaceLocalePreference = {
+  readonly interfaceLocale: InterfaceLocale;
+};
+
+export type TranslationKey = "emptyStudyContext" | "localFirstWorkspace";
+
 const APPEARANCE_STORAGE_KEY = "synapse.appearance";
+const INTERFACE_LOCALE_STORAGE_KEY = "synapse.interfaceLocale";
 
 const tokenSets: Record<ResolvedAppearanceMode, AppearanceTokens> = {
   light: {
@@ -127,8 +136,57 @@ export function createAppearancePreferenceStore(storage: AppearancePreferenceSto
   };
 }
 
+export function createInterfaceLocalePreferenceStore(storage: AppearancePreferenceStorage) {
+  return {
+    get(): InterfaceLocalePreference {
+      const raw = storage.getItem(INTERFACE_LOCALE_STORAGE_KEY);
+
+      if (raw === "en" || raw === "fr") {
+        return { interfaceLocale: raw };
+      }
+
+      return { interfaceLocale: "en" };
+    },
+    set(preference: InterfaceLocalePreference) {
+      assertInterfaceLocale(preference.interfaceLocale);
+      storage.setItem(INTERFACE_LOCALE_STORAGE_KEY, preference.interfaceLocale);
+    }
+  };
+}
+
+export function formatInterfaceDate(value: string | Date, interfaceLocale: InterfaceLocale): string {
+  assertInterfaceLocale(interfaceLocale);
+
+  return new Intl.DateTimeFormat(interfaceLocale, {
+    dateStyle: "medium",
+    timeZone: "UTC"
+  }).format(new Date(value));
+}
+
+export function translate(key: TranslationKey, interfaceLocale: InterfaceLocale): string {
+  assertInterfaceLocale(interfaceLocale);
+  return translations[interfaceLocale][key];
+}
+
 function assertAppearanceMode(mode: string): asserts mode is AppearanceMode {
   if (mode !== "light" && mode !== "night" && mode !== "system") {
     throw new Error("Unsupported Appearance mode");
   }
 }
+
+function assertInterfaceLocale(locale: string): asserts locale is InterfaceLocale {
+  if (locale !== "en" && locale !== "fr") {
+    throw new Error("Unsupported Interface locale");
+  }
+}
+
+const translations: Record<InterfaceLocale, Record<TranslationKey, string>> = {
+  en: {
+    emptyStudyContext: "No Study Context selected.",
+    localFirstWorkspace: "Local-first learning workspace"
+  },
+  fr: {
+    emptyStudyContext: "Aucun contexte d'etude selectionne.",
+    localFirstWorkspace: "Espace d'apprentissage local"
+  }
+};

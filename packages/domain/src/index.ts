@@ -95,6 +95,11 @@ export type StudyContext = {
   readonly updatedAt: string;
 };
 
+export type UpdateStudyContextLanguageInput = {
+  readonly studyContextId: string;
+  readonly studyLanguage: string;
+};
+
 export type SourceInboxContentType = "text/plain" | "text/markdown";
 
 export type AddSourceInboxEntryInput = {

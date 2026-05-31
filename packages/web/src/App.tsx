@@ -1,10 +1,11 @@
-import { getAppearanceTokens, type AppearanceMode } from "@synapse/ui-system";
+import { getAppearanceTokens, translate, type AppearanceMode, type InterfaceLocale } from "@synapse/ui-system";
 
 export type AppProps = {
   readonly appearanceMode?: AppearanceMode;
+  readonly interfaceLocale?: InterfaceLocale;
 };
 
-export function App({ appearanceMode = "system" }: AppProps = {}) {
+export function App({ appearanceMode = "system", interfaceLocale = "en" }: AppProps = {}) {
   const appearanceTokens = getAppearanceTokens(appearanceMode);
 
   return (
@@ -20,10 +21,10 @@ export function App({ appearanceMode = "system" }: AppProps = {}) {
     >
       <section aria-labelledby="synapse-title">
         <p style={{ color: appearanceTokens.color.accent, margin: 0 }}>
-          Local-first learning workspace
+          {translate("localFirstWorkspace", interfaceLocale)}
         </p>
         <h1 id="synapse-title">Synapse</h1>
-        <p>No Study Context selected.</p>
+        <p>{translate("emptyStudyContext", interfaceLocale)}</p>
       </section>
     </main>
   );

@@ -13,6 +13,7 @@ The first public persistence methods are exported by `@synapse/adapters`:
 - `createStudyContext(input)`
 - `getStudyContext(id)`
 - `listStudyContexts()`
+- `updateStudyContextLanguage(input)`
 
 ## Mode
 
@@ -34,6 +35,9 @@ chrome preference data.
 The first validator accepts BCP 47-style language tags such as `en`, `fr`, or
 `de-CH`.
 
+Changing Interface locale does not mutate `studyLanguage`. Changing
+`studyLanguage` does not mutate Interface locale.
+
 ## Validation
 
 Invalid creation requests raise `StudyContextValidationError` with structured
@@ -50,4 +54,5 @@ The Study Context persistence path is covered by:
 
 ```bash
 pnpm test -- tests/study-context-store.test.ts
+pnpm test -- tests/locale-study-language.test.ts
 ```
