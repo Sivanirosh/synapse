@@ -71,7 +71,25 @@ export type InsightsView = {
     readonly reviewVolume: number;
     readonly observedRetention: { readonly rate: number; readonly remembered: number; readonly total: number };
     readonly calibrationRate: { readonly rate: number; readonly calibrationOutcomes: number; readonly totalReviewOutcomes: number };
-    readonly weakRetrievalFacets: readonly { readonly retrievalFacetId: string; readonly reasons: readonly string[] }[];
+    readonly weakRetrievalFacets: readonly {
+      readonly retrievalFacetId: string;
+      readonly reasons: readonly string[];
+      readonly severityScore: number;
+      readonly conceptLabel: string;
+      readonly trend: "declining" | "stable" | "improving";
+    }[];
+    readonly memoryRatings: {
+      readonly total: number;
+      readonly again: { readonly count: number; readonly pct: number };
+      readonly hard:  { readonly count: number; readonly pct: number };
+      readonly good:  { readonly count: number; readonly pct: number };
+      readonly easy:  { readonly count: number; readonly pct: number };
+    } | null;
+    readonly signalCounts: {
+      readonly critical: number;
+      readonly declining: number;
+      readonly improving: number;
+    };
   };
   readonly openLearnerModel: {
     readonly studyContextId: string;

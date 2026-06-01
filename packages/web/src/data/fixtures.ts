@@ -1108,12 +1108,54 @@ const INSIGHTS_HISTOIRE_SUISSE = {
     observedRetention: { remembered: 41, total: 47, rate: 0.87 },
     calibrationRate: { calibrationOutcomes: 4, totalReviewOutcomes: 51, rate: 0.08 },
     weakRetrievalFacets: [
-      { retrievalFacetId: "facet-pacte-1291",       reasons: ["recent lapse", "low recall score"] },
-      { retrievalFacetId: "facet-westphalie-1648",   reasons: ["declining retention"] },
-      { retrievalFacetId: "facet-morgarten-1315",    reasons: ["stable but low"] },
-      { retrievalFacetId: "facet-zwingli-zurich",    reasons: ["calibration flag"] },
-      { retrievalFacetId: "facet-constitution-1848", reasons: ["low recall score"] }
-    ]
+      {
+        retrievalFacetId: "facet-pacte-1291",
+        reasons: ["observed_retention_below_0.5"],
+        severityScore: 85,
+        conceptLabel: "Fondation et mythes fondateurs",
+        trend: "declining" as const
+      },
+      {
+        retrievalFacetId: "facet-westphalie-1648",
+        reasons: ["predicted_retrievability_below_0.6"],
+        severityScore: 62,
+        conceptLabel: "Confédération et neutralité",
+        trend: "declining" as const
+      },
+      {
+        retrievalFacetId: "facet-morgarten-1315",
+        reasons: ["predicted_retrievability_below_0.6"],
+        severityScore: 45,
+        conceptLabel: "Fondation et mythes fondateurs",
+        trend: "stable" as const
+      },
+      {
+        retrievalFacetId: "facet-zwingli-zurich",
+        reasons: ["observed_retention_below_0.5"],
+        severityScore: 73,
+        conceptLabel: "Réforme et divisions cantonales",
+        trend: "stable" as const
+      },
+      {
+        retrievalFacetId: "facet-constitution-1848",
+        reasons: ["predicted_retrievability_below_0.6"],
+        severityScore: 38,
+        conceptLabel: "Confédération et neutralité",
+        trend: "improving" as const
+      }
+    ],
+    memoryRatings: {
+      total: 47,
+      again: { count: 6,  pct: 13 },
+      hard:  { count: 9,  pct: 19 },
+      good:  { count: 24, pct: 51 },
+      easy:  { count: 8,  pct: 17 }
+    },
+    signalCounts: {
+      critical:  2,
+      declining: 2,
+      improving: 1
+    }
   },
   openLearnerModel: {
     studyContextId: "ctx-histoire",
@@ -1523,7 +1565,23 @@ export const fixtureDataClient: DataClient & {
         reviewVolume: 2,
         observedRetention: { remembered: 1, total: 2, rate: 0.5 },
         calibrationRate: { calibrationOutcomes: 1, totalReviewOutcomes: 2, rate: 0.5 },
-        weakRetrievalFacets: [{ retrievalFacetId: "facet-bayes", reasons: ["recent lapse"] }]
+        weakRetrievalFacets: [
+          {
+            retrievalFacetId: "facet-bayes",
+            reasons: ["observed_retention_below_0.5"],
+            severityScore: 50,
+            conceptLabel: "Bayes theorem",
+            trend: "stable" as const
+          }
+        ],
+        memoryRatings: {
+          total: 2,
+          again: { count: 1, pct: 50 },
+          hard:  { count: 0, pct: 0  },
+          good:  { count: 1, pct: 50 },
+          easy:  { count: 0, pct: 0  }
+        },
+        signalCounts: { critical: 0, declining: 0, improving: 0 }
       },
       openLearnerModel: {
         studyContextId,

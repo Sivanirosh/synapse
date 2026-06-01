@@ -2385,11 +2385,41 @@ class SqliteLearningEvidenceStore implements SynapsePersistenceStore {
     }));
     const promptRejectionReasons = countCalibrationReasons(calibrationEvents);
     const scopeConfidenceFacets = buildScopeConfidenceFacets(calibrationEvents);
+    const conceptLabelMap = new Map(
+      this.listConcepts(input.studyContextId).map((c) => [c.id, c.label] as const)
+    );
     const weakRetrievalFacets = buildWeakRetrievalFacets({
       facets,
       predictedFacets,
-      memoryEvents
+      memoryEvents,
+      conceptLabelMap
     });
+
+    // Memory rating distribution (null when no memory events exist)
+    const ratingCounts = { Again: 0, Hard: 0, Good: 0, Easy: 0 };
+    for (const event of memoryEvents) {
+      const r = event.payload.rating;
+      if (r === "Again" || r === "Hard" || r === "Good" || r === "Easy") {
+        ratingCounts[r] += 1;
+      }
+    }
+    const ratingTotal = memoryEvents.length;
+    const memoryRatings =
+      ratingTotal === 0
+        ? null
+        : {
+            total: ratingTotal,
+            again: { count: ratingCounts.Again, pct: Math.round((ratingCounts.Again / ratingTotal) * 100) },
+            hard:  { count: ratingCounts.Hard,  pct: Math.round((ratingCounts.Hard  / ratingTotal) * 100) },
+            good:  { count: ratingCounts.Good,  pct: Math.round((ratingCounts.Good  / ratingTotal) * 100) },
+            easy:  { count: ratingCounts.Easy,  pct: Math.round((ratingCounts.Easy  / ratingTotal) * 100) }
+          };
+
+    const signalCounts = {
+      critical:  weakRetrievalFacets.filter((f) => f.severityScore >= 70).length,
+      declining: weakRetrievalFacets.filter((f) => f.trend === "declining").length,
+      improving: weakRetrievalFacets.filter((f) => f.trend === "improving").length
+    };
 
     return {
       studyContextId: input.studyContextId,
@@ -2420,7 +2450,9 @@ class SqliteLearningEvidenceStore implements SynapsePersistenceStore {
       scopeConfidence: {
         facets: scopeConfidenceFacets
       },
-      weakRetrievalFacets
+      weakRetrievalFacets,
+      memoryRatings,
+      signalCounts
     };
   }
 
@@ -2476,7 +2508,8 @@ class SqliteLearningEvidenceStore implements SynapsePersistenceStore {
         const weakRetrievalFacets = buildWeakRetrievalFacets({
           facets,
           predictedFacets,
-          memoryEvents
+          memoryEvents,
+          conceptLabelMap: new Map([[concept.id, concept.label]])
         });
         const scopeConfidence = buildScopeConfidenceFacets(calibrationEvents);
 
@@ -5218,6 +5251,18 @@ function buildScopeConfidenceFacets(events: readonly StoredLearningEvent[]): Stu
   }));
 }
 
+function computeWeakFacetTrend(rememberedSequence: readonly boolean[]): "declining" | "stable" | "improving" {
+  if (rememberedSequence.length < 4) return "stable";
+  const mid = Math.floor(rememberedSequence.length / 2);
+  const earlySlice = rememberedSequence.slice(0, mid);
+  const recentSlice = rememberedSequence.slice(mid);
+  const earlyRate = earlySlice.filter(Boolean).length / earlySlice.length;
+  const recentRate = recentSlice.filter(Boolean).length / recentSlice.length;
+  if (recentRate - earlyRate > 0.15) return "improving";
+  if (earlyRate - recentRate > 0.15) return "declining";
+  return "stable";
+}
+
 function buildWeakRetrievalFacets(input: {
   readonly facets: readonly RetrievalFacet[];
   readonly predictedFacets: readonly {
@@ -5225,48 +5270,42 @@ function buildWeakRetrievalFacets(input: {
     readonly value: number;
   }[];
   readonly memoryEvents: readonly StoredLearningEvent[];
+  readonly conceptLabelMap?: ReadonlyMap<string, string>;
 }): StudyContextStatistics["weakRetrievalFacets"] {
   const predicted = new Map(input.predictedFacets.map((facet) => [facet.retrievalFacetId, facet.value]));
-  const memoryByFacet = new Map<string, { remembered: number; total: number }>();
+  // Per-facet: ordered remembered/forgot sequence (chronological via sequence ASC load order)
+  const memoryByFacet = new Map<string, boolean[]>();
 
   for (const event of input.memoryEvents) {
     const retrievalFacetId = typeof event.payload.retrievalFacetId === "string" ? event.payload.retrievalFacetId : undefined;
-
-    if (!retrievalFacetId) {
-      continue;
-    }
-
-    const current = memoryByFacet.get(retrievalFacetId) ?? { remembered: 0, total: 0 };
-    current.total += 1;
-
-    if (isRememberedMemoryRating(event.payload.rating)) {
-      current.remembered += 1;
-    }
-
-    memoryByFacet.set(retrievalFacetId, current);
+    if (!retrievalFacetId) continue;
+    const seq = memoryByFacet.get(retrievalFacetId) ?? [];
+    seq.push(isRememberedMemoryRating(event.payload.rating));
+    memoryByFacet.set(retrievalFacetId, seq);
   }
 
   return input.facets.flatMap((facet) => {
     const reasons: string[] = [];
-    const memory = memoryByFacet.get(facet.id);
+    const seq = memoryByFacet.get(facet.id);
+    const total = seq?.length ?? 0;
+    const remembered = seq?.filter(Boolean).length ?? 0;
     const retrievability = predicted.get(facet.id) ?? 0;
 
-    if (memory && memory.total > 0 && memory.remembered / memory.total < 0.5) {
+    if (total > 0 && remembered / total < 0.5) {
       reasons.push("observed_retention_below_0.5");
     }
-
     if (facet.schedulerState.reps > 0 && retrievability < 0.6) {
       reasons.push("predicted_retrievability_below_0.6");
     }
+    if (reasons.length === 0) return [];
 
-    return reasons.length > 0
-      ? [
-          {
-            retrievalFacetId: facet.id,
-            reasons
-          }
-        ]
-      : [];
+    const lapseScore = total > 0 ? 1 - remembered / total : 0;
+    const predictionScore = facet.schedulerState.reps > 0 ? 1 - retrievability : 0;
+    const severityScore = Math.round(Math.max(lapseScore, predictionScore) * 100);
+    const trend = computeWeakFacetTrend(seq ?? []);
+    const conceptLabel = input.conceptLabelMap?.get(facet.conceptId) ?? "";
+
+    return [{ retrievalFacetId: facet.id, reasons, severityScore, conceptLabel, trend }];
   });
 }
 

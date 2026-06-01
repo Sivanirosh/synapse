@@ -609,10 +609,27 @@ export type StudyContextStatistics = {
       }[];
     }[];
   };
-  readonly weakRetrievalFacets: readonly {
-    readonly retrievalFacetId: string;
-    readonly reasons: readonly string[];
-  }[];
+  readonly weakRetrievalFacets: readonly WeakRetrievalFacet[];
+  readonly memoryRatings: {
+    readonly total: number;
+    readonly again: { readonly count: number; readonly pct: number };
+    readonly hard:  { readonly count: number; readonly pct: number };
+    readonly good:  { readonly count: number; readonly pct: number };
+    readonly easy:  { readonly count: number; readonly pct: number };
+  } | null;
+  readonly signalCounts: {
+    readonly critical: number;
+    readonly declining: number;
+    readonly improving: number;
+  };
+};
+
+export type WeakRetrievalFacet = {
+  readonly retrievalFacetId: string;
+  readonly reasons: readonly string[];
+  readonly severityScore: number;
+  readonly conceptLabel: string;
+  readonly trend: "declining" | "stable" | "improving";
 };
 
 export type OpenLearnerModel = {
@@ -649,10 +666,7 @@ export type OpenLearnerConceptMastery = {
     readonly worked_example: number;
     readonly answer_reveal: number;
   };
-  readonly weakRetrievalFacets: readonly {
-    readonly retrievalFacetId: string;
-    readonly reasons: readonly string[];
-  }[];
+  readonly weakRetrievalFacets: readonly WeakRetrievalFacet[];
   readonly evidenceTraceIds: {
     readonly memory: readonly string[];
     readonly calibration: readonly string[];

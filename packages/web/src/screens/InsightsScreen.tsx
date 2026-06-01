@@ -130,6 +130,90 @@ function StatBox({
   );
 }
 
+// Signal-mix box (critical / declining / improving).
+function SignalBox({
+  label,
+  value,
+  active = false,
+  positive = false,
+}: {
+  readonly label: string;
+  readonly value: number;
+  readonly active?: boolean;
+  readonly positive?: boolean;
+}) {
+  return (
+    <div
+      className={[
+        "rounded-xl border p-4 transition-colors",
+        active && !positive ? "border-destructive/40 bg-destructive/5" : "",
+        positive && value > 0 ? "border-emerald-500/30 bg-emerald-500/5" : "",
+        !active && !positive ? "bg-card" : "",
+        active && positive ? "bg-card" : "",
+      ]
+        .filter(Boolean)
+        .join(" ")}
+    >
+      <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{label}</p>
+      <p
+        className={[
+          "mt-1.5 font-mono text-2xl font-semibold tabular-nums",
+          active && !positive ? "text-destructive" : "",
+          positive && value > 0 ? "text-emerald-600 dark:text-emerald-400" : "",
+          !active && !positive ? "text-foreground" : "",
+          active && positive ? "text-foreground" : "",
+        ]
+          .filter(Boolean)
+          .join(" ")}
+      >
+        {value}
+      </p>
+    </div>
+  );
+}
+
+// 20-cell memory ratings hatch strip.
+type MemRatings = {
+  readonly total: number;
+  readonly again: { readonly count: number; readonly pct: number };
+  readonly hard:  { readonly count: number; readonly pct: number };
+  readonly good:  { readonly count: number; readonly pct: number };
+  readonly easy:  { readonly count: number; readonly pct: number };
+};
+
+const RATING_LABELS: Array<{ key: keyof Omit<MemRatings, "total">; label: string; color: string }> = [
+  { key: "again", label: "Again", color: "bg-destructive/80" },
+  { key: "hard",  label: "Hard",  color: "bg-amber-500/80" },
+  { key: "good",  label: "Good",  color: "bg-foreground/70" },
+  { key: "easy",  label: "Easy",  color: "bg-foreground/30" },
+];
+
+function RatingsStrip({ ratings }: { readonly ratings: MemRatings }) {
+  return (
+    <div className="flex flex-col gap-2">
+      {RATING_LABELS.map(({ key, label, color }) => {
+        const { count, pct } = ratings[key];
+        return (
+          <div key={key} className="flex items-center gap-3">
+            <span className="w-10 shrink-0 text-right text-xs tabular-nums text-muted-foreground">
+              {pct}%
+            </span>
+            <div className="h-2.5 flex-1 overflow-hidden rounded-sm bg-muted">
+              <div
+                className={`h-full rounded-sm transition-all ${color}`}
+                style={{ width: `${pct}%` }}
+              />
+            </div>
+            <span className="w-16 shrink-0 text-xs text-muted-foreground">
+              {label} · {count}
+            </span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 // ─── Main screen ─────────────────────────────────────────────────────────────
 
 export function InsightsScreen({
@@ -266,6 +350,51 @@ export function InsightsScreen({
             />
           </section>
 
+          {/* ── Signal mix ── */}
+          <section aria-label="Signal overview">
+            <div className="mb-4 flex items-start gap-3">
+              <GeoMark pattern={GEO_CROSS} />
+              <p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">
+                Signal overview
+              </p>
+            </div>
+            <div className="grid grid-cols-3 gap-3">
+              <SignalBox
+                label="Critical"
+                value={insights.statistics.signalCounts.critical}
+                active={insights.statistics.signalCounts.critical > 0}
+              />
+              <SignalBox
+                label="Declining"
+                value={insights.statistics.signalCounts.declining}
+                active={insights.statistics.signalCounts.declining > 0}
+              />
+              <SignalBox
+                label="Improving"
+                value={insights.statistics.signalCounts.improving}
+                positive
+              />
+            </div>
+          </section>
+
+          {/* ── Memory ratings strip ── */}
+          {insights.statistics.memoryRatings && (
+            <section aria-label="Memory rating distribution">
+              <div className="mb-4 flex items-start gap-3">
+                <GeoMark pattern={GEO_CORNER} />
+                <div>
+                  <p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">
+                    Memory ratings
+                  </p>
+                  <p className="mt-0.5 text-sm text-muted-foreground">
+                    Distribution across {insights.statistics.memoryRatings.total} reviews.
+                  </p>
+                </div>
+              </div>
+              <RatingsStrip ratings={insights.statistics.memoryRatings} />
+            </section>
+          )}
+
           {/* ── Learning progress (OLM concept bars) ── */}
           {sortedConcepts.length > 0 ? (
             <section aria-label="Learning progress">
@@ -337,14 +466,30 @@ export function InsightsScreen({
                     className="flex items-start gap-3 rounded-lg border bg-card px-4 py-3"
                   >
                     <RankGlyph rank={idx + 1} />
-                    <div className="flex flex-col gap-0.5">
-                      <p className="text-sm font-medium leading-snug text-foreground">
-                        {facet.reasons[0] ?? facet.retrievalFacetId}
-                      </p>
-                      {facet.reasons.length > 1 && (
-                        <p className="text-xs text-muted-foreground">
-                          {facet.reasons.slice(1).join(" · ")}
+                    <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                      <div className="flex items-center gap-2">
+                        <p className="min-w-0 flex-1 truncate text-sm font-medium leading-snug text-foreground">
+                          {facet.reasons[0] ?? facet.retrievalFacetId}
                         </p>
+                        {facet.trend !== "stable" && (
+                          <span
+                            className={`shrink-0 text-xs font-medium ${
+                              facet.trend === "improving"
+                                ? "text-emerald-600 dark:text-emerald-400"
+                                : "text-destructive"
+                            }`}
+                          >
+                            {facet.trend === "improving" ? "↑" : "↓"}
+                          </span>
+                        )}
+                        {facet.severityScore >= 70 && (
+                          <span className="shrink-0 rounded-sm bg-destructive/10 px-1.5 py-0.5 text-xs font-semibold text-destructive">
+                            critical
+                          </span>
+                        )}
+                      </div>
+                      {facet.conceptLabel && (
+                        <p className="text-xs text-muted-foreground">{facet.conceptLabel}</p>
                       )}
                     </div>
                   </div>
