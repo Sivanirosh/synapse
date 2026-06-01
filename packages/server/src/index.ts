@@ -26,7 +26,8 @@ import type {
   LearnerResponsePayload,
   PreviewAuthoringRunInput,
   QuerySemanticMemoryIndexInput,
-  RecordFeedbackVerdictInput
+  RecordFeedbackVerdictInput,
+  UpdateAuthoringCandidateInput
 } from "@synapse/domain";
 import { ModelGatewayError, type ModelGateway } from "@synapse/domain/model-gateway";
 import type { ToolExecutionResult, ToolRegistry } from "@synapse/domain/tool-registry";
@@ -36,10 +37,14 @@ export const serverPackage = {
   owns: "Local process surface"
 } as const;
 
-export function createHealthStatus(): HealthStatus {
+export { createSynapseLocalApi } from "./local-api.ts";
+export type { SynapseLocalApi, SynapseLocalApiOptions } from "./local-api.ts";
+
+export function createHealthStatus(runtime?: HealthStatus["runtime"]): HealthStatus {
   return {
     status: "ok",
-    app: "synapse"
+    app: "synapse",
+    ...(runtime ? { runtime } : {})
   };
 }
 
@@ -754,6 +759,7 @@ export type RatifyRetrievalFacetRouteRequest = {
   readonly store: Pick<SynapsePersistenceStore, "ratifyRetrievalFacet">;
   readonly candidateId: string;
   readonly body: {
+    readonly studyContextId?: string;
     readonly ratifiedAt?: string;
   };
 };
@@ -762,13 +768,24 @@ export function ratifyRetrievalFacetRoute(request: RatifyRetrievalFacetRouteRequ
   try {
     const retrievalFacet = request.store.ratifyRetrievalFacet({
       candidateId: request.candidateId,
+      studyContextId: request.body.studyContextId,
       ratifiedAt: request.body.ratifiedAt ?? new Date().toISOString()
     });
 
     return {
       status: 201,
       body: {
-        retrievalFacet
+        retrievalFacet,
+        studyContextId: retrievalFacet.studyContextId,
+        schedulerInitialState: retrievalFacet.schedulerState,
+        dashboard: {
+          invalidate: true,
+          studyContextId: retrievalFacet.studyContextId
+        },
+        candidate: {
+          id: retrievalFacet.candidateId,
+          status: "ratified"
+        }
       }
     };
   } catch (error) {
@@ -1338,6 +1355,26 @@ export function getAuthoringRunRoute(request: GetAuthoringRunRouteRequest) {
   };
 }
 
+export type GetLatestAuthoringRunRouteRequest = {
+  readonly store: Pick<SynapsePersistenceStore, "getLatestAuthoringRun">;
+  readonly studyContextId: string;
+};
+
+export function getLatestAuthoringRunRoute(request: GetLatestAuthoringRunRouteRequest) {
+  const result = request.store.getLatestAuthoringRun(request.studyContextId);
+
+  if (!result) {
+    return authoringNotFoundResponse("authoring_run_not_found", "studyContextId");
+  }
+
+  return {
+    status: 200,
+    body: {
+      result
+    }
+  };
+}
+
 export type ListAuthoringCandidatesRouteRequest = {
   readonly store: Pick<SynapsePersistenceStore, "getAuthoringRun" | "listAuthoringCandidates">;
   readonly runId: string;
@@ -1369,6 +1406,57 @@ export function sendAuthoringCandidateToRatificationRoute(
       status: 200,
       body: {
         candidate: request.store.sendCandidateToRatification(request.candidateId)
+      }
+    };
+  } catch (error) {
+    if (error instanceof AuthoringPipelineError) {
+      return authoringPipelineErrorResponse(error);
+    }
+
+    throw error;
+  }
+}
+
+export type DiscardAuthoringCandidateRouteRequest = {
+  readonly store: Pick<SynapsePersistenceStore, "discardAuthoringCandidate">;
+  readonly candidateId: string;
+  readonly body?: {
+    readonly discardedAt?: string;
+  };
+};
+
+export function discardAuthoringCandidateRoute(request: DiscardAuthoringCandidateRouteRequest) {
+  try {
+    return {
+      status: 200,
+      body: {
+        candidate: request.store.discardAuthoringCandidate(request.candidateId, request.body?.discardedAt)
+      }
+    };
+  } catch (error) {
+    if (error instanceof AuthoringPipelineError) {
+      return authoringPipelineErrorResponse(error);
+    }
+
+    throw error;
+  }
+}
+
+export type UpdateAuthoringCandidateRouteRequest = {
+  readonly store: Pick<SynapsePersistenceStore, "updateAuthoringCandidate">;
+  readonly candidateId: string;
+  readonly body: Omit<UpdateAuthoringCandidateInput, "candidateId">;
+};
+
+export function updateAuthoringCandidateRoute(request: UpdateAuthoringCandidateRouteRequest) {
+  try {
+    return {
+      status: 200,
+      body: {
+        candidate: request.store.updateAuthoringCandidate({
+          ...request.body,
+          candidateId: request.candidateId
+        })
       }
     };
   } catch (error) {

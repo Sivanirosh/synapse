@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { createServer as createNetServer } from "node:net";
 import { createInterface } from "node:readline";
+import { ensureRuntimeStorage, resolveSynapseRuntimeConfig } from "./runtime-config.mjs";
 
 const args = new Set(process.argv.slice(2));
 
@@ -20,6 +21,8 @@ Environment:
   SYNAPSE_MODEL_RUNTIME     ollama | llama.cpp | deterministic, default ollama
   SYNAPSE_MODEL_BASE_URL    Model runtime URL, default http://127.0.0.1:11434 for Ollama
   SYNAPSE_MODEL             Model name, default gemma4:e4b for Ollama
+  SYNAPSE_DB                SQLite database path, default .synapse/synapse.sqlite
+  SYNAPSE_DEMO_DATA         1 to seed the sample Bayes workspace, default 0
 `);
   process.exit(0);
 }
@@ -54,11 +57,15 @@ const webPort = await resolvePort({
 const browserApiHost = apiHost === "0.0.0.0" ? "127.0.0.1" : apiHost;
 const modelBaseUrl = baseEnv.SYNAPSE_MODEL_BASE_URL ?? defaultModelBaseUrl(modelRuntime);
 const modelName = baseEnv.SYNAPSE_MODEL ?? defaultModelName(modelRuntime);
+const runtimeConfig = resolveSynapseRuntimeConfig(baseEnv, { cwd: process.cwd() });
+ensureRuntimeStorage(runtimeConfig);
 
 const apiEnv = {
   ...baseEnv,
   SYNAPSE_API_HOST: apiHost,
   SYNAPSE_API_PORT: String(apiPort),
+  SYNAPSE_DB: runtimeConfig.databasePath,
+  SYNAPSE_DEMO_DATA: runtimeConfig.demoMode ? "1" : "0",
   SYNAPSE_MODEL_RUNTIME: modelRuntime,
   SYNAPSE_MODEL_BASE_URL: modelBaseUrl,
   SYNAPSE_MODEL: modelName,
@@ -75,6 +82,8 @@ const webEnv = {
 console.log(`Synapse dev`);
 console.log(`  Web:   http://${webHost}:${webPort}`);
 console.log(`  API:   http://${browserApiHost}:${apiPort}/api`);
+console.log(`  Data:  ${runtimeConfig.databaseMode}${runtimeConfig.databasePath === ":memory:" ? "" : ` at ${runtimeConfig.databasePath}`}`);
+console.log(`  Demo:  ${runtimeConfig.demoMode ? "enabled" : "disabled"}`);
 const modelDescription = modelRuntime === "deterministic" ? modelRuntime : `${modelRuntime} ${modelName} at ${modelBaseUrl}`;
 console.log(`  Model: ${modelDescription}`);
 

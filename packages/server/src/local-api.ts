@@ -5,45 +5,75 @@ import {
   createLearningEvidenceStore,
   createModelBackedAgentRuntime,
   createStudyCommitToolRegistry,
+  resetSynapseSqliteDatabase,
+  restoreSynapseSqliteBackup,
   runFeedbackJob,
   type SynapsePersistenceStore
 } from "@synapse/adapters";
-import type { ChatDockThread, ModelConnectionConfig, UpdateModelConnectionRequest } from "@synapse/contracts";
+import { dirname, join } from "node:path";
+import { homedir } from "node:os";
+import type { ChatDockThread, LocalModelProfile, ModelConnectionConfig, UpdateModelConnectionRequest } from "@synapse/contracts";
 import { ModelGatewayError, type ModelGateway, type ModelGatewayRequest, type ModelGatewayResponse } from "@synapse/domain/model-gateway";
 import type { AgentRuntime } from "@synapse/domain/agent-runtime";
 import type { PromptFormat, RetrievalFacet } from "@synapse/domain";
 import { isDue } from "@synapse/domain";
 import {
   checkLocalModelRoute,
+  createLocalModelRuntimeController,
   createChatTurnRoute,
   createHealthStatus,
+  archiveStudyContextDeckRoute,
+  createStudyContextDeckRoute,
+  deleteLocalModelRoute,
+  getDashboardRoute,
+  getAuthoringRunRoute,
   getFeedbackJobRoute,
   getOpenLearnerModelRoute,
+  getReviewCardRoute,
   getSemanticIndexStatusRoute,
+  getStudyContextDeckRoute,
   getStudyContextStatisticsRoute,
+  getLocalModelLibraryRoute,
+  getSettingsStorageRoute,
+  importLocalModelRoute,
+  LocalModelRuntimeRouteError,
+  LocalModelLibraryRouteError,
+  type LocalModelRuntimeController,
   continueChatApprovalRoute,
+  discardAuthoringCandidateRoute,
   listAuthoringCandidatesRoute,
+  listDeckReviewCardsRoute,
+  listStudyContextDecksRoute,
   listVersionedSkillAssetsRoute,
+  openLocalModelFolderRoute,
   openChatDockRoute,
   previewAuthoringRunRoute,
   querySemanticMemoryIndexRoute,
   ratifyRetrievalFacetRoute,
+  readLocalModelLibrary,
   rebuildSemanticMemoryIndexRoute,
+  resetSettingsStorageRoute,
+  restoreSettingsStorageRoute,
+  renameStudyContextDeckRoute,
   sendAuthoringCandidateToRatificationRoute,
   sendChatDockTurnRoute,
+  createSettingsStorageBackupRoute,
+  selectLocalModelRoute,
+  scanLocalModelLibraryRoute,
   startAuthoringRunRoute,
   startFeedbackJobRoute,
   startReviewFollowUpThreadRoute,
   startReviewSessionRoute,
   submitCalibrationOutcomeRoute,
   submitLearnerResponseRoute,
-  submitMemoryOutcomeRoute
+  submitMemoryOutcomeRoute,
+  updateAuthoringCandidateRoute
 } from "./routes/index.ts";
 
 const JSON_HEADERS = {
   "content-type": "application/json; charset=utf-8",
   "access-control-allow-origin": "*",
-  "access-control-allow-methods": "GET,POST,PATCH,OPTIONS",
+  "access-control-allow-methods": "GET,POST,PATCH,DELETE,OPTIONS",
   "access-control-allow-headers": "content-type"
 };
 
@@ -56,11 +86,16 @@ export type SynapseLocalApiOptions = {
   readonly store?: SynapsePersistenceStore;
   readonly modelGateway?: ModelGateway;
   readonly agentRuntime?: AgentRuntime;
+  readonly localModelRuntime?: LocalModelRuntimeController;
+  readonly openLocalModelFolder?: (modelDirectory: string) => boolean;
   readonly now?: string;
   readonly seedDemoData?: boolean;
   readonly databasePath?: string;
+  readonly modelDirectory?: string;
   readonly env?: Readonly<Record<string, string | undefined>>;
 };
+
+type RuntimeDatabaseMode = "persistent" | "memory-test" | "injected";
 
 export type SynapseLocalApi = {
   readonly store: SynapsePersistenceStore;
@@ -72,17 +107,32 @@ export type SynapseLocalApi = {
 export function createSynapseLocalApi(options: SynapseLocalApiOptions = {}): SynapseLocalApi {
   const env = options.env ?? process.env;
   const now = options.now ?? DEFAULT_NOW;
+  const databasePath = options.databasePath ?? env.SYNAPSE_DB;
+  const modelDirectory = options.modelDirectory ?? resolveDefaultModelDirectory(env);
+  const databaseMode: RuntimeDatabaseMode = options.store
+    ? "injected"
+    : databasePath === ":memory:" || !databasePath
+      ? "memory-test"
+      : "persistent";
   let store =
     options.store ??
-    (options.databasePath || env.SYNAPSE_DB
-      ? createLearningEvidenceStore(options.databasePath ?? env.SYNAPSE_DB!)
+    (databasePath
+      ? createLearningEvidenceStore(databasePath)
       : createInMemoryLearningEvidenceStore());
   let modelConnection = createModelConnectionState(env);
   let modelGateway = options.modelGateway ?? createModelGatewayForConnection(modelConnection, env);
+  const seedDemoData = options.seedDemoData ?? parseBooleanEnv(env.SYNAPSE_DEMO_DATA ?? env.SYNAPSE_SEED_DEMO_DATA ?? env.SYNAPSE_SEED_DEMO, false);
+  const appVersion = env.SYNAPSE_APP_VERSION ?? "0.0.0";
+  const defaultBackupDirectory =
+    databaseMode === "persistent" && databasePath ? join(dirname(databasePath), "backups") : undefined;
   const threads = new Map<string, ChatDockThread>();
   const pendingReviewSessionStarts = new Map<string, Promise<{ readonly status: number; readonly body: unknown }>>();
+  const localModelRuntime = options.localModelRuntime ?? createLocalModelRuntimeController({
+    env,
+    now: () => new Date().toISOString()
+  });
 
-  if (options.seedDemoData ?? true) {
+  if (seedDemoData) {
     seedDemoStudyMemory(store, now);
   }
 
@@ -99,7 +149,9 @@ export function createSynapseLocalApi(options: SynapseLocalApiOptions = {}): Syn
   let agentRuntime = createAgentRuntime();
 
   return {
-    store,
+    get store() {
+      return store;
+    },
     get modelGateway() {
       return modelGateway;
     },
@@ -121,16 +173,158 @@ export function createSynapseLocalApi(options: SynapseLocalApiOptions = {}): Syn
           if (env.SYNAPSE_MODEL_RUNTIME !== "deterministic") {
             return jsonError("test_reset_unavailable", "Test reset is available only for deterministic local API runs", 403);
           }
+          if (databaseMode !== "memory-test") {
+            return jsonError("test_reset_unavailable", "Test reset is available only for explicit memory-test local API runs", 403);
+          }
           store = createInMemoryLearningEvidenceStore();
           threads.clear();
           pendingReviewSessionStarts.clear();
-          seedDemoStudyMemory(store, now);
+          if (seedDemoData) seedDemoStudyMemory(store, now);
           agentRuntime = createAgentRuntime();
           return json({ ok: true });
         }
 
         if (request.method === "GET" && parts.length === 1 && parts[0] === "health") {
-          return json(createHealthStatus());
+          return json(createHealthStatus(createRuntimeHealth()));
+        }
+
+        if (request.method === "GET" && parts.length === 2 && parts[0] === "settings" && parts[1] === "storage") {
+          return routeResponse(getSettingsStorageRoute(createStorageRouteRequest()));
+        }
+
+        if (request.method === "GET" && parts.length === 2 && parts[0] === "settings" && parts[1] === "local-models") {
+          return routeResponse(getLocalModelLibraryRoute({ modelDirectory }));
+        }
+
+        if (request.method === "POST" && parts.length === 3 && parts[0] === "settings" && parts[1] === "local-models" && parts[2] === "import") {
+          const route = await importLocalModelRoute({
+            modelDirectory,
+            formData: await request.formData(),
+            now
+          });
+          applySelectedLocalModel(route.body.selectedProfile);
+          return json({
+            localModels: route.body.localModels,
+            modelConnection: redactModelConnection(modelConnection)
+          }, route.status);
+        }
+
+        if (request.method === "POST" && parts.length === 3 && parts[0] === "settings" && parts[1] === "local-models" && parts[2] === "scan") {
+          const route = scanLocalModelLibraryRoute({
+            modelDirectory,
+            now,
+            modelConnection: redactModelConnection(modelConnection)
+          });
+          if (route.body.selectedProfile) {
+            applySelectedLocalModel(route.body.selectedProfile);
+          }
+          return json({
+            localModels: route.body.localModels,
+            modelConnection: redactModelConnection(modelConnection),
+            registeredCount: route.body.registeredCount,
+            missingCount: route.body.missingCount
+          }, route.status);
+        }
+
+        if (request.method === "POST" && parts.length === 3 && parts[0] === "settings" && parts[1] === "local-models" && parts[2] === "open-folder") {
+          return routeResponse(openLocalModelFolderRoute({
+            modelDirectory,
+            opener: options.openLocalModelFolder
+          }));
+        }
+
+        if (request.method === "PATCH" && parts.length === 4 && parts[0] === "settings" && parts[1] === "local-models" && parts[3] === "select") {
+          const route = selectLocalModelRoute({
+            modelDirectory,
+            modelId: decodeURIComponent(parts[2]!)
+          });
+          applySelectedLocalModel(route.body.selectedProfile);
+          return json({
+            localModels: route.body.localModels,
+            modelConnection: redactModelConnection(modelConnection)
+          }, route.status);
+        }
+
+        if (request.method === "DELETE" && parts.length === 3 && parts[0] === "settings" && parts[1] === "local-models") {
+          const route = deleteLocalModelRoute({
+            modelDirectory,
+            modelId: decodeURIComponent(parts[2]!),
+            body: await requiredJson(request),
+            modelConnection: redactModelConnection(modelConnection),
+            isRuntimeUsingModel: (modelId) => localModelRuntime.isUsingModel(modelId)
+          });
+          if (modelConnection.model === decodeURIComponent(parts[2]!)) {
+            modelConnection = updateModelConnectionState(modelConnection, {
+              model: defaultModelForRuntime("llama.cpp")
+            });
+            if (!options.modelGateway) {
+              modelGateway = createModelGatewayForConnection(modelConnection, env);
+              agentRuntime = createAgentRuntime();
+            }
+          }
+          return json({
+            localModels: route.body.localModels,
+            modelConnection: redactModelConnection(modelConnection)
+          }, route.status);
+        }
+
+        if (request.method === "GET" && parts.join("/") === "local-model/runtime") {
+          return json({ runtime: localModelRuntime.status() });
+        }
+
+        if (request.method === "POST" && parts.join("/") === "local-model/runtime/start") {
+          const body = await optionalJson<{ readonly modelId?: string; readonly port?: number; readonly contextSize?: number }>(request);
+          const runtime = await localModelRuntime.start({
+            profile: getSelectedLocalModelProfile(typeof body.modelId === "string" ? body.modelId : undefined),
+            body
+          });
+          const selectedProfile = getSelectedLocalModelProfile(runtime.modelId);
+          if (selectedProfile) {
+            applySelectedLocalModel(selectedProfile, runtime.baseUrl);
+          }
+          return json({ runtime });
+        }
+
+        if (request.method === "POST" && parts.join("/") === "local-model/runtime/stop") {
+          return json({ runtime: await localModelRuntime.stop() });
+        }
+
+        if (request.method === "POST" && parts.join("/") === "local-model/runtime/restart") {
+          const body = await optionalJson<{ readonly modelId?: string; readonly port?: number; readonly contextSize?: number }>(request);
+          const runtime = await localModelRuntime.restart({
+            profile: getSelectedLocalModelProfile(typeof body.modelId === "string" ? body.modelId : undefined),
+            body
+          });
+          const selectedProfile = getSelectedLocalModelProfile(runtime.modelId);
+          if (selectedProfile) {
+            applySelectedLocalModel(selectedProfile, runtime.baseUrl);
+          }
+          return json({ runtime });
+        }
+
+        if (request.method === "POST" && parts.join("/") === "local-model/runtime/check") {
+          return json({ runtime: await localModelRuntime.check() });
+        }
+
+        if (request.method === "POST" && parts.length === 3 && parts[0] === "settings" && parts[1] === "storage" && parts[2] === "backup") {
+          return routeResponse(createSettingsStorageBackupRoute({
+            ...createStorageRouteRequest(),
+            body: await optionalJson(request)
+          }));
+        }
+
+        if (request.method === "POST" && parts.length === 3 && parts[0] === "settings" && parts[1] === "storage" && parts[2] === "restore") {
+          return routeResponse(restoreSettingsStorageRoute({
+            ...createStorageRouteRequest(),
+            body: await requiredJson(request)
+          }));
+        }
+
+        if (request.method === "POST" && parts.length === 3 && parts[0] === "settings" && parts[1] === "storage" && parts[2] === "reset") {
+          return routeResponse(resetSettingsStorageRoute({
+            ...createStorageRouteRequest(),
+            body: await requiredJson(request)
+          }));
         }
 
         if ((request.method === "GET" || request.method === "POST") && parts.join("/") === "local-model/check") {
@@ -156,16 +350,92 @@ export function createSynapseLocalApi(options: SynapseLocalApiOptions = {}): Syn
         }
 
         if (request.method === "GET" && parts.length === 1 && parts[0] === "dashboard") {
-          return json(createDashboard(store, now));
+          return routeResponse(getDashboardRoute({ store, now }));
+        }
+
+        if (request.method === "GET" && parts.length === 1 && parts[0] === "decks") {
+          return routeResponse(listStudyContextDecksRoute({ store, now }));
+        }
+
+        if (request.method === "GET" && parts.length === 3 && parts[0] === "decks" && parts[2] === "review-cards") {
+          return routeResponse(
+            listDeckReviewCardsRoute({
+              store,
+              deckId: parts[1]!,
+              query: Object.fromEntries(url.searchParams),
+              now
+            })
+          );
+        }
+
+        if (request.method === "GET" && parts.length === 2 && parts[0] === "review-cards") {
+          return routeResponse(
+            getReviewCardRoute({
+              store,
+              reviewCardId: parts[1]!,
+              now
+            })
+          );
+        }
+
+        if (request.method === "GET" && parts.length === 1 && parts[0] === "study-contexts") {
+          return routeResponse(listStudyContextDecksRoute({ store, now }));
+        }
+
+        if (request.method === "POST" && parts.length === 1 && parts[0] === "study-contexts") {
+          return routeResponse(
+            createStudyContextDeckRoute({
+              store,
+              now,
+              body: await requiredJson(request)
+            })
+          );
+        }
+
+        if (request.method === "GET" && parts.length === 2 && parts[0] === "study-contexts") {
+          return routeResponse(
+            getStudyContextDeckRoute({
+              store,
+              studyContextId: parts[1]!,
+              now
+            })
+          );
+        }
+
+        if (request.method === "PATCH" && parts.length === 2 && parts[0] === "study-contexts") {
+          return routeResponse(
+            renameStudyContextDeckRoute({
+              store,
+              studyContextId: parts[1]!,
+              now,
+              body: await requiredJson(request)
+            })
+          );
+        }
+
+        if (request.method === "POST" && parts.length === 3 && parts[0] === "study-contexts" && parts[2] === "archive") {
+          return routeResponse(
+            archiveStudyContextDeckRoute({
+              store,
+              studyContextId: parts[1]!,
+              now
+            })
+          );
         }
 
         if (request.method === "GET" && parts.length === 1 && parts[0] === "contexts") {
-          return json({ contexts: store.listStudyContexts().map((context) => toContextSummary(store, context.id, now)) });
+          const response = listStudyContextDecksRoute({ store, now });
+          return json({ contexts: response.body.contexts });
         }
 
         if (request.method === "GET" && parts.length === 2 && parts[0] === "contexts") {
-          const context = toContextSummary(store, parts[1]!, now);
-          return context ? json({ context }) : notFound("study_context_not_found");
+          const response = getStudyContextDeckRoute({
+            store,
+            studyContextId: parts[1]!,
+            now
+          });
+          if ("error" in response.body) return routeResponse(response);
+          return json({ context: response.body.deck });
         }
 
         if (request.method === "PATCH" && parts.length === 3 && parts[0] === "contexts" && parts[2] === "language") {
@@ -184,6 +454,12 @@ export function createSynapseLocalApi(options: SynapseLocalApiOptions = {}): Syn
 
         if (request.method === "GET" && parts.length === 3 && parts[0] === "contexts" && parts[2] === "authoring-workspace") {
           return json({ workspace: createAuthoringWorkspace(store, parts[1]!, now) });
+        }
+
+        if (request.method === "GET" && parts.length === 2 && parts[0] === "authoring" && parts[1] === "workspace") {
+          const studyContextId = url.searchParams.get("studyContextId");
+          if (!studyContextId) return jsonError("study_context_required", "studyContextId query parameter is required", 409);
+          return json({ workspace: createAuthoringWorkspace(store, studyContextId, now) });
         }
 
         if (request.method === "POST" && parts.length === 3 && parts[0] === "contexts" && parts[2] === "sources") {
@@ -238,12 +514,38 @@ export function createSynapseLocalApi(options: SynapseLocalApiOptions = {}): Syn
           return routeResponse(listAuthoringCandidatesRoute({ store, runId: parts[2]! }));
         }
 
+        if (request.method === "GET" && parts.length === 3 && parts[0] === "authoring" && parts[1] === "runs") {
+          return routeResponse(getAuthoringRunRoute({ store, runId: parts[2]! }));
+        }
+
         if (request.method === "POST" && parts.length === 4 && parts[0] === "authoring" && parts[1] === "candidates" && parts[3] === "ratification") {
           return routeResponse(sendAuthoringCandidateToRatificationRoute({ store, candidateId: parts[2]! }));
         }
 
+        if (request.method === "POST" && parts.length === 4 && parts[0] === "authoring" && parts[1] === "candidates" && parts[3] === "queue") {
+          return routeResponse(sendAuthoringCandidateToRatificationRoute({ store, candidateId: parts[2]! }));
+        }
+
+        if (request.method === "POST" && parts.length === 4 && parts[0] === "authoring" && parts[1] === "candidates" && parts[3] === "discard") {
+          return routeResponse(discardAuthoringCandidateRoute({
+            store,
+            candidateId: parts[2]!,
+            body: await optionalJson(request)
+          }));
+        }
+
+        if (request.method === "PATCH" && parts.length === 3 && parts[0] === "authoring" && parts[1] === "candidates") {
+          return routeResponse(
+            updateAuthoringCandidateRoute({
+              store,
+              candidateId: parts[2]!,
+              body: await requiredJson(request)
+            })
+          );
+        }
+
         if (request.method === "POST" && parts.length === 4 && parts[0] === "ratification" && parts[1] === "candidates" && parts[3] === "ratify") {
-          const body = await optionalJson<{ readonly ratifiedAt?: string }>(request);
+          const body = await optionalJson<{ readonly studyContextId?: string; readonly ratifiedAt?: string }>(request);
           const response = ratifyRetrievalFacetRoute({
             store,
             candidateId: parts[2]!,
@@ -471,6 +773,14 @@ export function createSynapseLocalApi(options: SynapseLocalApiOptions = {}): Syn
 
         return notFound("route_not_found");
       } catch (error) {
+        if (error instanceof LocalModelLibraryRouteError) {
+          return jsonError(error.code, error.message, error.status);
+        }
+
+        if (error instanceof LocalModelRuntimeRouteError) {
+          return jsonError(error.code, error.message, error.status);
+        }
+
         if (error instanceof ModelGatewayError) {
           return jsonError("model_gateway_failed", error.message, 503);
         }
@@ -479,6 +789,82 @@ export function createSynapseLocalApi(options: SynapseLocalApiOptions = {}): Syn
       }
     }
   };
+
+  function createRuntimeHealth() {
+    return {
+      databaseMode,
+      ...(databaseMode === "persistent" && databasePath ? { databasePath } : {}),
+      demoMode: seedDemoData,
+      modelSource: modelConnection.source,
+      modelRuntime: modelConnection.runtime
+    };
+  }
+
+  function createStorageRouteRequest() {
+    return {
+      runtime: createRuntimeHealth(),
+      now,
+      appVersion,
+      defaultBackupDirectory,
+      hasData: () => store.listStudyContexts().length > 0 || store.readLearningEvents().length > 0,
+      restoreFromBackup: (backupDirectory: string) => replacePersistentDatabase(() => restoreSynapseSqliteBackup({
+        backupDirectory,
+        databasePath: requirePersistentDatabasePath()
+      })),
+      resetStorage: (mode: "demo" | "all") => {
+        replacePersistentDatabase(() => {
+          resetSynapseSqliteDatabase(requirePersistentDatabasePath());
+          return undefined;
+        });
+        if (mode === "demo") seedDemoStudyMemory(store, now);
+      }
+    };
+  }
+
+  function applySelectedLocalModel(profile: LocalModelProfile, baseUrl?: string) {
+    modelConnection = updateModelConnectionState(modelConnection, {
+      source: "local",
+      runtime: "llama.cpp",
+      providerName: "llama.cpp",
+      baseUrl: baseUrl ?? (modelConnection.source === "local" && modelConnection.runtime === "llama.cpp"
+        ? modelConnection.baseUrl
+        : DEFAULT_LLAMA_CPP_BASE_URL),
+      model: profile.modelId
+    });
+    if (!options.modelGateway) {
+      modelGateway = createModelGatewayForConnection(modelConnection, env);
+      agentRuntime = createAgentRuntime();
+    }
+  }
+
+  function getSelectedLocalModelProfile(modelId?: string): LocalModelProfile | undefined {
+    const library = readLocalModelLibrary(modelDirectory);
+    const selectedModelId = modelId ?? library.selectedModelId;
+    return selectedModelId
+      ? library.models.find((model) => model.modelId === selectedModelId && model.filePresent !== false)
+      : undefined;
+  }
+
+  function replacePersistentDatabase<T>(operation: () => T): T {
+    const persistentDatabasePath = requirePersistentDatabasePath();
+    store.close();
+    try {
+      return operation();
+    } finally {
+      store = createLearningEvidenceStore(persistentDatabasePath);
+      threads.clear();
+      pendingReviewSessionStarts.clear();
+      agentRuntime = createAgentRuntime();
+    }
+  }
+
+  function requirePersistentDatabasePath(): string {
+    if (databaseMode !== "persistent" || !databasePath) {
+      throw new Error("A persistent SQLite database path is required");
+    }
+
+    return databasePath;
+  }
 }
 
 type ModelConnectionState = ModelConnectionConfig & {
@@ -594,9 +980,23 @@ function createApiIndex() {
     providerBoundary: "local-model-gateway",
     endpoints: {
       health: "GET /api/health",
+      storage: "GET /api/settings/storage",
+      storageBackup: "POST /api/settings/storage/backup",
+      storageRestore: "POST /api/settings/storage/restore",
+      storageReset: "POST /api/settings/storage/reset",
+      localModels: "GET /api/settings/local-models",
+      localModelImport: "POST /api/settings/local-models/import",
+      localModelScan: "POST /api/settings/local-models/scan",
+      localModelRuntime: "GET/POST /api/local-model/runtime",
       localModel: "GET /api/local-model/check",
       modelConnection: "GET/PATCH /api/model-connection",
       dashboard: "GET /api/dashboard",
+      decks: "GET /api/decks",
+      deckReviewCards: "GET /api/decks/:deckId/review-cards",
+      reviewCard: "GET /api/review-cards/:reviewCardId",
+      studyContexts: "GET/POST /api/study-contexts",
+      studyContext: "GET/PATCH /api/study-contexts/:studyContextId",
+      archiveStudyContext: "POST /api/study-contexts/:studyContextId/archive",
       contexts: "GET /api/contexts",
       contextChat: "POST /api/contexts/:studyContextId/chat-open",
       chatDockTurn: "POST /api/chat-dock-turn",
@@ -621,72 +1021,102 @@ function createDeterministicSynapseModelGateway(): ModelGateway {
           ? request.metadata.sourceIds.filter((value): value is string => typeof value === "string")
           : [];
         const sourceAnchorId = sourceAnchorIds[0] ?? "source_missing";
-        const clozeText = "Posterior is proportional to likelihood times prior.";
-        const clozeAnswer = "likelihood";
+        const sourceChunk = readFirstAuthoringSourceChunk(request.metadata?.sourceChunks, sourceAnchorIds);
+        const sourceChunkIds = sourceChunk ? [sourceChunk.id] : [];
+        const quote = readGroundedAuthoringQuote(sourceChunk?.text);
+        const sourceQuotes = sourceChunk
+          ? [
+              {
+                sourceId: sourceChunk.sourceId,
+                sourceChunkId: sourceChunk.id,
+                quote
+              }
+            ]
+          : [];
+        const conceptLabel = readAuthoringConceptLabel(sourceChunk) ?? "Source recall";
+        const promptText = `What is the key point to recall about ${conceptLabel}?`;
+        const clozeText = quote;
+        const clozeAnswer = readClozeAnswer(clozeText);
         const clozeStart = clozeText.indexOf(clozeAnswer);
-        const text = JSON.stringify({
-          candidates: [
-            {
-              conceptLabel: "Bayes theorem",
-              expectedRecall: "Posterior is proportional to likelihood times prior.",
-              answerKey: {
-                expected: "Posterior is proportional to likelihood times prior.",
-                sourceAnchorIds
-              },
-              promptFormatPolicy: {
-                primary: "recall",
-                alternates: []
-              },
-              sourceAnchorIds
+        const requestedPromptKind = readAuthoringPromptKind(request);
+        const candidates = [
+          {
+            conceptLabel,
+            promptText,
+            expectedRecall: quote,
+            answerKey: {
+              expected: quote,
+              sourceAnchorIds,
+              sourceQuotes
             },
-            {
-              conceptLabel: "Bayes cloze",
-              expectedRecall: clozeText,
-              answerKey: {
-                expected: clozeText,
-                sourceAnchorIds
-              },
-              promptFormatPolicy: {
-                primary: "cloze",
-                alternates: ["recall"],
-                cloze: {
-                  text: clozeText,
-                  spans: [{ id: "likelihood", start: clozeStart, end: clozeStart + clozeAnswer.length, answer: clozeAnswer }]
-                }
-              },
-              sourceAnchorIds: [sourceAnchorId]
+            promptFormatPolicy: {
+              primary: "recall",
+              alternates: [],
+              recall: {
+                promptText
+              }
             },
-            {
-              conceptLabel: "Bayes MCQ",
-              expectedRecall: "Posterior is proportional to likelihood times prior.",
-              answerKey: {
-                expected: "Posterior is proportional to likelihood times prior.",
-                sourceAnchorIds
-              },
-              promptFormatPolicy: {
-                primary: "choice",
-                alternates: ["recall"],
-                choice: {
-                  options: [
-                    {
-                      id: "correct",
-                      text: "Posterior is proportional to likelihood times prior.",
-                      isCorrect: true,
-                      rationale: "This preserves the Bayesian update relation."
-                    },
-                    {
-                      id: "reverse",
-                      text: "Prior is proportional to likelihood times posterior.",
-                      isCorrect: false,
-                      rationale: "This reverses the role of the prior and posterior."
-                    }
-                  ]
-                }
-              },
-              sourceAnchorIds
-            }
-          ]
-        });
+            sourceAnchorIds,
+            sourceChunkIds,
+            sourceQuotes
+          },
+          {
+            conceptLabel: `${conceptLabel} cloze`,
+            promptText: `Complete the grounded statement about ${conceptLabel}.`,
+            expectedRecall: clozeText,
+            answerKey: {
+              expected: clozeText,
+              sourceAnchorIds,
+              sourceQuotes
+            },
+            promptFormatPolicy: {
+              primary: "cloze",
+              alternates: [],
+              cloze: {
+                text: clozeText,
+                spans: [{ id: "likelihood", start: clozeStart, end: clozeStart + clozeAnswer.length, answer: clozeAnswer }]
+              }
+            },
+            sourceAnchorIds: [sourceAnchorId],
+            sourceChunkIds,
+            sourceQuotes
+          },
+          {
+            conceptLabel: `${conceptLabel} choice`,
+            promptText: `Which statement best matches the source material about ${conceptLabel}?`,
+            expectedRecall: quote,
+            answerKey: {
+              expected: quote,
+              sourceAnchorIds,
+              sourceQuotes
+            },
+            promptFormatPolicy: {
+              primary: "choice",
+              alternates: [],
+              choice: {
+                options: [
+                  {
+                    id: "correct",
+                    text: quote,
+                    isCorrect: true,
+                    rationale: "This matches the cited source quote."
+                  },
+                  {
+                    id: "unsupported-generalization",
+                    text: "The source only gives background context and no recallable claim.",
+                    isCorrect: false,
+                    rationale: "The cited source contains a specific claim that should be retrieved."
+                  }
+                ]
+              }
+            },
+            sourceAnchorIds,
+            sourceChunkIds,
+            sourceQuotes
+          }
+        ];
+        const candidate = candidates.find((item) => item.promptFormatPolicy.primary === requestedPromptKind) ?? candidates[0]!;
+        const text = JSON.stringify(requestedPromptKind ? { candidate } : { candidates });
         return modelResponse({ id, model: request.model, text });
       }
 
@@ -741,6 +1171,84 @@ function createDeterministicSynapseModelGateway(): ModelGateway {
       });
     }
   };
+}
+
+type DeterministicAuthoringSourceChunk = {
+  readonly id: string;
+  readonly sourceId: string;
+  readonly sequence?: number;
+  readonly headingPath?: readonly string[];
+  readonly text: string;
+};
+
+function readFirstAuthoringSourceChunk(
+  value: unknown,
+  allowedSourceIds: readonly string[]
+): DeterministicAuthoringSourceChunk | undefined {
+  if (!Array.isArray(value)) return undefined;
+
+  for (const item of value) {
+    if (!item || typeof item !== "object") continue;
+    const chunk = item as {
+      readonly id?: unknown;
+      readonly sourceId?: unknown;
+      readonly sequence?: unknown;
+      readonly headingPath?: unknown;
+      readonly text?: unknown;
+    };
+    if (typeof chunk.id !== "string" || typeof chunk.sourceId !== "string" || typeof chunk.text !== "string") continue;
+    if (allowedSourceIds.length > 0 && !allowedSourceIds.includes(chunk.sourceId)) continue;
+
+    return {
+      id: chunk.id,
+      sourceId: chunk.sourceId,
+      ...(typeof chunk.sequence === "number" ? { sequence: chunk.sequence } : {}),
+      ...(Array.isArray(chunk.headingPath)
+        ? { headingPath: chunk.headingPath.filter((heading): heading is string => typeof heading === "string") }
+        : {}),
+      text: chunk.text
+    };
+  }
+
+  return undefined;
+}
+
+function readGroundedAuthoringQuote(text: string | undefined): string {
+  const trimmed = text?.trim() ?? "";
+  if (!trimmed) return "Source material should be converted into a grounded recall claim.";
+
+  const sentenceMatch = trimmed.match(/^.{24,220}?[.!?](?=\s|$)/s);
+  if (sentenceMatch?.[0]) return sentenceMatch[0].trim();
+
+  return trimmed.slice(0, 220).trim();
+}
+
+function readAuthoringConceptLabel(chunk: DeterministicAuthoringSourceChunk | undefined): string | undefined {
+  const heading = chunk?.headingPath?.at(-1)?.trim();
+  if (heading) return heading;
+  if (chunk?.sequence !== undefined) return `Source chunk ${chunk.sequence + 1}`;
+  return undefined;
+}
+
+function readAuthoringPromptKind(request: ModelGatewayRequest): "recall" | "cloze" | "choice" | undefined {
+  const userMessage = request.messages.find((message) => message.role === "user");
+  if (!userMessage) return undefined;
+
+  try {
+    const payload = JSON.parse(userMessage.content) as { readonly promptKind?: unknown };
+    if (payload.promptKind === "recall" || payload.promptKind === "cloze" || payload.promptKind === "choice") {
+      return payload.promptKind;
+    }
+  } catch {
+    return undefined;
+  }
+
+  return undefined;
+}
+
+function readClozeAnswer(text: string): string {
+  const candidate = text.match(/\b[A-Za-z][A-Za-z0-9()|-]{5,}\b/)?.[0];
+  return candidate ?? text.slice(0, Math.min(8, text.length));
 }
 
 function readAgentTurnRequest(request: ModelGatewayRequest): {
@@ -985,6 +1493,8 @@ function toContextSummary(store: SynapsePersistenceStore, contextId: string, now
 }
 
 function createAuthoringWorkspace(store: SynapsePersistenceStore, studyContextId: string, now: string) {
+  const latestRun = store.getLatestAuthoringRun(studyContextId);
+
   return {
     sources: store.listNormalizedSources(studyContextId).map((source) => toAuthoringSourceItem(store, source.id)),
     skillAssets: store.listVersionedSkillAssets(),
@@ -1008,9 +1518,19 @@ function createAuthoringWorkspace(store: SynapsePersistenceStore, studyContextId
       sourceLanguage: store.getStudyContext(studyContextId)?.studyLanguage ?? "en",
       outputLanguage: store.getStudyContext(studyContextId)?.studyLanguage ?? "en"
     },
-    latestPreview: undefined,
-    latestRun: undefined,
-    candidates: [],
+    latestPreview: latestRun
+      ? {
+          studyContextId,
+          sourceIds: latestRun.run.sourceIds,
+          languagePolicy: latestRun.run.languagePolicy,
+          skillAssets: store.listVersionedSkillAssets().filter((asset) =>
+            latestRun.run.skillAssetRefs.some((ref) => ref.id === asset.id)
+          ),
+          sourceChunkCount: latestRun.run.sourceIds.flatMap((sourceId) => store.listSourceChunks(sourceId)).length
+        }
+      : undefined,
+    latestRun,
+    candidates: latestRun?.candidates ?? [],
     checkedAt: now
   };
 }
@@ -1137,6 +1657,14 @@ function parseOptionalPositiveNumber(value: string | undefined): number | undefi
   return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
 }
 
+function parseBooleanEnv(value: string | undefined, fallback: boolean): boolean {
+  if (value === undefined) return fallback;
+  const normalized = value.trim().toLowerCase();
+  if (["1", "true", "yes", "on"].includes(normalized)) return true;
+  if (["0", "false", "no", "off", ""].includes(normalized)) return false;
+  return fallback;
+}
+
 function parseModelConnectionLocalRuntime(value: string | undefined): "ollama" | "llama.cpp" {
   return value === "ollama" ? "ollama" : "llama.cpp";
 }
@@ -1150,6 +1678,12 @@ function defaultModelForRuntime(runtime: ModelConnectionConfig["runtime"]): stri
   if (runtime === "ollama") return "llama3.2";
   if (runtime === "deterministic") return "deterministic-local";
   return "local-model";
+}
+
+function resolveDefaultModelDirectory(env: Readonly<Record<string, string | undefined>>): string {
+  if (env.SYNAPSE_MODEL_DIRECTORY?.trim()) return env.SYNAPSE_MODEL_DIRECTORY.trim();
+  const dataHome = env.XDG_DATA_HOME?.trim() || join(homedir(), ".local", "share");
+  return join(dataHome, "synapse", "models");
 }
 
 function normalizeRequiredString(value: string, field: string): string {

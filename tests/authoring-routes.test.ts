@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { createDeterministicModelGateway, createInMemoryLearningEvidenceStore } from "@synapse/adapters";
 import {
+  discardAuthoringCandidateRoute,
   getAuthoringRunRoute,
+  getLatestAuthoringRunRoute,
   listAuthoringCandidatesRoute,
   listVersionedSkillAssetsRoute,
   previewAuthoringRunRoute,
@@ -26,26 +28,36 @@ function createAuthoringSource() {
     sourceInboxEntryId: inboxEntry.id
   });
 
-  return { store, context, source: normalized.source! };
+  return { store, context, source: normalized.source!, chunks: normalized.chunks };
 }
 
 describe("Native Authoring route contracts", () => {
   it("lists assets, previews, starts, reads, and hands candidates to Ratification without scheduling", async () => {
-    const { store, context, source } = createAuthoringSource();
+    const { store, context, source, chunks } = createAuthoringSource();
+    const quote = {
+      sourceId: source.id,
+      sourceChunkId: chunks[0]!.id,
+      quote: "Posterior is proportional to likelihood times prior."
+    };
     const modelGateway = createDeterministicModelGateway({
       id: "authoring-route-model-1",
       model: "local-authoring",
       text: JSON.stringify({
         candidates: [
-          {
-            conceptLabel: "Bayes theorem",
-            expectedRecall: "Posterior is proportional to likelihood times prior.",
-            answerKey: {
-              expected: "Posterior is proportional to likelihood times prior."
-            },
-            promptFormatPolicy: {
-              primary: "recall",
-              alternates: ["cloze", "choice"],
+	          {
+	            conceptLabel: "Bayes theorem",
+	            promptText: "How does Bayes theorem relate the posterior to the likelihood and prior?",
+	            expectedRecall: "Posterior is proportional to likelihood times prior.",
+	            answerKey: {
+	              expected: "Posterior is proportional to likelihood times prior.",
+	              sourceQuotes: [quote]
+	            },
+	            promptFormatPolicy: {
+	              primary: "recall",
+	              alternates: ["cloze", "choice"],
+	              recall: {
+	                promptText: "How does Bayes theorem relate the posterior to the likelihood and prior?"
+	              },
               cloze: {
                 text: "Posterior is proportional to likelihood times prior.",
                 spans: [{ id: "posterior", start: 0, end: 9, answer: "Posterior" }]
@@ -65,10 +77,12 @@ describe("Native Authoring route contracts", () => {
                     rationale: "This drops the likelihood term."
                   }
                 ]
-              }
-            },
-            sourceAnchorIds: [source.id]
-          }
+	              }
+	            },
+	            sourceAnchorIds: [source.id],
+	            sourceChunkIds: [chunks[0]!.id],
+	            sourceQuotes: [quote]
+	          }
         ]
       })
     });
@@ -85,7 +99,7 @@ describe("Native Authoring route contracts", () => {
       }
     });
 
-    const skillAssetIds = assets.body.skillAssets.map((asset) => asset.id);
+    const skillAssetIds = ["builtin.recall-from-source"];
     const preview = previewAuthoringRunRoute({
       store,
       studyContextId: context.id,
@@ -104,7 +118,7 @@ describe("Native Authoring route contracts", () => {
       body: {
         preview: {
           sourceChunkCount: 1,
-          skillAssets: expect.arrayContaining([expect.objectContaining({ promptKind: "choice" })])
+          skillAssets: [expect.objectContaining({ promptKind: "recall" })]
         }
       }
     });
@@ -132,7 +146,7 @@ describe("Native Authoring route contracts", () => {
             status: "completed",
             modelResponseId: "authoring-route-model-1"
           },
-          candidates: [expect.objectContaining({ status: "queued_for_ratification" })]
+          candidates: [expect.objectContaining({ status: "valid" })]
         }
       }
     });
@@ -156,13 +170,34 @@ describe("Native Authoring route contracts", () => {
       }
     });
     const handedOff = sendAuthoringCandidateToRatificationRoute({ store, candidateId });
+    const repeatedHandOff = sendAuthoringCandidateToRatificationRoute({ store, candidateId });
 
     expect(handedOff).toMatchObject({
       status: 200,
       body: {
         candidate: {
           id: candidateId,
+          status: "queued_for_ratification",
           ratificationCandidateId: expect.any(String)
+        }
+      }
+    });
+    expect(repeatedHandOff).toEqual(handedOff);
+    expect(getLatestAuthoringRunRoute({ store, studyContextId: context.id })).toMatchObject({
+      status: 200,
+      body: {
+        result: {
+          run: { id: runId },
+          candidates: [
+            expect.objectContaining({
+              id: candidateId,
+              status: "queued_for_ratification",
+              answerKey: expect.objectContaining({ expected: "Posterior is proportional to likelihood times prior." }),
+              promptFormatPolicy: expect.objectContaining({ primary: "recall" }),
+              sourceAnchorIds: [source.id],
+              modelResponseId: "authoring-route-model-1"
+            })
+          ]
         }
       }
     });
@@ -177,6 +212,80 @@ describe("Native Authoring route contracts", () => {
       body: {
         retrievalFacet: {
           expectedRecall: "Posterior is proportional to likelihood times prior."
+        }
+      }
+    });
+  });
+
+  it("discards generated candidates before Ratification", async () => {
+    const { store, context, source, chunks } = createAuthoringSource();
+    const quote = {
+      sourceId: source.id,
+      sourceChunkId: chunks[0]!.id,
+      quote: "Posterior is proportional to likelihood times prior."
+    };
+    const modelGateway = createDeterministicModelGateway({
+      id: "authoring-route-discard-1",
+      model: "local-authoring",
+      text: JSON.stringify({
+        candidates: [
+          {
+            conceptLabel: "Bayes theorem",
+            promptText: "How does Bayes theorem relate the posterior to the likelihood and prior?",
+            expectedRecall: "Posterior is proportional to likelihood times prior.",
+            answerKey: {
+              expected: "Posterior is proportional to likelihood times prior.",
+              sourceQuotes: [quote]
+            },
+            promptFormatPolicy: {
+              primary: "recall",
+              alternates: [],
+              recall: {
+                promptText: "How does Bayes theorem relate the posterior to the likelihood and prior?"
+              }
+            },
+            sourceAnchorIds: [source.id],
+            sourceChunkIds: [chunks[0]!.id],
+            sourceQuotes: [quote]
+          }
+        ]
+      })
+    });
+    const started = await startAuthoringRunRoute({
+      store,
+      modelGateway,
+      studyContextId: context.id,
+      body: {
+        sourceIds: [source.id],
+        skillAssetIds: ["builtin.recall-from-source"],
+        languagePolicy: {
+          sourceLanguage: "en",
+          outputLanguage: "en"
+        },
+        requestedAt: "2026-01-02T08:30:00.000Z"
+      }
+    });
+    const candidateId = started.body.result.candidates[0]!.id;
+
+    expect(discardAuthoringCandidateRoute({
+      store,
+      candidateId,
+      body: { discardedAt: "2026-01-02T08:35:00.000Z" }
+    })).toMatchObject({
+      status: 200,
+      body: {
+        candidate: {
+          id: candidateId,
+          status: "discarded",
+          statusUpdatedAt: "2026-01-02T08:35:00.000Z"
+        }
+      }
+    });
+    expect(sendAuthoringCandidateToRatificationRoute({ store, candidateId })).toMatchObject({
+      status: 409,
+      body: {
+        error: {
+          code: "authoring_candidate_discard_failed"
         }
       }
     });

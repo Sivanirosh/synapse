@@ -1,7 +1,18 @@
 import type { ReactNode } from "react";
 
 export function InlineMessageText({ text }: { readonly text: string }) {
-  return <p>{renderStrongText(text)}</p>;
+  return <p>{renderStrongText(toLearnerFacingText(text))}</p>;
+}
+
+export function toLearnerFacingText(text: string): string {
+  return text
+    .replace(/\bStudy Context\b/g, "Deck")
+    .replace(/\bstudy context\b/g, "Deck")
+    .replace(/\bRetrieval Facet\b/g, "Review Card")
+    .replace(/\bretrieval facet\b/g, "Review Card")
+    .replace(/\bRatification\b/g, "approval")
+    .replace(/\bratification\b/g, "approval")
+    .replace(/\bScheduler\b/g, "schedule");
 }
 
 function renderStrongText(text: string): ReactNode[] {

@@ -28,6 +28,8 @@ export type AiWorkflowTraceEventType =
   | "model-task-started"
   | "model-stream-event"
   | "model-task-completed"
+  | "validation-result"
+  | "repair-attempt"
   | "tool-call"
   | "tool-result"
   | "approval-request"

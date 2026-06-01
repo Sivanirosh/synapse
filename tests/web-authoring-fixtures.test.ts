@@ -34,9 +34,9 @@ describe("web authoring contract fixtures", () => {
 
     expect(result.candidates).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ status: "queued_for_ratification", promptFormatPolicy: expect.objectContaining({ primary: "recall" }) }),
-        expect.objectContaining({ status: "queued_for_ratification", promptFormatPolicy: expect.objectContaining({ primary: "cloze" }) }),
-        expect.objectContaining({ status: "queued_for_ratification", promptFormatPolicy: expect.objectContaining({ primary: "choice" }) }),
+        expect.objectContaining({ status: "valid", promptFormatPolicy: expect.objectContaining({ primary: "recall" }) }),
+        expect.objectContaining({ status: "valid", promptFormatPolicy: expect.objectContaining({ primary: "cloze" }) }),
+        expect.objectContaining({ status: "valid", promptFormatPolicy: expect.objectContaining({ primary: "choice" }) }),
         expect.objectContaining({
           status: "rejected",
           validationIssues: expect.arrayContaining([
@@ -46,5 +46,13 @@ describe("web authoring contract fixtures", () => {
       ])
     );
     expect(JSON.stringify(result)).not.toContain("schedulerState");
+
+    const discarded = dataClient.discardAuthoringCandidate(result.candidates[1]!.id);
+    expect(discarded).toMatchObject({ status: "discarded" });
+    expect(dataClient.getAuthoringWorkspace("ctx-bayes").latestRun?.candidates[1]).toEqual(discarded);
+
+    const queued = dataClient.sendAuthoringCandidateToRatification(result.candidates[0]!.id);
+    expect(dataClient.sendAuthoringCandidateToRatification(result.candidates[0]!.id)).toEqual(queued);
+    expect(dataClient.getAuthoringWorkspace("ctx-bayes").latestRun?.candidates[0]).toEqual(queued);
   });
 });

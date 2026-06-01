@@ -12,6 +12,8 @@ import {
 } from "../data/model";
 import { Icon } from "../components/Icon";
 import { InlineMessageText } from "../components/InlineMessageText";
+import { EmptyState, LoadingState, RecoveryNotice } from "../components/UxState";
+import { classifyRecovery } from "../data/recovery";
 import {
   isOpenResponsePayload,
   summarizePayload,
@@ -62,32 +64,26 @@ export function ReviewScreen({
   }
 
   if (status === "loading") {
-    return <div className="panel loading-panel">Starting Review session...</div>;
+    return <LoadingState title="Finding your next Review Card" body="Synapse is checking what is Due in this Deck." />;
   }
 
   if (status === "error") {
     return (
-      <div className="panel error-panel" role="alert" style={{ padding: "var(--s7)", textAlign: "center" }}>
-        <h2 className="t-headline">Review unavailable</h2>
-        <p className="muted measure" style={{ margin: "10px auto 0" }}>{state.loadError}</p>
-        <button type="button" className="btn btn--accent" style={{ marginTop: "var(--s4)" }} onClick={onExit}>
-          Back to Home
-        </button>
-      </div>
+      <RecoveryNotice
+        kind={classifyRecovery({ area: "dashboard", message: state.loadError })}
+        detail={state.loadError}
+        onRetry={() => window.location.reload()}
+      />
     );
   }
 
   if (status === "empty") {
     return (
-      <div className="panel" style={{ padding: "var(--s7)", textAlign: "center" }}>
-        <h2 className="t-headline">Nothing due here</h2>
-        <p className="muted measure" style={{ margin: "10px auto 0" }}>
-          This context has no cards scheduled right now. Pick another context, or come back when something is due.
-        </p>
-        <button type="button" className="btn btn--accent" style={{ marginTop: "var(--s4)" }} onClick={onExit}>
-          Back to Home
-        </button>
-      </div>
+      <EmptyState
+        title="Nothing Due here"
+        body="This Deck has no Review Cards ready right now. Add Source material, or come back when the next review opens."
+        action={<button type="button" className="btn btn--accent" onClick={onExit}>Back to Home</button>}
+      />
     );
   }
 
@@ -99,7 +95,7 @@ export function ReviewScreen({
           <span className="num">{reviewedCount}</span> {reviewedCount === 1 ? "card" : "cards"} reviewed
         </h2>
         <p className="muted measure" style={{ margin: "10px auto 0" }}>
-          Your schedule updates with every memory outcome. Statistics and your Open Learner Model refresh on the next sync.
+          Your schedule updates after each memory rating. Insights refresh on the next sync.
         </p>
         <button type="button" className="btn btn--accent" style={{ marginTop: "var(--s4)" }} onClick={onExit}>
           Back to Home
@@ -176,7 +172,7 @@ export function ReviewScreen({
                         <p className="chat-meta">Grounded tutor</p>
                         <p>
                           I work from your answer, the verdict, and the source context. Ask for a cue,
-                          a plain explanation, or a card you can ratify.
+                          a plain explanation, or a Draft Card idea you can approve later.
                         </p>
                       </div>
                     </article>
@@ -255,16 +251,16 @@ export function ReviewScreen({
               <p className="review-note-sub">{reviewCard.source}</p>
             </div>
 
-            <div className="review-note">
-              <span className="review-note-k">Memory state</span>
-              <div className="review-statline"><span>State</span><span className="num">{reviewCard.fsrs.state}</span></div>
+            <details className="review-note developer-diagnostics">
+              <summary>Developer Diagnostics</summary>
+              <div className="review-statline"><span>Scheduler state</span><span className="num">{reviewCard.fsrs.state}</span></div>
               <div className="review-statline"><span>Due</span><span className="num">{reviewCard.fsrs.due}</span></div>
               <div className="review-statline">
                 <span>Stability</span>
                 <span className="num">{reviewCard.fsrs.stability != null ? `${reviewCard.fsrs.stability}d` : "-"}</span>
               </div>
               <div className="review-statline"><span>Session</span><span className="num">{reviewedCount + 1} / {total}</span></div>
-            </div>
+            </details>
           </aside>
         </div>
       </div>
@@ -347,18 +343,18 @@ function MemoryOutcomeDock({
   const submitLabel = agentCall ? `Accept ${agentCall}` : nextLabel;
 
   return (
-    <div className="review-outcome" aria-label="Memory outcome">
+    <div className="review-outcome" aria-label="Memory rating">
       <div className="review-outcome__head">
         <div>
-          <span className="review-note-k">Memory outcome</span>
+          <span className="review-note-k">Memory rating</span>
           {agentCall ? (
             <p className="review-outcome__call">Suggested rating: <b>{agentCall}</b> · next in {card.intervals[agentCall]}</p>
           ) : rating ? (
             <p className="review-outcome__call">Your rating: <b>{rating}</b> · next in {card.intervals[rating]}</p>
           ) : calibration ? (
-            <p className="review-outcome__call">Calibration: {calibration} · schedule unchanged</p>
+            <p className="review-outcome__call">Prompt feedback: {calibration} · schedule unchanged</p>
           ) : (
-            <p className="muted review-outcome__hint">Rate from memory, or flag a prompt problem.</p>
+            <p className="muted review-outcome__hint">Rate from memory, or flag a problem with this Review Card.</p>
           )}
         </div>
         {agentCall && (
@@ -422,7 +418,7 @@ function MemoryOutcomeDock({
         <div className="review-outcome__submit">
           <span className="faint num">
             {rating
-              ? `${rating} · next in ${card.intervals[rating]} (FSRS)`
+                ? `${rating} · next in ${card.intervals[rating]}`
               : `${calibration} · schedule unchanged`}
           </span>
           <button type="button" className="btn btn--accent" onClick={onAdvance}>
@@ -469,8 +465,11 @@ function FeedbackMessage({
         )}
         {state === "failed" && scenario.result === "failed" && (
           <>
-            <p>I could not produce a verdict. {scenario.job.errorMessage ?? "The model was unavailable."}</p>
-            <p className="faint">Manual rating stays available below.</p>
+            <RecoveryNotice
+              kind="feedback_failed"
+              detail={scenario.job.errorMessage ?? "The Local Model was unavailable."}
+              compact
+            />
           </>
         )}
         {state === "completed" && scenario.result === "completed" && <VerdictBody verdict={scenario.verdict} />}
@@ -501,11 +500,14 @@ function VerdictBody({ verdict, late = false }: { readonly verdict: FeedbackVerd
         </div>
       )}
       <div className="review-tags review-evidence">
-        <span className="chip">Evidence saved</span>
-        <span className="chip">Model: {verdict.model.model}</span>
-        {verdict.sourceAnchorIds.length > 0 && <span className="chip">{verdict.sourceAnchorIds.length} source anchors</span>}
+        <span className="chip">Feedback saved</span>
+        <details className="developer-diagnostics developer-diagnostics--inline">
+          <summary>Developer Diagnostics</summary>
+          <span className="chip">Model: {verdict.model.model}</span>
+          {verdict.sourceAnchorIds.length > 0 && <span className="chip">{verdict.sourceAnchorIds.length} source anchors</span>}
+        </details>
       </div>
-      {late && <p className="faint">This verdict arrived after manual rating and was stored as learning evidence.</p>}
+      {late && <p className="faint">This feedback arrived after your memory rating and was saved.</p>}
     </div>
   );
 }
@@ -690,9 +692,9 @@ function formatCorrectness(correctness: FeedbackVerdict["correctness"]): string 
 }
 
 function chatEventLabels(event: ChatTurnEvent): readonly string[] {
-  if (event.kind === "tool-result") return [event.toolName === "sourceContext.read" ? "Read context" : event.toolName];
-  if (event.kind === "proposal") return ["Proposal", "Ratification required"];
-  if (event.kind === "approval-request") return ["Ratification required"];
+  if (event.kind === "tool-result") return [event.toolName === "sourceContext.read" ? "Read Sources" : "Checked study data"];
+  if (event.kind === "proposal") return ["Draft Card idea", "Approval required"];
+  if (event.kind === "approval-request") return ["Approval required"];
   if (event.kind === "tutor-turn") return ["Tutor move"];
   return [];
 }

@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Locator } from "@playwright/test";
 
 const apiBaseUrl = `http://127.0.0.1:${process.env.SYNAPSE_WORKFLOW_API_PORT ?? 4284}/api`;
 
@@ -7,17 +7,61 @@ test.beforeEach(async () => {
   expect(response.ok).toBe(true);
 });
 
+test("empty Home creates, opens, renames, archives, and persists a learner Deck", async ({ page }) => {
+  await archiveAllDecks();
+  await page.goto("/");
+
+  await expect(page.getByRole("heading", { name: "Start your first Deck" })).toBeVisible();
+  await expect(page.getByText("Bayes revision")).toHaveCount(0);
+
+  await page.getByLabel("Deck name").fill("Bayes revision");
+  await page.getByRole("button", { name: "Create Deck" }).click();
+  await expect(page.getByText("Bayes revision").first()).toBeVisible();
+  await expect(page.getByText("0 sources")).toBeVisible();
+  await expect(page.getByText("0 cards")).toBeVisible();
+  await expect(page.getByText("0 due")).toBeVisible();
+
+  await page.getByRole("button", { name: "Open Bayes revision" }).click();
+  await expect(page.getByRole("heading", { name: "Build cards from Sources" })).toBeVisible();
+  await page.getByRole("button", { name: "Home" }).click();
+
+  await page.reload();
+  await expect(page.getByText("Bayes revision").first()).toBeVisible();
+
+  await page.getByRole("button", { name: "Deck actions for Bayes revision" }).click();
+  await page.getByRole("menuitem", { name: "Rename" }).click();
+  await page.getByLabel("Rename Deck").fill("Bayes exam prep");
+  await page.getByRole("button", { name: "Save Deck name" }).click();
+  await expect(page.getByText("Bayes exam prep").first()).toBeVisible();
+
+  await page.getByRole("button", { name: "Deck actions for Bayes exam prep" }).click();
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.getByRole("menuitem", { name: "Archive" }).click();
+  await expect(page.getByRole("heading", { name: "Start your first Deck" })).toBeVisible();
+  await expect(page.getByText("Bayes exam prep")).toHaveCount(0);
+});
+
+async function archiveAllDecks() {
+  const response = await fetch(`${apiBaseUrl}/study-contexts`);
+  expect(response.ok).toBe(true);
+  const body = await response.json() as { readonly decks?: readonly { readonly id: string }[] };
+  for (const deck of body.decks ?? []) {
+    const archive = await fetch(`${apiBaseUrl}/study-contexts/${deck.id}/archive`, { method: "POST" });
+    expect(archive.ok).toBe(true);
+  }
+}
+
 test("local API backed review records response, feedback, memory outcome, and insights", async ({ page }) => {
   await page.goto("/");
 
   await expect(page.getByRole("heading", { name: "Synapse" })).toBeVisible();
-  await expect(page.getByText("Learning truth is served by the local API")).toBeVisible();
+  await expect(page.getByText("Your learning progress is saved locally")).toBeVisible();
   await expect(page.getByLabel("Local model status")).toContainText("Local model live");
   await expect(page.getByText("Bayes revision").first()).toBeVisible();
 
   await page.getByRole("button", { name: "Study now" }).click();
   await expect(page.getByRole("heading", { name: "Write the answer from memory." })).toBeVisible();
-  await expect(page.getByText("Prompt shown")).toBeVisible();
+  await expect(page.getByText("Answer first")).toBeVisible();
   await expect(page.getByRole("button", { name: "Submit answer" })).toBeDisabled();
   await expect(page.getByText(/Posterior is proportional to likelihood times prior/)).toHaveCount(0);
 
@@ -52,12 +96,50 @@ test("local API backed review records response, feedback, memory outcome, and in
   await expect(page.getByText(/Grounded tutor/)).toBeVisible();
 
   await page.getByRole("button", { name: "Insights" }).click();
-  await expect(page.getByRole("heading", { name: "Statistics & Open Learner Model" })).toBeVisible();
-  await expect(page.getByLabel("Backend statistics")).toContainText("Reviews");
+  await expect(page.getByRole("heading", { name: "Insights" })).toBeVisible();
+  await expect(page.getByLabel("Deck Insights")).toContainText("Reviews");
+  await page.getByText("Developer Diagnostics").click();
   await expect(page.getByText("Semantic Memory Index")).toBeVisible();
   await page.getByRole("button", { name: "Rebuild index" }).click();
   await expect(page.getByText(/ready|empty/)).toBeVisible();
 });
+
+test("Decks tab browses and filters all Review Cards", async ({ page }) => {
+  await page.setViewportSize({ width: 1170, height: 715 });
+  await page.goto("/");
+
+  await page.getByRole("button", { name: "Decks" }).click();
+  await expect(page.getByRole("heading", { name: "Browse Review Cards" })).toBeVisible();
+  await expect(page.getByText("This Source could not be added.")).toHaveCount(0);
+  await expectNoOverlap(page.locator(".deck-library__filters"), page.locator(".deck-library__detail"));
+  await expect(page.getByRole("button", { name: /Bayes revision/ })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByLabel("Review Cards")).toContainText("Bayes theorem");
+  await expect(page.getByLabel("Review Cards")).toContainText("Conditional probability");
+  await expect(page.getByLabel("Review Cards")).toContainText("Independence");
+
+  await page.getByRole("button", { name: /Bayes theorem/ }).click();
+  await expect(page.getByLabel("Review Card detail")).toContainText("Posterior is proportional to likelihood times prior.");
+  await expect(page.getByLabel("Review Card detail")).toContainText("Source anchors");
+
+  await page.getByLabel("Search").fill("conditional");
+  await expect(page.getByLabel("Review Cards")).toContainText("Conditional probability");
+  await expect(page.getByLabel("Review Cards")).not.toContainText("Bayes theorem");
+
+  await page.reload();
+  await page.getByRole("button", { name: "Decks" }).click();
+  await expect(page.getByRole("button", { name: /Bayes revision/ })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByLabel("Review Cards")).toContainText("Bayes theorem");
+});
+
+async function expectNoOverlap(first: Locator, second: Locator) {
+  const [firstBox, secondBox] = await Promise.all([first.boundingBox(), second.boundingBox()]);
+  expect(firstBox).not.toBeNull();
+  expect(secondBox).not.toBeNull();
+  const a = firstBox!;
+  const b = secondBox!;
+  const overlaps = !(a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y);
+  expect(overlaps).toBe(false);
+}
 
 test("review feedback conversation is anchored to persisted feedback context", async ({ page }) => {
   await page.goto("/");
@@ -70,33 +152,33 @@ test("review feedback conversation is anchored to persisted feedback context", a
 
   await page.getByLabel("Review feedback message").fill("Can you make this misconception into a card?");
   await page.getByRole("button", { name: "Send" }).click();
-  await expect(page.getByText(/read this Study Context/i)).toBeVisible();
-  await expect(page.getByText("Proposal", { exact: true })).toBeVisible();
-  await expect(page.getByText("Ratification required")).toBeVisible();
+  await expect(page.getByText(/read this Deck/i)).toBeVisible();
+  await expect(page.getByText("Draft Card idea", { exact: true })).toBeVisible();
+  await expect(page.getByText("Approval required")).toBeVisible();
 });
 
 test("review mode keeps chat separate until a feedback verdict exists", async ({ page }) => {
   await page.goto("/");
 
   await page.getByRole("button", { name: "Study now" }).click();
-  await expect(page.getByText("Prompt shown")).toBeVisible();
+  await expect(page.getByText("Answer first")).toBeVisible();
   await expect(page.getByLabel("Review feedback conversation")).toHaveCount(0);
   await expect(page.getByLabel("Open chat dock")).toHaveCount(0);
 
   await page.getByRole("button", { name: "Chat", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Study-context chat" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Study chat" })).toBeVisible();
   await page.getByLabel("Chat composer").fill("Hey");
   await page.getByRole("button", { name: "Send" }).click();
-  await expect(page.getByText(/read this Study Context/)).toBeVisible();
+  await expect(page.getByText(/read this Deck/)).toBeVisible();
 });
 
 test("authoring ingests source, generates candidates, and ratifies before scheduling", async ({ page }) => {
   await page.goto("/");
 
   await page.getByRole("button", { name: "Authoring" }).click();
-  await expect(page.getByRole("heading", { name: "Build prompts from source" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Build cards from Sources" })).toBeVisible();
   await expect(page.getByText("Lecture 4 - Conditional probability")).toBeVisible();
-  await page.getByText("Provider boundary").click();
+  await page.getByText("Developer Diagnostics").first().click();
   await expect(page.getByText("Synapse native Authoring")).toBeVisible();
 
   await page.getByLabel("Title").fill("Bayes pasted source");
@@ -105,18 +187,31 @@ test("authoring ingests source, generates candidates, and ratifies before schedu
   await expect(page.getByText("Bayes pasted source")).toBeVisible();
 
   await page.getByRole("button", { name: "Preview" }).click();
-  await expect(page.getByLabel("Authoring preview")).toContainText("eligible chunks");
+  await expect(page.getByLabel("Authoring preview")).toContainText("Source sections");
 
-  await page.getByRole("button", { name: "Generate candidates" }).click();
-  await expect(page.getByText("Bayes theorem")).toBeVisible();
-  await expect(page.getByText("Bayes cloze")).toBeVisible();
-  await expect(page.getByText("Bayes MCQ")).toBeVisible();
+  await page.route("**/api/contexts/*/authoring/runs", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 3_200));
+    await route.continue();
+  });
+  await page.getByRole("button", { name: "Generate Draft Cards" }).click();
+  const generationProgress = page.getByRole("status", { name: "Generation progress" });
+  await expect(generationProgress).toContainText("Model is generating Draft Cards");
+  await expect(generationProgress).toContainText("3 atomic tasks");
+  await expect(generationProgress).toContainText("Waiting for the local model to finish", { timeout: 4_000 });
+  await expect(page.getByText("Bayes theorem", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText(/Bayes (theorem )?cloze/).first()).toBeVisible();
+  await expect(page.getByText(/Bayes (theorem )?(choice|MCQ)/).first()).toBeVisible();
+  await expect(page.getByText("3 ready")).toBeVisible();
   await expect(page.getByText("0 rejected")).toBeVisible();
 
-  await page.getByRole("button", { name: "Send to Ratification" }).first().click();
-  await expect(page.getByRole("button", { name: "In Ratification queue" })).toBeVisible();
-  await page.getByRole("button", { name: "Ratify card" }).first().click();
-  await expect(page.getByRole("button", { name: "Ratified" })).toBeVisible();
+  await page.getByRole("button", { name: "Discard Draft Card" }).first().click();
+  await expect(page.getByText("2 ready")).toBeVisible();
+  await expect(page.getByText("1 discarded")).toBeVisible();
+
+  await page.getByRole("button", { name: "Approve for Review" }).first().click();
+  await expect(page.getByRole("button", { name: "Ready for Review approval" })).toBeVisible();
+  await page.getByRole("button", { name: "Add to Review" }).first().click();
+  await expect(page.getByRole("button", { name: "Review Card ready" })).toBeVisible();
 
   await page.getByRole("button", { name: "Review", exact: true }).click();
   await expect(page.getByText(/Write the answer from memory|Fill the missing span|Choose the best answer/)).toBeVisible();
@@ -126,10 +221,14 @@ test("chat tab and voice transcript routing use backend runtime seams", async ({
   await page.goto("/");
 
   await page.getByRole("button", { name: "Chat", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Study-context chat" })).toBeVisible();
-  await page.getByLabel("Chat composer").fill("What should I review next?");
+  await expect(page.getByRole("heading", { name: "Study chat" })).toBeVisible();
+  await page.getByLabel("Chat composer").fill("Turn this misconception into a card");
   await page.getByRole("button", { name: "Send" }).click();
-  await expect(page.getByText(/read this Study Context/)).toBeVisible();
+  await expect(page.getByText(/read this Deck/)).toBeVisible();
+  await expect(page.getByText("Draft Card idea", { exact: true })).toBeVisible();
+  await expect(page.getByText("Approval required", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Copy response" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Regenerate response" })).toBeVisible();
 
   await page.getByRole("button", { name: "Route voice transcript" }).click();
   await expect(page.getByText("Voice routed to chat")).toBeVisible();

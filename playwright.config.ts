@@ -14,7 +14,7 @@ export default defineConfig({
   },
   webServer: [
     {
-      command: `SYNAPSE_MODEL_RUNTIME=deterministic SYNAPSE_API_PORT=${apiPort} pnpm dev:api`,
+      command: `SYNAPSE_MODEL_RUNTIME=deterministic SYNAPSE_DB=:memory: SYNAPSE_DEMO_DATA=1 SYNAPSE_API_PORT=${apiPort} pnpm dev:api`,
       url: `${apiBaseUrl}/health`,
       reuseExistingServer: false,
       stdout: "pipe",

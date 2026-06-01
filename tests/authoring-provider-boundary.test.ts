@@ -25,12 +25,17 @@ function createAuthoringSource() {
     sourceInboxEntryId: inboxEntry.id
   });
 
-  return { store, context, source: normalized.source! };
+  return { store, context, source: normalized.source!, chunks: normalized.chunks };
 }
 
 describe("Authoring Recipe Provider boundary", () => {
   it("keeps the native provider available when no external providers are installed", async () => {
-    const { store, context, source } = createAuthoringSource();
+    const { store, context, source, chunks } = createAuthoringSource();
+    const quote = {
+      sourceId: source.id,
+      sourceChunkId: chunks[0]!.id,
+      quote: "Posterior is proportional to likelihood times prior."
+    };
     const nativeProvider = createNativeAuthoringRecipeProvider({
       store,
       modelGateway: createDeterministicModelGateway({
@@ -38,18 +43,25 @@ describe("Authoring Recipe Provider boundary", () => {
         model: "local-authoring",
         text: JSON.stringify({
           candidates: [
-            {
-              conceptLabel: "Bayes theorem",
-              expectedRecall: "Posterior is proportional to likelihood times prior.",
-              answerKey: {
-                expected: "Posterior is proportional to likelihood times prior."
-              },
-              promptFormatPolicy: {
-                primary: "recall",
-                alternates: []
-              },
-              sourceAnchorIds: [source.id]
-            }
+	            {
+	              conceptLabel: "Bayes theorem",
+	              promptText: "How does Bayes theorem relate the posterior to the likelihood and prior?",
+	              expectedRecall: "Posterior is proportional to likelihood times prior.",
+	              answerKey: {
+	                expected: "Posterior is proportional to likelihood times prior.",
+	                sourceQuotes: [quote]
+	              },
+	              promptFormatPolicy: {
+	                primary: "recall",
+	                alternates: [],
+	                recall: {
+	                  promptText: "How does Bayes theorem relate the posterior to the likelihood and prior?"
+	                }
+	              },
+	              sourceAnchorIds: [source.id],
+	              sourceChunkIds: [chunks[0]!.id],
+	              sourceQuotes: [quote]
+	            }
           ]
         })
       })
@@ -78,7 +90,7 @@ describe("Authoring Recipe Provider boundary", () => {
       })
     ).resolves.toMatchObject({
       providerId: "native.synapse-authoring",
-      candidates: [expect.objectContaining({ status: "queued_for_ratification" })]
+      candidates: [expect.objectContaining({ status: "valid" })]
     });
   });
 

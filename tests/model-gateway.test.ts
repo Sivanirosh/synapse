@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   createDeterministicModelGateway,
   generateAuthoringCandidatesWithModelGateway,
+  generateQuestionCandidateWithModelGateway,
   createLlamaCppModelGateway,
   createLocalModelGateway,
   createOllamaModelGateway,
@@ -312,17 +313,21 @@ describe("Model Gateway seam", () => {
                   role: "assistant",
                   content: JSON.stringify({
                     candidates: [
-                      {
-                        conceptLabel: "Bayes theorem",
-                        expectedRecall: "Posterior is proportional to likelihood times prior.",
-                        answerKey: {
-                          expected: "Posterior is proportional to likelihood times prior."
-                        },
-                        promptFormatPolicy: {
-                          primary: "recall",
-                          alternates: []
-                        },
-                        sourceAnchorIds: ["source-1"]
+	                      {
+	                        conceptLabel: "Bayes theorem",
+	                        promptText: "How does Bayes theorem relate the posterior to the likelihood and prior?",
+	                        expectedRecall: "Posterior is proportional to likelihood times prior.",
+	                        answerKey: {
+	                          expected: "Posterior is proportional to likelihood times prior."
+	                        },
+	                        promptFormatPolicy: {
+	                          primary: "recall",
+	                          alternates: [],
+	                          recall: {
+	                            promptText: "How does Bayes theorem relate the posterior to the likelihood and prior?"
+	                          }
+	                        },
+	                        sourceAnchorIds: ["source-1"]
                       }
                     ]
                   })
@@ -383,6 +388,93 @@ describe("Model Gateway seam", () => {
     });
   });
 
+  it("runs an atomic question-generation task through the same provider-agnostic gateway seam", async () => {
+    const requests: ModelGatewayRequest[] = [];
+    const gateway: ModelGateway = {
+      async run(request) {
+        requests.push(request);
+        const text = JSON.stringify({
+          candidate: {
+            conceptLabel: "Bayes posterior update",
+            promptText: "How does Bayes theorem relate the posterior to the likelihood and prior?",
+            expectedRecall: "Posterior is proportional to likelihood times prior.",
+            answerKey: {
+              expected: "Posterior is proportional to likelihood times prior."
+            },
+            promptFormatPolicy: {
+              primary: "recall",
+              alternates: [],
+              recall: {
+                promptText: "How does Bayes theorem relate the posterior to the likelihood and prior?"
+              }
+            },
+            sourceAnchorIds: ["source-1"],
+            sourceChunkIds: ["chunk-1"],
+            sourceQuotes: [
+              {
+                sourceId: "source-1",
+                sourceChunkId: "chunk-1",
+                quote: "Posterior is proportional to likelihood times prior."
+              }
+            ]
+          }
+        });
+
+        return {
+          id: "question-candidate-1",
+          model: request.model,
+          text,
+          chunks: [
+            { type: "text-delta", text },
+            { type: "finish", finishReason: "stop" }
+          ],
+          finishReason: "stop"
+        };
+      }
+    };
+
+    const result = await generateQuestionCandidateWithModelGateway(gateway, {
+      model: "api-or-local-authoring",
+      promptKind: "recall",
+      sourceText: "Posterior is proportional to likelihood times prior.",
+      sourceChunk: {
+        id: "chunk-1",
+        sourceId: "source-1",
+        text: "Posterior is proportional to likelihood times prior."
+      },
+      languagePolicy: { sourceLanguage: "en", outputLanguage: "en" },
+      skillAsset: { id: "builtin.recall-from-source", version: "2026-05-31.1", promptKind: "recall" },
+      sessionId: "authoring-task-1",
+      metadata: {
+        studyContextId: "ctx-1",
+        sourceIds: ["source-1"]
+      }
+    });
+
+    expect(requests).toHaveLength(1);
+    expect(requests[0]).toMatchObject({
+      responseFormat: "json",
+      responseJsonName: "RecallQuestionCandidate",
+      metadata: expect.objectContaining({
+        sessionId: "authoring-task-1"
+      })
+    });
+    expect(JSON.parse(requests[0]!.messages.find((message) => message.role === "user")!.content)).toMatchObject({
+      promptKind: "recall",
+      sessionId: "authoring-task-1",
+      allowedSourceAnchorIds: ["source-1"]
+    });
+    expect(result).toMatchObject({
+      id: "question-candidate-1",
+      value: {
+        candidate: expect.objectContaining({
+          conceptLabel: "Bayes posterior update",
+          sourceAnchorIds: ["source-1"]
+        })
+      }
+    });
+  });
+
   it("repairs authoring output that only contains a title before persistence validation", async () => {
     const requests: ModelGatewayRequest[] = [];
     const gateway: ModelGateway = {
@@ -392,17 +484,21 @@ describe("Model Gateway seam", () => {
         const text = JSON.stringify({
           candidates: [
             isRepair
-              ? {
-                  conceptLabel: "Swiss Confederation founding date",
-                  expectedRecall: "The traditional founding date of the Swiss Confederation is 1 August 1291.",
-                  answerKey: {
-                    expected: "1 August 1291"
-                  },
-                  promptFormatPolicy: {
-                    primary: "recall",
-                    alternates: []
-                  },
-                  sourceAnchorIds: ["source-1"]
+	              ? {
+	                  conceptLabel: "Swiss Confederation founding date",
+	                  promptText: "When was the Swiss Confederation traditionally founded?",
+	                  expectedRecall: "The traditional founding date of the Swiss Confederation is 1 August 1291.",
+	                  answerKey: {
+	                    expected: "1 August 1291"
+	                  },
+	                  promptFormatPolicy: {
+	                    primary: "recall",
+	                    alternates: [],
+	                    recall: {
+	                      promptText: "When was the Swiss Confederation traditionally founded?"
+	                    }
+	                  },
+	                  sourceAnchorIds: ["source-1"]
                 }
               : {
                   conceptLabel: "Date de la fondation de la Confédération suisse"

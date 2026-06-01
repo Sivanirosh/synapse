@@ -45,16 +45,13 @@ export function Shell(props: ShellProps) {
       <div className="content">
         <header className="topbar">
           <span className="topbar-brand" aria-hidden="true">Sy</span>
-          <h1 className="t-title" style={{ fontWeight: 720 }}>Synapse</h1>
-          <span className="chip" aria-label={`Active context ${props.contextName}`}>{props.contextName}</span>
-          {props.due > 0 && (
-            <span className="chip chip--accent num">{props.due} {translate("dueNow", props.locale)}</span>
-          )}
+          <h1 className="sr-only">Synapse</h1>
           <span
-            className={`chip ${props.localModel?.status === "available" ? "chip--accent" : ""}`}
+            className="chip model-chip"
             aria-label="Local model status"
             title={props.localModel?.errorMessage ?? props.localModel?.responseText ?? undefined}
           >
+            <span className={`model-dot model-dot--${modelDotState(props.localModel, props.localModelChecking)}`} aria-hidden="true" />
             {formatLocalModelStatus(props.localModel, props.localModelChecking)}
           </span>
           <div className="row" style={{ marginLeft: "auto", gap: "var(--s2)" }}>
@@ -93,4 +90,13 @@ function formatLocalModelStatus(model: LocalModelHealthStatus | null | undefined
   if (model?.status === "available") return `Local model live · ${model.model ?? "configured"}`;
   if (model?.status === "unavailable") return "Local model offline";
   return "Local model unknown";
+}
+
+// Status is a quiet dot, not the ochre lamp: ochre is reserved for the primary
+// action. The text label carries the meaning, so the colour is never load-bearing.
+function modelDotState(model: LocalModelHealthStatus | null | undefined, checking: boolean | undefined): "live" | "offline" | "checking" | "unknown" {
+  if (model?.status === "available") return "live";
+  if (model?.status === "unavailable") return "offline";
+  if (checking && !model) return "checking";
+  return "unknown";
 }

@@ -579,13 +579,13 @@ function selectStatus(state: ReviewInteractionState, total: number): ReviewInter
 }
 
 function selectPhase(state: ReviewInteractionState): string {
-  if (state.feedbackState === "late") return "Late feedback saved";
+  if (state.feedbackState === "late") return "Feedback saved";
   if (state.memoryOutcomeSource === "agent" && state.rating) return "Rating suggestion ready";
-  if (state.rating || state.submittedOutcome?.kind === "memory") return "Outcome selected";
-  if (state.feedbackState === "pending") return "Feedback pending";
-  if (state.feedbackState === "failed") return "Manual rating available";
-  if (state.feedbackState === "completed") return "Feedback verdict ready";
-  return "Prompt shown";
+  if (state.rating || state.submittedOutcome?.kind === "memory") return "Rating selected";
+  if (state.feedbackState === "pending") return "Checking answer";
+  if (state.feedbackState === "failed") return "Rate from memory";
+  if (state.feedbackState === "completed") return "Feedback ready";
+  return "Answer first";
 }
 
 function isMemoryRating(value: unknown): value is MemoryRating {

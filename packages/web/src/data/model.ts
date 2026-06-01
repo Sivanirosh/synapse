@@ -12,6 +12,9 @@ import type {
   AuthoringSkillAsset,
   ChatDockThread,
   ChatTurnEvent,
+  Dashboard,
+  DashboardStat,
+  DeckSummary,
   DeterministicFeedback,
   FeedbackJob,
   FeedbackVerdict,
@@ -19,7 +22,7 @@ import type {
   PromptInstance
 } from "@synapse/contracts";
 
-export type StudyContextMode = "personal" | "course-exam";
+export type StudyContextMode = DeckSummary["mode"];
 
 export type MemoryRating = "Again" | "Hard" | "Good" | "Easy";
 export const MEMORY_RATINGS: readonly MemoryRating[] = ["Again", "Hard", "Good", "Easy"];
@@ -57,29 +60,8 @@ export type FsrsState = {
   readonly due: string;
 };
 
-export type StudyContextSummary = {
-  readonly id: string;
-  readonly name: string;
-  readonly mode: StudyContextMode;
-  readonly studyLanguage: string;
-  readonly due: number;
-  readonly facets: number;
-  readonly retention: number;
-};
-
-export type DashboardStat = {
-  readonly key: string;
-  readonly label: string;
-  readonly value: string;
-};
-
-export type Dashboard = {
-  readonly dueTotal: number;
-  readonly primaryContextId: string;
-  readonly stats: readonly DashboardStat[];
-  readonly contexts: readonly StudyContextSummary[];
-  readonly recent: readonly string[];
-};
+export type StudyContextSummary = DeckSummary;
+export type { Dashboard, DashboardStat };
 
 export type AuthoringSourceItem = {
   readonly id: string;

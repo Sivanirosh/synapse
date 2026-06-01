@@ -1,4 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createSynapseLocalApi } from "../packages/server/src/local-api.ts";
 
 describe("local API model health", () => {
@@ -40,6 +43,95 @@ describe("local API model health", () => {
         responseText: "synapse-local-ok"
       }
     });
+  });
+
+  it("reports storage runtime and keeps demo data opt-in", async () => {
+    const api = createSynapseLocalApi({
+      databasePath: ":memory:",
+      env: { SYNAPSE_MODEL_RUNTIME: "deterministic" }
+    });
+
+    const healthResponse = await api.handle(new Request("http://127.0.0.1:4184/api/health"));
+    const health = await healthResponse.json();
+    const dashboardResponse = await api.handle(new Request("http://127.0.0.1:4184/api/dashboard"));
+    const dashboard = await dashboardResponse.json() as { readonly contexts: readonly { readonly name: string }[] };
+
+    expect(health).toMatchObject({
+      status: "ok",
+      app: "synapse",
+      runtime: {
+        databaseMode: "memory-test",
+        demoMode: false,
+        modelSource: "local",
+        modelRuntime: "deterministic"
+      }
+    });
+    expect(dashboard.contexts.map((context) => context.name)).not.toContain("Bayes revision");
+  });
+
+  it("seeds the sample Bayes workspace only in explicit demo mode", async () => {
+    const api = createSynapseLocalApi({
+      databasePath: ":memory:",
+      env: {
+        SYNAPSE_MODEL_RUNTIME: "deterministic",
+        SYNAPSE_DEMO_DATA: "1"
+      }
+    });
+
+    const dashboardResponse = await api.handle(new Request("http://127.0.0.1:4184/api/dashboard"));
+    const dashboard = await dashboardResponse.json() as { readonly contexts: readonly { readonly name: string }[] };
+
+    expect(dashboard.contexts.map((context) => context.name)).toContain("Bayes revision");
+  });
+
+  it("persists Study Context state across API restarts when a database path is configured", () => {
+    const dir = mkdtempSync(join(tmpdir(), "synapse-runtime-"));
+    const databasePath = join(dir, "synapse.sqlite");
+
+    try {
+      const firstApi = createSynapseLocalApi({
+        databasePath,
+        env: { SYNAPSE_MODEL_RUNTIME: "deterministic" }
+      });
+      firstApi.store.createStudyContext({
+        name: "Custom durable deck",
+        mode: "personal",
+        studyLanguage: "en"
+      });
+
+      const secondApi = createSynapseLocalApi({
+        databasePath,
+        env: { SYNAPSE_MODEL_RUNTIME: "deterministic" }
+      });
+
+      expect(secondApi.store.listStudyContexts().map((context) => context.name)).toEqual(["Custom durable deck"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("does not allow test reset against a persistent runtime", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "synapse-runtime-"));
+    const databasePath = join(dir, "synapse.sqlite");
+
+    try {
+      const api = createSynapseLocalApi({
+        databasePath,
+        env: { SYNAPSE_MODEL_RUNTIME: "deterministic" }
+      });
+
+      const response = await api.handle(new Request("http://127.0.0.1:4184/api/test/reset", { method: "POST" }));
+      const body = await response.json();
+
+      expect(response.status).toBe(403);
+      expect(body).toMatchObject({
+        error: {
+          code: "test_reset_unavailable"
+        }
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("exposes and updates redacted model connection settings", async () => {
@@ -101,7 +193,8 @@ describe("local API model health", () => {
 describe("local API review session start", () => {
   it("deduplicates concurrent browser replay of the initial review start command", async () => {
     const api = createSynapseLocalApi({
-      env: { SYNAPSE_MODEL_RUNTIME: "deterministic" }
+      env: { SYNAPSE_MODEL_RUNTIME: "deterministic" },
+      seedDemoData: true
     });
 
     const dashboardResponse = await api.handle(new Request("http://127.0.0.1:4184/api/dashboard"));

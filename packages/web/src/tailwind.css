@@ -1,0 +1,86 @@
+/* shadcn/ui foundation, themed to the Public Reading Room.
+   Deliberate choices for coexistence with the hand-written styles.css:
+   - NO preflight import: Tailwind's global reset would clobber the six screens
+     still on bespoke CSS (svg{display:block} icon shifts, button/list resets).
+     We pull only theme + utilities; shadcn components style themselves.
+   - shadcn's semantic tokens are BRIDGED to --syn-* (set by app/theme.ts), so
+     every shadcn component inherits the warm-graphite/ochre palette and flips
+     light/night automatically — no generic shadcn look, no second theme. */
+@layer theme, base, components, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities);
+@import "tw-animate-css";
+
+/* Night mode is driven by [data-appearance-mode="night"] on <html>, not .dark. */
+@custom-variant dark (&:where([data-appearance-mode="night"], [data-appearance-mode="night"] *));
+
+:root {
+  --radius: 0.625rem;
+  --background: var(--syn-canvas);
+  --foreground: var(--syn-ink);
+  --card: var(--syn-panel);
+  --card-foreground: var(--syn-ink);
+  --popover: var(--syn-raised);
+  --popover-foreground: var(--syn-ink);
+  --primary: var(--syn-accent);
+  --primary-foreground: var(--syn-on-accent);
+  --secondary: var(--syn-sunken);
+  --secondary-foreground: var(--syn-ink);
+  --muted: var(--syn-sunken);
+  --muted-foreground: var(--syn-muted);
+  --accent: var(--syn-accent-soft);
+  --accent-foreground: var(--syn-ink);
+  --destructive: var(--syn-danger);
+  --destructive-foreground: var(--syn-on-accent);
+  --border: var(--syn-border);
+  --input: var(--syn-border-strong);
+  --ring: var(--syn-focus);
+}
+
+@theme inline {
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --font-sans: var(--syn-font);
+}
+
+@layer base {
+  /* Tailwind v4 defaults bare `border` to currentColor; shadcn expects the
+     token. Only sets a *default* color — existing `border: 1px solid …`
+     shorthands keep winning, so the bespoke screens are unaffected. */
+  *,
+  ::before,
+  ::after {
+    border-color: var(--border);
+  }
+  /* Preflight-equivalent control reset, scoped to form controls only so the
+     few raw shadcn elements inherit the type system instead of UA defaults. */
+  button,
+  input,
+  optgroup,
+  select,
+  textarea {
+    font: inherit;
+    letter-spacing: inherit;
+    color: inherit;
+  }
+}

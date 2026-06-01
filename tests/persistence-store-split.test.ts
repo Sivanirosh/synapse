@@ -66,6 +66,7 @@ const publicStoreMethods = [
   "previewAuthoringRun",
   "startAuthoringRun",
   "getAuthoringRun",
+  "getLatestAuthoringRun",
   "listAuthoringCandidates",
   "sendCandidateToRatification"
 ] as const;
@@ -121,6 +122,11 @@ async function seedWorkflow(store: SynapsePersistenceStore) {
     sourceInboxEntryId: inboxEntry.id
   });
   const source = normalized.source!;
+  const quote = {
+    sourceId: source.id,
+    sourceChunkId: normalized.chunks[0]!.id,
+    quote: "P(E) normalizes the posterior."
+  };
 
   await store.startAuthoringRun({
     modelGateway: createDeterministicModelGateway({
@@ -128,18 +134,25 @@ async function seedWorkflow(store: SynapsePersistenceStore) {
       model: "local-authoring",
       text: JSON.stringify({
         candidates: [
-          {
-            conceptLabel: "Bayes normalizer",
-            expectedRecall: "P(E) normalizes the posterior.",
-            answerKey: {
-              expected: "P(E) normalizes the posterior."
-            },
-            promptFormatPolicy: {
-              primary: "recall",
-              alternates: []
-            },
-            sourceAnchorIds: [source.id]
-          }
+	          {
+	            conceptLabel: "Bayes normalizer",
+	            promptText: "What does P(E) do in Bayes theorem?",
+	            expectedRecall: "P(E) normalizes the posterior.",
+	            answerKey: {
+	              expected: "P(E) normalizes the posterior.",
+	              sourceQuotes: [quote]
+	            },
+	            promptFormatPolicy: {
+	              primary: "recall",
+	              alternates: [],
+	              recall: {
+	                promptText: "What does P(E) do in Bayes theorem?"
+	              }
+	            },
+	            sourceAnchorIds: [source.id],
+	            sourceChunkIds: [normalized.chunks[0]!.id],
+	            sourceQuotes: [quote]
+	          }
         ]
       })
     }),
@@ -270,6 +283,28 @@ function sqliteCount(databasePath: string, sql: string): number {
   return row?.count ?? 0;
 }
 
+function sqliteUpdateAuthoringCandidate(
+  databasePath: string,
+  candidateId: string,
+  update: (candidate: Record<string, unknown>) => Record<string, unknown>
+) {
+  const database = new DatabaseSync(databasePath);
+
+  try {
+    const row = database
+      .prepare("SELECT candidate_json FROM authoring_candidates WHERE id = ?")
+      .get(candidateId) as { readonly candidate_json: string } | undefined;
+
+    if (!row) throw new Error(`Authoring candidate ${candidateId} not found`);
+
+    database
+      .prepare("UPDATE authoring_candidates SET candidate_json = ? WHERE id = ?")
+      .run(JSON.stringify(update(JSON.parse(row.candidate_json) as Record<string, unknown>)), candidateId);
+  } finally {
+    database.close();
+  }
+}
+
 function expectNoOrphans(databasePath: string) {
   const orphanQueries = [
     `SELECT COUNT(*) AS count FROM source_inbox_items si LEFT JOIN study_contexts sc ON sc.id = si.study_context_id WHERE sc.id IS NULL`,
@@ -339,6 +374,249 @@ describe("SYN-025 Persistence Store Implementation Split", () => {
       expect(migrations.length).toBeGreaterThanOrEqual(11);
       expect(new Set(migrations).size).toBe(migrations.length);
       expect(migrations).toEqual([...migrations].sort((left, right) => left - right));
+    });
+  });
+
+  it("rehydrates the latest Authoring run and persists idempotent queue handoff", async () => {
+    await withDatabasePath(async (databasePath) => {
+      const firstStore = createLearningEvidenceStore(databasePath);
+      const context = firstStore.createStudyContext({
+        name: "Bayes authoring",
+        mode: "personal",
+        studyLanguage: "en"
+      });
+      const inboxEntry = firstStore.addSourceInboxEntry({
+        studyContextId: context.id,
+        contentType: "text/markdown",
+        body: "# Bayes\n\nPosterior is proportional to likelihood times prior."
+      });
+      const normalized = firstStore.normalizeSourceInboxEntry({ sourceInboxEntryId: inboxEntry.id });
+      const source = normalized.source!;
+      const quote = {
+        sourceId: source.id,
+        sourceChunkId: normalized.chunks[0]!.id,
+        quote: "Posterior is proportional to likelihood times prior."
+      };
+      const preview = firstStore.previewAuthoringRun({
+        studyContextId: context.id,
+        sourceIds: [source.id],
+        skillAssetIds: ["builtin.recall-from-source"],
+        languagePolicy: {
+          sourceLanguage: "en",
+          outputLanguage: "en"
+        }
+      });
+      expect(createLearningEvidenceStore(databasePath).getLatestAuthoringRun(context.id)).toMatchObject({
+        run: {
+          status: "previewed",
+          sourceIds: preview.sourceIds,
+          languagePolicy: preview.languagePolicy
+        },
+        candidates: []
+      });
+      const result = await firstStore.startAuthoringRun({
+        modelGateway: createDeterministicModelGateway({
+          id: "authoring-rehydrate-model-1",
+          model: "local-authoring",
+          text: JSON.stringify({
+            candidates: [
+	              {
+	                conceptLabel: "Bayes theorem",
+	                promptText: "How does Bayes theorem relate the posterior to the likelihood and prior?",
+	                expectedRecall: "Posterior is proportional to likelihood times prior.",
+	                answerKey: {
+	                  expected: "Posterior is proportional to likelihood times prior.",
+	                  acceptedVariants: ["Likelihood times prior gives the posterior up to normalization."],
+	                  sourceQuotes: [quote]
+	                },
+	                promptFormatPolicy: {
+	                  primary: "recall",
+	                  alternates: [],
+	                  recall: {
+	                    promptText: "How does Bayes theorem relate the posterior to the likelihood and prior?"
+	                  }
+	                },
+	                sourceAnchorIds: [source.id],
+	                sourceChunkIds: [normalized.chunks[0]!.id],
+	                sourceQuotes: [quote]
+	              }
+            ]
+          })
+        }),
+        studyContextId: context.id,
+        sourceIds: [source.id],
+        skillAssetIds: ["builtin.recall-from-source"],
+        languagePolicy: {
+          sourceLanguage: "en",
+          outputLanguage: "en"
+        },
+        requestedAt: "2026-01-02T08:29:00.000Z"
+      });
+
+      expect(result.candidates[0]).toMatchObject({
+        status: "valid",
+        statusUpdatedAt: "2026-01-02T08:29:00.000Z",
+        answerKey: {
+          acceptedVariants: ["Likelihood times prior gives the posterior up to normalization."]
+        },
+        promptFormatPolicy: {
+          primary: "recall"
+        },
+        sourceAnchorIds: [source.id],
+        modelResponseId: "authoring-rehydrate-model-1"
+      });
+      expect(firstStore.listScheduledRetrievalFacets(context.id)).toEqual([]);
+
+      const reloadedStore = createLearningEvidenceStore(databasePath);
+      expect(reloadedStore.getLatestAuthoringRun(context.id)).toMatchObject({
+        run: {
+          id: result.run.id,
+          modelResponseId: "authoring-rehydrate-model-1"
+        },
+        candidates: [
+          expect.objectContaining({
+            id: result.candidates[0]!.id,
+            status: "valid",
+            answerKey: result.candidates[0]!.answerKey,
+            promptFormatPolicy: result.candidates[0]!.promptFormatPolicy,
+            sourceAnchorIds: result.candidates[0]!.sourceAnchorIds,
+            validationIssues: []
+          })
+        ]
+      });
+
+      const firstQueued = reloadedStore.sendCandidateToRatification(result.candidates[0]!.id);
+      const secondQueued = reloadedStore.sendCandidateToRatification(result.candidates[0]!.id);
+      expect(secondQueued).toEqual(firstQueued);
+      expect(secondQueued).toMatchObject({
+        status: "queued_for_ratification",
+        ratificationCandidateId: expect.any(String),
+        statusUpdatedAt: expect.any(String)
+      });
+      expect(reloadedStore.listScheduledRetrievalFacets(context.id)).toEqual([]);
+
+      const restartedStore = createLearningEvidenceStore(databasePath);
+      expect(restartedStore.getLatestAuthoringRun(context.id)?.candidates[0]).toEqual(secondQueued);
+      expect(restartedStore.listScheduledRetrievalFacets(context.id)).toEqual([]);
+
+      restartedStore.ratifyRetrievalFacet({
+        candidateId: secondQueued.ratificationCandidateId!,
+        ratifiedAt
+      });
+      const afterRatificationRestart = createLearningEvidenceStore(databasePath);
+      expect(afterRatificationRestart.getLatestAuthoringRun(context.id)?.candidates[0]).toMatchObject({
+        id: secondQueued.id,
+        status: "ratified",
+        statusUpdatedAt: ratifiedAt,
+        ratificationCandidateId: secondQueued.ratificationCandidateId
+      });
+      expect(afterRatificationRestart.listScheduledRetrievalFacets(context.id)).toHaveLength(1);
+    });
+  });
+
+  it("quarantines stale queued Authoring candidates that fail the current prompt contract", async () => {
+    await withDatabasePath(async (databasePath) => {
+      const store = createLearningEvidenceStore(databasePath);
+      const context = store.createStudyContext({
+        name: "Legacy authoring quarantine",
+        mode: "personal",
+        studyLanguage: "fr"
+      });
+      const inboxEntry = store.addSourceInboxEntry({
+        studyContextId: context.id,
+        contentType: "text/markdown",
+        body: "# Suisse\n\nLa Confédération suisse s'est construite par une alliance progressive de cantons autonomes."
+      });
+      const normalized = store.normalizeSourceInboxEntry({ sourceInboxEntryId: inboxEntry.id });
+      const source = normalized.source!;
+      const quote = {
+        sourceId: source.id,
+        sourceChunkId: normalized.chunks[0]!.id,
+        quote: "La Confédération suisse s'est construite par une alliance progressive de cantons autonomes."
+      };
+      const promptText = "Comment la Confédération suisse s'est-elle construite selon la source ?";
+      const result = await store.startAuthoringRun({
+        modelGateway: createDeterministicModelGateway({
+          id: "authoring-legacy-quarantine-model",
+          model: "local-authoring",
+          text: JSON.stringify({
+            candidates: [
+              {
+                conceptLabel: "Construction confédérale suisse",
+                promptText,
+                expectedRecall: quote.quote,
+                answerKey: {
+                  expected: quote.quote,
+                  sourceQuotes: [quote]
+                },
+                promptFormatPolicy: {
+                  primary: "recall",
+                  alternates: [],
+                  recall: {
+                    promptText
+                  }
+                },
+                sourceAnchorIds: [source.id],
+                sourceChunkIds: [normalized.chunks[0]!.id],
+                sourceQuotes: [quote]
+              }
+            ]
+          })
+        }),
+        studyContextId: context.id,
+        sourceIds: [source.id],
+        skillAssetIds: ["builtin.recall-from-source"],
+        languagePolicy: {
+          sourceLanguage: "fr",
+          outputLanguage: "fr"
+        },
+        requestedAt: "2026-01-02T08:29:00.000Z"
+      });
+      const queued = store.sendCandidateToRatification(result.candidates[0]!.id);
+      const staleRatificationCandidateId = queued.ratificationCandidateId!;
+      store.close();
+
+      sqliteUpdateAuthoringCandidate(databasePath, queued.id, (candidate) => ({
+        ...candidate,
+        status: "queued_for_ratification",
+        conceptLabel: candidate.expectedRecall,
+        promptText: undefined,
+        answerKey: {
+          expected: candidate.expectedRecall,
+          sourceAnchorIds: candidate.sourceAnchorIds
+        },
+        promptFormatPolicy: {
+          primary: "recall",
+          alternates: []
+        },
+        sourceChunkIds: undefined,
+        sourceQuotes: undefined,
+        validationIssues: []
+      }));
+
+      const reloaded = createLearningEvidenceStore(databasePath);
+      const quarantined = reloaded.getLatestAuthoringRun(context.id)?.candidates[0];
+
+      expect(quarantined).toMatchObject({
+        id: queued.id,
+        status: "rejected",
+        ratificationCandidateId: staleRatificationCandidateId,
+        validationIssues: expect.arrayContaining([
+          expect.objectContaining({ code: "concept_label_duplicates_answer" }),
+          expect.objectContaining({ code: "prompt_text_required" }),
+          expect.objectContaining({ code: "source_quote_required" })
+        ])
+      });
+      expect(() => reloaded.sendCandidateToRatification(queued.id)).toThrowError(
+        expect.objectContaining({ name: "AuthoringPipelineError" })
+      );
+      expect(() =>
+        reloaded.ratifyRetrievalFacet({
+          candidateId: staleRatificationCandidateId,
+          ratifiedAt
+        })
+      ).toThrowError(expect.objectContaining({ name: "FlashcardRatificationError" }));
+      expect(reloaded.listScheduledRetrievalFacets(context.id)).toEqual([]);
     });
   });
 

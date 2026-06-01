@@ -1,13 +1,32 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { LocalModelHealthStatus, ModelConnectionConfig, UpdateModelConnectionRequest } from "@synapse/contracts";
+import type {
+  DeleteLocalModelRequest,
+  HealthStatus,
+  ImportLocalModelOptions,
+  ImportLocalModelResult,
+  LocalModelLibrary,
+  LocalModelHealthStatus,
+  LocalModelRuntimeStatus,
+  ModelConnectionConfig,
+  StartLocalModelRuntimeRequest,
+  StorageBackupResult,
+  StorageInfo,
+  StorageResetRequest,
+  StorageRestoreRequest,
+  UpdateModelConnectionRequest
+} from "@synapse/contracts";
 import type { AppearanceMode, InterfaceLocale, ResolvedAppearanceMode } from "@synapse/ui-system";
 import { Shell } from "../components/Shell";
+import { LoadingState, RecoveryNotice } from "../components/UxState";
 import { dataClient } from "../data/client";
+import { classifyRecovery } from "../data/recovery";
 import type { Dashboard, StudyContextSummary } from "../data/model";
 import { AuthoringScreen } from "../screens/AuthoringScreen";
+import { DeckLibraryScreen } from "../screens/DeckLibraryScreen";
 import { HomeScreen } from "../screens/HomeScreen";
+import { ChatScreen } from "../screens/ChatScreen";
 import { ReviewScreen } from "../screens/ReviewScreen";
-import { ChatScreen, InsightsScreen } from "../screens/PlaceholderScreens";
+import { InsightsScreen } from "../screens/PlaceholderScreens";
 import { SettingsScreen } from "../screens/SettingsScreen";
 import type { Screen } from "./nav";
 import { loadModelConnectionSnapshot } from "./modelConnectionStatus";
@@ -26,6 +45,17 @@ export function AppShell(props: AppShellProps) {
   const [screen, setScreen] = useState<Screen>("home");
   const [reviewContextId, setReviewContextId] = useState<string | null>(null);
   const [localModel, setLocalModel] = useState<LocalModelHealthStatus | null>(null);
+  const [runtimeHealth, setRuntimeHealth] = useState<HealthStatus | null>(null);
+  const [storageInfo, setStorageInfo] = useState<StorageInfo | null>(null);
+  const [storageBusy, setStorageBusy] = useState(false);
+  const [storageError, setStorageError] = useState<string | null>(null);
+  const [lastBackup, setLastBackup] = useState<StorageBackupResult | null>(null);
+  const [localModels, setLocalModels] = useState<LocalModelLibrary | null>(null);
+  const [localModelLibraryBusy, setLocalModelLibraryBusy] = useState(false);
+  const [localModelLibraryError, setLocalModelLibraryError] = useState<string | null>(null);
+  const [localModelRuntime, setLocalModelRuntime] = useState<LocalModelRuntimeStatus | null>(null);
+  const [localModelRuntimeBusy, setLocalModelRuntimeBusy] = useState(false);
+  const [localModelRuntimeError, setLocalModelRuntimeError] = useState<string | null>(null);
   const [modelConnection, setModelConnection] = useState<ModelConnectionConfig | null>(null);
   const [localModelChecking, setLocalModelChecking] = useState(true);
   const [modelConnectionSaving, setModelConnectionSaving] = useState(false);
@@ -64,11 +94,23 @@ export function AppShell(props: AppShellProps) {
 
     async function loadModelConnection() {
       setLocalModelChecking(true);
-      const snapshot = await loadModelConnectionSnapshot(dataClient);
+      const [snapshot, health] = await Promise.all([
+        loadModelConnectionSnapshot(dataClient),
+        Promise.resolve(dataClient.getHealth()).catch(() => null)
+      ]);
+      const [storage, library, localRuntime] = await Promise.all([
+        Promise.resolve(dataClient.getStorageInfo()).catch(() => null),
+        Promise.resolve(dataClient.getLocalModels()).catch(() => null),
+        Promise.resolve(dataClient.getLocalModelRuntime()).catch(() => null)
+      ]);
       if (!cancelled) {
         setModelConnection(snapshot.modelConnection);
         setLocalModel(snapshot.localModel);
         setModelConnectionError(snapshot.modelConnectionError);
+        setRuntimeHealth(health);
+        setStorageInfo(storage);
+        setLocalModels(library);
+        setLocalModelRuntime(localRuntime);
         setLocalModelChecking(false);
       }
     }
@@ -112,9 +154,223 @@ export function AppShell(props: AppShellProps) {
     }
   }
 
+  async function refreshStorageInfo() {
+    const [health, storage] = await Promise.all([
+      Promise.resolve(dataClient.getHealth()).catch(() => null),
+      Promise.resolve(dataClient.getStorageInfo())
+    ]);
+    setRuntimeHealth(health);
+    setStorageInfo(storage);
+    return storage;
+  }
+
+  async function importLocalModel(file: File, options?: ImportLocalModelOptions): Promise<ImportLocalModelResult | undefined> {
+    setLocalModelLibraryBusy(true);
+    setLocalModelLibraryError(null);
+    try {
+      const result = await dataClient.importLocalModel(file, options);
+      setLocalModels(result.localModels);
+      setModelConnection(result.modelConnection);
+      setLocalModelChecking(true);
+      const nextModel = await dataClient.checkLocalModel();
+      setLocalModel(nextModel);
+      return result;
+    } catch (error) {
+      setLocalModelLibraryError(error instanceof Error ? error.message : "Local model import failed");
+      return undefined;
+    } finally {
+      setLocalModelChecking(false);
+      setLocalModelLibraryBusy(false);
+    }
+  }
+
+  async function selectLocalModel(modelId: string): Promise<ImportLocalModelResult | undefined> {
+    setLocalModelLibraryBusy(true);
+    setLocalModelLibraryError(null);
+    try {
+      const result = await dataClient.selectLocalModel(modelId);
+      setLocalModels(result.localModels);
+      setModelConnection(result.modelConnection);
+      setLocalModelChecking(true);
+      const nextModel = await dataClient.checkLocalModel();
+      setLocalModel(nextModel);
+      return result;
+    } catch (error) {
+      setLocalModelLibraryError(error instanceof Error ? error.message : "Local model selection failed");
+      return undefined;
+    } finally {
+      setLocalModelChecking(false);
+      setLocalModelLibraryBusy(false);
+    }
+  }
+
+  async function scanLocalModels(): Promise<ImportLocalModelResult | undefined> {
+    setLocalModelLibraryBusy(true);
+    setLocalModelLibraryError(null);
+    try {
+      const result = await dataClient.scanLocalModels();
+      setLocalModels(result.localModels);
+      setModelConnection(result.modelConnection);
+      setLocalModelChecking(true);
+      const nextModel = await dataClient.checkLocalModel();
+      setLocalModel(nextModel);
+      return result;
+    } catch (error) {
+      setLocalModelLibraryError(error instanceof Error ? error.message : "Local model scan failed");
+      return undefined;
+    } finally {
+      setLocalModelChecking(false);
+      setLocalModelLibraryBusy(false);
+    }
+  }
+
+  async function deleteLocalModel(modelId: string, input: DeleteLocalModelRequest): Promise<ImportLocalModelResult | undefined> {
+    setLocalModelLibraryBusy(true);
+    setLocalModelLibraryError(null);
+    try {
+      const result = await dataClient.deleteLocalModel(modelId, input);
+      setLocalModels(result.localModels);
+      setModelConnection(result.modelConnection);
+      setLocalModelChecking(true);
+      const nextModel = await dataClient.checkLocalModel();
+      setLocalModel(nextModel);
+      return result;
+    } catch (error) {
+      setLocalModelLibraryError(error instanceof Error ? error.message : "Local model removal failed");
+      return undefined;
+    } finally {
+      setLocalModelChecking(false);
+      setLocalModelLibraryBusy(false);
+    }
+  }
+
+  async function openLocalModelFolder() {
+    setLocalModelLibraryError(null);
+    try {
+      await dataClient.openLocalModelFolder();
+    } catch (error) {
+      setLocalModelLibraryError(error instanceof Error ? error.message : "Could not open the local model folder");
+    }
+  }
+
+  async function startLocalModelRuntime(input?: StartLocalModelRuntimeRequest) {
+    setLocalModelRuntimeBusy(true);
+    setLocalModelRuntimeError(null);
+    try {
+      const runtime = await dataClient.startLocalModelRuntime(input);
+      setLocalModelRuntime(runtime);
+      setLocalModelChecking(true);
+      const [connection, nextModel] = await Promise.all([
+        dataClient.getModelConnection(),
+        dataClient.checkLocalModel()
+      ]);
+      setModelConnection(connection);
+      setLocalModel(nextModel);
+    } catch (error) {
+      setLocalModelRuntimeError(error instanceof Error ? error.message : "llama.cpp could not be started");
+    } finally {
+      setLocalModelChecking(false);
+      setLocalModelRuntimeBusy(false);
+    }
+  }
+
+  async function stopLocalModelRuntime() {
+    setLocalModelRuntimeBusy(true);
+    setLocalModelRuntimeError(null);
+    try {
+      setLocalModelRuntime(await dataClient.stopLocalModelRuntime());
+    } catch (error) {
+      setLocalModelRuntimeError(error instanceof Error ? error.message : "llama.cpp could not be stopped");
+    } finally {
+      setLocalModelRuntimeBusy(false);
+    }
+  }
+
+  async function checkLocalModelRuntime() {
+    setLocalModelRuntimeBusy(true);
+    setLocalModelRuntimeError(null);
+    try {
+      setLocalModelRuntime(await dataClient.checkLocalModelRuntime());
+      await refreshModelHealth();
+    } catch (error) {
+      setLocalModelRuntimeError(error instanceof Error ? error.message : "llama.cpp runtime check failed");
+    } finally {
+      setLocalModelRuntimeBusy(false);
+    }
+  }
+
+  async function createStorageBackup() {
+    setStorageBusy(true);
+    setStorageError(null);
+    try {
+      const backup = await dataClient.createStorageBackup();
+      setLastBackup(backup);
+      await refreshStorageInfo();
+    } catch (error) {
+      setStorageError(error instanceof Error ? error.message : "Backup failed");
+    } finally {
+      setStorageBusy(false);
+    }
+  }
+
+  async function restoreStorageBackup(input: StorageRestoreRequest) {
+    setStorageBusy(true);
+    setStorageError(null);
+    try {
+      const backup = await dataClient.restoreStorageBackup(input);
+      setLastBackup(backup);
+      await refreshStorageInfo();
+      await refreshDashboard();
+    } catch (error) {
+      setStorageError(error instanceof Error ? error.message : "Restore failed");
+    } finally {
+      setStorageBusy(false);
+    }
+  }
+
+  async function resetStorage(input: StorageResetRequest) {
+    setStorageBusy(true);
+    setStorageError(null);
+    try {
+      await dataClient.resetStorage(input);
+      setLastBackup(null);
+      await refreshStorageInfo();
+      await refreshDashboard();
+    } catch (error) {
+      setStorageError(error instanceof Error ? error.message : "Reset failed");
+    } finally {
+      setStorageBusy(false);
+    }
+  }
+
   function startReview(contextId: string) {
     setReviewContextId(contextId);
     setScreen("review");
+  }
+
+  async function createDeck(input: { readonly name: string; readonly studyLanguage?: string }) {
+    const deck = await dataClient.createDeck(input);
+    setReviewContextId(deck.id);
+    await refreshDashboard();
+    return deck;
+  }
+
+  async function renameDeck(contextId: string, name: string) {
+    const deck = await dataClient.renameDeck(contextId, name);
+    await refreshDashboard();
+    return deck;
+  }
+
+  async function archiveDeck(contextId: string) {
+    const deck = await dataClient.archiveDeck(contextId);
+    setReviewContextId((current) => current === contextId ? null : current);
+    await refreshDashboard();
+    return deck;
+  }
+
+  function openDeck(contextId: string) {
+    setReviewContextId(contextId);
+    setScreen("authoring");
   }
 
   return (
@@ -124,16 +380,52 @@ export function AppShell(props: AppShellProps) {
       locale={props.locale}
       resolvedMode={props.resolvedMode}
       onToggleMode={() => props.onSetMode(props.resolvedMode === "night" ? "light" : "night")}
-      contextName={activeContext?.name ?? "Loading"}
+      contextName={activeContext?.name ?? (dashboard ? "No Deck selected" : "Loading Decks")}
       due={dashboard?.dueTotal ?? 0}
       localModel={localModel}
       localModelChecking={localModelChecking}
     >
-      {!dashboard && !dashboardError && <div className="panel loading-panel">Loading local learning state...</div>}
-      {dashboardError && <div className="panel error-panel" role="alert">{dashboardError}</div>}
-      {dashboard && screen === "home" && <HomeScreen dashboard={dashboard} locale={props.locale} onStartReview={startReview} />}
+      {!dashboard && !dashboardError && screen === "home" && <HomeSkeleton />}
+      {!dashboard && !dashboardError && screen !== "home" && screen !== "settings" && (
+        <LoadingState title="Loading your Decks" body="Synapse is checking the local app runtime before opening this screen." />
+      )}
+      {dashboardError && (
+        <RecoveryNotice
+          kind={classifyRecovery({ area: "dashboard", message: dashboardError })}
+          detail={dashboardError}
+          onRetry={() => void refreshDashboard()}
+          onSettings={() => setScreen("settings")}
+        />
+      )}
+      {dashboard && screen === "home" && (
+        <HomeScreen
+          dashboard={dashboard}
+          locale={props.locale}
+          onStartReview={startReview}
+          onOpenDeck={openDeck}
+          onCreateDeck={createDeck}
+          onRenameDeck={renameDeck}
+          onArchiveDeck={archiveDeck}
+          onAddMaterial={(contextId) => {
+            if (contextId) setReviewContextId(contextId);
+            setScreen("authoring");
+          }}
+        />
+      )}
       {dashboard && activeContext && screen === "authoring" && (
         <AuthoringScreen studyContextId={activeContext.id} onLearningStateChanged={refreshDashboard} />
+      )}
+      {dashboard && screen === "decks" && (
+        <DeckLibraryScreen
+          decks={dashboard.contexts}
+          selectedDeckId={reviewContextId}
+          onSelectDeck={setReviewContextId}
+          onStartReview={startReview}
+          onAddMaterial={(contextId) => {
+            if (contextId) setReviewContextId(contextId);
+            setScreen("authoring");
+          }}
+        />
       )}
       {screen === "review" && (
         <ReviewScreen
@@ -142,7 +434,16 @@ export function AppShell(props: AppShellProps) {
         />
       )}
       {dashboard && activeContext && screen === "insights" && <InsightsScreen studyContextId={activeContext.id} />}
-      {dashboard && activeContext && screen === "chat" && <ChatScreen studyContextId={activeContext.id} />}
+      {dashboard && activeContext && screen === "chat" && (
+        <ChatScreen
+          studyContextId={activeContext.id}
+          localModel={localModel}
+          localModelChecking={localModelChecking}
+          modelConnection={modelConnection}
+          localModelRuntime={localModelRuntime}
+          onCheckModel={refreshModelHealth}
+        />
+      )}
       {screen === "settings" && (
         <SettingsScreen
           appearancePref={props.appearancePref}
@@ -150,12 +451,34 @@ export function AppShell(props: AppShellProps) {
           onSetMode={props.onSetMode}
           onSetLocale={props.onSetLocale}
           modelConnection={modelConnection}
+          runtimeHealth={runtimeHealth}
+          storageInfo={storageInfo}
+          storageBusy={storageBusy}
+          storageError={storageError}
+          lastBackup={lastBackup}
+          localModels={localModels}
+          localModelLibraryBusy={localModelLibraryBusy}
+          localModelLibraryError={localModelLibraryError}
+          localModelRuntime={localModelRuntime}
+          localModelRuntimeBusy={localModelRuntimeBusy}
+          localModelRuntimeError={localModelRuntimeError}
           localModel={localModel}
           modelChecking={localModelChecking}
           modelSaving={modelConnectionSaving}
           modelError={modelConnectionError}
           onSaveModelConnection={saveModelConnection}
           onCheckModel={refreshModelHealth}
+          onImportLocalModel={importLocalModel}
+          onScanLocalModels={scanLocalModels}
+          onSelectLocalModel={selectLocalModel}
+          onDeleteLocalModel={deleteLocalModel}
+          onOpenLocalModelFolder={openLocalModelFolder}
+          onStartLocalModelRuntime={startLocalModelRuntime}
+          onStopLocalModelRuntime={stopLocalModelRuntime}
+          onCheckLocalModelRuntime={checkLocalModelRuntime}
+          onCreateBackup={createStorageBackup}
+          onRestoreBackup={restoreStorageBackup}
+          onResetStorage={resetStorage}
         />
       )}
     </Shell>
@@ -165,4 +488,26 @@ export function AppShell(props: AppShellProps) {
 function resolveActiveContext(dashboard: Dashboard | null, reviewContextId: string | null): StudyContextSummary | undefined {
   if (!dashboard) return undefined;
   return dashboard.contexts.find((context) => context.id === reviewContextId) ?? dashboard.contexts[0];
+}
+
+// Mirrors the study desk's shape so the first paint settles into the same
+// layout instead of swapping a spinner for content.
+function HomeSkeleton() {
+  return (
+    <div className="desk" aria-hidden="true">
+      <div className="desk-lead">
+        <span className="skeleton skeleton--label" />
+        <span className="skeleton skeleton--title" />
+        <span className="skeleton skeleton--text" />
+        <span className="skeleton skeleton--btn" />
+      </div>
+      <div className="desk-queues">
+        <span className="skeleton skeleton--label" />
+        <div className="skeleton-rows">
+          <span className="skeleton skeleton--row" />
+          <span className="skeleton skeleton--row" />
+        </div>
+      </div>
+    </div>
+  );
 }

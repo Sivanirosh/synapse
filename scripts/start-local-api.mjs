@@ -1,11 +1,19 @@
 import { createServer } from "node:http";
 import { createSynapseLocalApi } from "../packages/server/src/local-api.ts";
+import { ensureRuntimeStorage, resolveSynapseRuntimeConfig } from "./runtime-config.mjs";
 
 const host = process.env.SYNAPSE_API_HOST ?? "127.0.0.1";
 const port = Number(process.env.SYNAPSE_API_PORT ?? 4184);
+const runtimeConfig = resolveSynapseRuntimeConfig(process.env, { cwd: process.cwd() });
+ensureRuntimeStorage(runtimeConfig);
 const api = createSynapseLocalApi({
-  databasePath: process.env.SYNAPSE_DB,
-  env: process.env
+  databasePath: runtimeConfig.databasePath,
+  seedDemoData: runtimeConfig.demoMode,
+  env: {
+    ...process.env,
+    SYNAPSE_DB: runtimeConfig.databasePath,
+    SYNAPSE_DEMO_DATA: runtimeConfig.demoMode ? "1" : "0"
+  }
 });
 
 const server = createServer(async (incoming, outgoing) => {
@@ -40,6 +48,8 @@ const server = createServer(async (incoming, outgoing) => {
 
 server.listen(port, host, () => {
   console.log(`Synapse local API listening on http://${host}:${port}`);
+  console.log(`Synapse data: ${runtimeConfig.databaseMode}${runtimeConfig.databasePath === ":memory:" ? "" : ` at ${runtimeConfig.databasePath}`}`);
+  console.log(`Synapse demo data: ${runtimeConfig.demoMode ? "enabled" : "disabled"}`);
 });
 
 async function readBody(request) {

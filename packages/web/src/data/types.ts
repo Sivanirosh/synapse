@@ -6,14 +6,34 @@ import type {
   AuthoringSkillAsset,
   ChatDockThread,
   ChatTurnResponse,
+  CreateDeckRequest,
+  DeckSummary,
   FeedbackJob,
   FeedbackVerdict,
+  HealthStatus,
+  DeleteLocalModelRequest,
+  DeleteLocalModelResult,
+  ImportLocalModelOptions,
+  ImportLocalModelResult,
   LearnerResponse,
   LearnerResponsePayload,
+  LocalModelLibrary,
   LocalModelHealthStatus,
+  LocalModelRuntimeStatus,
   ModelConnectionConfig,
+  OpenLocalModelFolderResult,
   PreviewAuthoringRunRequest,
+  ReviewCardListResponse,
+  ReviewCardQuery,
+  ScanLocalModelLibraryResult,
+  ReviewCardSummary,
+  StartLocalModelRuntimeRequest,
   StartAuthoringRunRequest,
+  StorageBackupRequest,
+  StorageBackupResult,
+  StorageInfo,
+  StorageResetRequest,
+  StorageRestoreRequest,
   UpdateModelConnectionRequest
 } from "@synapse/contracts";
 import type {
@@ -88,10 +108,31 @@ export type VoiceTranscriptRouteResult = {
 };
 
 export type DataClient = {
+  readonly getHealth: () => MaybePromise<HealthStatus>;
+  readonly getStorageInfo: () => MaybePromise<StorageInfo>;
+  readonly createStorageBackup: (input?: StorageBackupRequest) => MaybePromise<StorageBackupResult>;
+  readonly restoreStorageBackup: (input: StorageRestoreRequest) => MaybePromise<StorageBackupResult>;
+  readonly resetStorage: (input: StorageResetRequest) => MaybePromise<{ readonly ok: true; readonly storage: StorageInfo }>;
+  readonly getLocalModels: () => MaybePromise<LocalModelLibrary>;
+  readonly importLocalModel: (file: File, options?: ImportLocalModelOptions) => MaybePromise<ImportLocalModelResult>;
+  readonly scanLocalModels: () => MaybePromise<ScanLocalModelLibraryResult>;
+  readonly selectLocalModel: (modelId: string) => MaybePromise<ImportLocalModelResult>;
+  readonly deleteLocalModel: (modelId: string, input: DeleteLocalModelRequest) => MaybePromise<DeleteLocalModelResult>;
+  readonly openLocalModelFolder: () => MaybePromise<OpenLocalModelFolderResult>;
+  readonly getLocalModelRuntime: () => MaybePromise<LocalModelRuntimeStatus>;
+  readonly startLocalModelRuntime: (input?: StartLocalModelRuntimeRequest) => MaybePromise<LocalModelRuntimeStatus>;
+  readonly stopLocalModelRuntime: () => MaybePromise<LocalModelRuntimeStatus>;
+  readonly restartLocalModelRuntime: (input?: StartLocalModelRuntimeRequest) => MaybePromise<LocalModelRuntimeStatus>;
+  readonly checkLocalModelRuntime: () => MaybePromise<LocalModelRuntimeStatus>;
   readonly checkLocalModel: () => MaybePromise<LocalModelHealthStatus>;
   readonly getModelConnection: () => MaybePromise<ModelConnectionConfig>;
   readonly updateModelConnection: (input: UpdateModelConnectionRequest) => MaybePromise<ModelConnectionConfig>;
   readonly getDashboard: () => MaybePromise<Dashboard>;
+  readonly createDeck: (input: CreateDeckRequest) => MaybePromise<DeckSummary>;
+  readonly renameDeck: (id: string, name: string) => MaybePromise<DeckSummary>;
+  readonly archiveDeck: (id: string) => MaybePromise<DeckSummary>;
+  readonly listDeckReviewCards: (deckId: string, query?: ReviewCardQuery) => MaybePromise<ReviewCardListResponse>;
+  readonly getReviewCard: (reviewCardId: string) => MaybePromise<ReviewCardSummary>;
   readonly listContexts: () => MaybePromise<readonly StudyContextSummary[]>;
   readonly getContext: (id: string) => MaybePromise<StudyContextSummary | undefined>;
   readonly updateStudyContextLanguage: (id: string, studyLanguage: string) => MaybePromise<StudyContextSummary>;
@@ -129,6 +170,7 @@ export type DataClient = {
     studyContextId: string,
     input: StartAuthoringRunRequest
   ) => MaybePromise<AuthoringRunResult>;
+  readonly discardAuthoringCandidate: (candidateId: string) => MaybePromise<AuthoringCandidate>;
   readonly sendAuthoringCandidateToRatification: (candidateId: string) => MaybePromise<AuthoringCandidate>;
   readonly ratifyRetrievalFacet: (candidateId: string) => MaybePromise<unknown>;
   readonly openContextChatThread: (studyContextId: string, notice?: string) => MaybePromise<ChatDockOpenResult>;

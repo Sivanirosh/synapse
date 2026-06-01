@@ -1,9 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import {
-  generateAuthoringCandidatesWithModelGateway,
+  generateQuestionCandidateWithModelGateway,
   generateFeedbackVerdictWithModelGateway
 } from "../model-gateway.ts";
+import { recordAiWorkflowTrace } from "../ai-workflow-trace.ts";
 import {
   buildSemanticMemoryIndexRecords as buildSemanticMemoryIndexRecordsFromProjection,
   latestLearningEventSequence as latestSemanticLearningEventSequence,
@@ -29,9 +30,11 @@ import {
 } from "@synapse/domain";
 import { ModelGatewayError, type ModelGateway } from "@synapse/domain/model-gateway";
 import type {
-  ActivePromptContext,
-  AnswerKey,
-	  AuthoringCandidate,
+	  ActivePromptContext,
+	  AnswerKey,
+	  AnswerKeySourceQuote,
+		  AuthoringCandidate,
+  AuthoringCandidateStatus,
 	  AuthoringLanguagePolicy,
 	  AuthoringRecipeProvider,
 	  AuthoringRecipeProviderCapability,
@@ -49,6 +52,7 @@ import type {
   ClassifySourceInput,
   Concept,
   CreateConceptInput,
+  CreateStudyContextDeckInput,
   CreateStudyContextInput,
   FeedbackJob,
   FeedbackJobContext,
@@ -76,6 +80,7 @@ import type {
   RetrievalFacetCandidate,
   ReviewSession,
   ReviewSessionStartResult,
+  RenameStudyContextDeckInput,
   QuerySemanticMemoryIndexInput,
   SemanticMemoryIndexQueryResult,
   SemanticMemoryIndexRecord,
@@ -99,6 +104,8 @@ import type {
   StartFeedbackJobInput,
   SubmitLearnerResponseInput,
   SubmitLearnerResponseResult,
+  ArchiveStudyContextDeckInput,
+  UpdateAuthoringCandidateInput,
   UpdateStudyContextLanguageInput
 } from "@synapse/domain";
 
@@ -146,7 +153,7 @@ export type ValidationIssue = {
 
 export class StudyContextValidationError extends Error {
   constructor(readonly issues: readonly ValidationIssue[]) {
-    super("Study Context creation request is invalid");
+    super("Study Context request is invalid");
     this.name = "StudyContextValidationError";
   }
 }
@@ -232,9 +239,12 @@ export type LearningEvidenceStore = {
 };
 
 export type StudyContextStore = {
+  readonly createStudyContextDeck: (input: CreateStudyContextDeckInput) => StudyContext;
   readonly createStudyContext: (input: CreateStudyContextInput) => StudyContext;
   readonly getStudyContext: (id: string) => StudyContext | undefined;
   readonly listStudyContexts: () => StudyContext[];
+  readonly renameStudyContextDeck: (input: RenameStudyContextDeckInput) => StudyContext;
+  readonly archiveStudyContextDeck: (input: ArchiveStudyContextDeckInput) => StudyContext;
   readonly updateStudyContextLanguage: (input: UpdateStudyContextLanguageInput) => StudyContext;
 };
 
@@ -317,8 +327,11 @@ export type AuthoringStore = {
   readonly previewAuthoringRun: (input: PreviewAuthoringRunInput) => AuthoringRunPreview;
   readonly startAuthoringRun: (input: StartAuthoringRunInput) => Promise<AuthoringRunResult>;
   readonly getAuthoringRun: (runId: string) => AuthoringRun | undefined;
+  readonly getLatestAuthoringRun: (studyContextId: string) => AuthoringRunResult | undefined;
   readonly listAuthoringCandidates: (runId: string) => AuthoringCandidate[];
+  readonly discardAuthoringCandidate: (candidateId: string, discardedAt?: string) => AuthoringCandidate;
   readonly sendCandidateToRatification: (candidateId: string) => AuthoringCandidate;
+  readonly updateAuthoringCandidate: (input: UpdateAuthoringCandidateInput) => AuthoringCandidate;
 };
 
 export type AuthoringRecipeProviderPolicy = {
@@ -416,7 +429,9 @@ export type SynapsePersistenceStore = LearningEvidenceStore &
   FeedbackStore &
   StatisticsStore &
   SemanticMemoryIndexStore &
-  AuthoringStore;
+  AuthoringStore & {
+    readonly close: () => void;
+  };
 
 export function createInMemoryLearningEvidenceStore(): SynapsePersistenceStore {
   return createLearningEvidenceStore(":memory:");
@@ -621,6 +636,10 @@ function parseFeedbackVerdictModelOutput(
 class SqliteLearningEvidenceStore implements SynapsePersistenceStore {
   constructor(private readonly database: DatabaseSync) {}
 
+  close() {
+    this.database.close();
+  }
+
   appendLearningEvent(input: LearningEventInput): StoredLearningEvent {
     const event = normalizeLearningEvent(input);
     const payloadJson = stableStringify(event.payload);
@@ -783,8 +802,18 @@ class SqliteLearningEvidenceStore implements SynapsePersistenceStore {
     };
   }
 
+  createStudyContextDeck(input: CreateStudyContextDeckInput): StudyContext {
+    return this.createStudyContext({
+      name: input.name,
+      mode: "personal",
+      studyLanguage: input.studyLanguage,
+      description: input.description
+    });
+  }
+
   createStudyContext(input: CreateStudyContextInput): StudyContext {
     const context = normalizeStudyContext(input);
+    assertUniqueActiveStudyContextName(this.database, context.name);
 
     this.database
       .prepare(
@@ -793,11 +822,22 @@ class SqliteLearningEvidenceStore implements SynapsePersistenceStore {
           name,
           mode,
           study_language,
+          description,
           created_at,
-          updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?)`
+          updated_at,
+          archived_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
       )
-      .run(context.id, context.name, context.mode, context.studyLanguage, context.createdAt, context.updatedAt);
+      .run(
+        context.id,
+        context.name,
+        context.mode,
+        context.studyLanguage,
+        context.description ?? null,
+        context.createdAt,
+        context.updatedAt,
+        context.archivedAt ?? null
+      );
 
     return context;
   }
@@ -805,9 +845,9 @@ class SqliteLearningEvidenceStore implements SynapsePersistenceStore {
   getStudyContext(id: string): StudyContext | undefined {
     const row = this.database
       .prepare(
-        `SELECT id, name, mode, study_language, created_at, updated_at
+        `SELECT id, name, mode, study_language, description, created_at, updated_at, archived_at
         FROM study_contexts
-        WHERE id = ?`
+        WHERE id = ? AND archived_at IS NULL`
       )
       .get(id) as SqliteStudyContextRow | undefined;
 
@@ -817,13 +857,72 @@ class SqliteLearningEvidenceStore implements SynapsePersistenceStore {
   listStudyContexts(): StudyContext[] {
     const rows = this.database
       .prepare(
-        `SELECT id, name, mode, study_language, created_at, updated_at
+        `SELECT id, name, mode, study_language, description, created_at, updated_at, archived_at
         FROM study_contexts
+        WHERE archived_at IS NULL
         ORDER BY created_at ASC, id ASC`
       )
       .all() as SqliteStudyContextRow[];
 
     return rows.map(mapStudyContextRow);
+  }
+
+  renameStudyContextDeck(input: RenameStudyContextDeckInput): StudyContext {
+    const existing = this.getStudyContext(input.studyContextId);
+    const name = typeof input.name === "string" ? input.name.trim() : "";
+
+    if (!existing) {
+      throw new StudyContextValidationError([
+        {
+          field: "studyContextId",
+          code: "not_found",
+          message: "Study Context does not exist"
+        }
+      ]);
+    }
+
+    assertValidStudyContextName(name);
+    assertUniqueActiveStudyContextName(this.database, name, existing.id);
+
+    const updated: StudyContext = {
+      ...existing,
+      name,
+      description: normalizeOptionalDescription(input.description, existing.description),
+      updatedAt: new Date().toISOString()
+    };
+
+    this.database
+      .prepare("UPDATE study_contexts SET name = ?, description = ?, updated_at = ? WHERE id = ? AND archived_at IS NULL")
+      .run(updated.name, updated.description ?? null, updated.updatedAt, updated.id);
+
+    return updated;
+  }
+
+  archiveStudyContextDeck(input: ArchiveStudyContextDeckInput): StudyContext {
+    const existing = this.getStudyContext(input.studyContextId);
+
+    if (!existing) {
+      throw new StudyContextValidationError([
+        {
+          field: "studyContextId",
+          code: "not_found",
+          message: "Study Context does not exist"
+        }
+      ]);
+    }
+
+    const archivedAt = input.archivedAt ?? new Date().toISOString();
+    const archived: StudyContext = {
+      ...existing,
+      updatedAt: archivedAt,
+      archivedAt
+    };
+
+    this.database
+      .prepare("UPDATE study_contexts SET updated_at = ?, archived_at = ? WHERE id = ? AND archived_at IS NULL")
+      .run(archived.updatedAt, archivedAt, archived.id);
+
+    return archived;
   }
 
   updateStudyContextLanguage(input: UpdateStudyContextLanguageInput): StudyContext {
@@ -1336,7 +1435,29 @@ class SqliteLearningEvidenceStore implements SynapsePersistenceStore {
 
     const existing = this.getRetrievalFacetByCandidate(input.candidateId);
 
-    if (existing || candidate.status === "ratified") {
+    if (existing) {
+      return existing;
+    }
+
+    const linkedAuthoringCandidate = this.getAuthoringCandidateByRatificationCandidateId(input.candidateId);
+    if (linkedAuthoringCandidate) {
+      const run = this.getAuthoringRun(linkedAuthoringCandidate.runId);
+      const revalidatedAuthoringCandidate = this.revalidateStoredAuthoringCandidate(linkedAuthoringCandidate, run, {
+        persist: true
+      });
+
+      if (revalidatedAuthoringCandidate.status === "rejected") {
+        throw new FlashcardRatificationError(
+          revalidatedAuthoringCandidate.validationIssues.map((issue) => ({
+            field: issue.field,
+            code: issue.code,
+            message: issue.message
+          }))
+        );
+      }
+    }
+
+    if (candidate.status === "ratified") {
       throw new FlashcardRatificationError([
         {
           field: "candidateId",
@@ -1400,6 +1521,24 @@ class SqliteLearningEvidenceStore implements SynapsePersistenceStore {
         )
         .run(facet.id, stableStringify(facet.schedulerState as unknown as JsonObject));
       this.database.prepare("UPDATE facet_candidates SET status = 'ratified' WHERE id = ?").run(candidate.id);
+      const authoringRows = this.database
+        .prepare("SELECT id, run_id, candidate_json FROM authoring_candidates")
+        .all() as SqliteAuthoringCandidateRow[];
+      for (const row of authoringRows) {
+        const authoringCandidate = normalizeStoredAuthoringCandidate(JSON.parse(row.candidate_json), undefined);
+        if (authoringCandidate.ratificationCandidateId !== candidate.id) continue;
+
+        this.database
+          .prepare("UPDATE authoring_candidates SET candidate_json = ? WHERE id = ?")
+          .run(
+            stringifyAuthoringCandidate({
+              ...authoringCandidate,
+              status: "ratified",
+              statusUpdatedAt: facet.ratifiedAt
+            }),
+            authoringCandidate.id
+          );
+      }
       this.appendLearningEvent({
         type: "RetrievalFacetRatified",
         category: "ratification",
@@ -2620,64 +2759,73 @@ class SqliteLearningEvidenceStore implements SynapsePersistenceStore {
   }
 
   previewAuthoringRun(input: PreviewAuthoringRunInput): AuthoringRunPreview {
-    const issues = validateAuthoringRunRequest(this, input);
-
-    if (issues.length > 0) {
-      throw new AuthoringPipelineError(issues);
-    }
-
-    return {
+    const preview = createAuthoringRunPreview(this, input);
+    const previewedAt = new Date().toISOString();
+    const run: AuthoringRun = {
+      id: randomUUID(),
       studyContextId: input.studyContextId,
-      sourceIds: input.sourceIds,
-      languagePolicy: input.languagePolicy!,
-      skillAssets: resolveAuthoringSkillAssets(input.skillAssetIds),
-      sourceChunkCount: input.sourceIds.flatMap((sourceId) => this.listSourceChunks(sourceId)).length
+      sourceIds: preview.sourceIds,
+      languagePolicy: preview.languagePolicy,
+      skillAssetRefs: preview.skillAssets.map((asset) => ({ id: asset.id, version: asset.version })),
+      status: "previewed",
+      requestedAt: previewedAt
     };
+
+    this.database
+      .prepare(
+        `INSERT INTO authoring_runs (id, study_context_id, run_json, created_at)
+        VALUES (?, ?, ?, ?)`
+      )
+      .run(run.id, run.studyContextId, stableStringify(run as unknown as JsonObject), previewedAt);
+
+    return preview;
   }
 
   async startAuthoringRun(input: StartAuthoringRunInput): Promise<AuthoringRunResult> {
-    const preview = this.previewAuthoringRun(input);
+    const preview = createAuthoringRunPreview(this, input);
     const requestedAt = normalizeReviewDate(input.requestedAt, "requestedAt");
-    const sourceText = input.sourceIds
-      .flatMap((sourceId) => this.listSourceChunks(sourceId).map((chunk) => chunk.text))
-      .join("\n\n");
-    const response = await generateAuthoringCandidatesWithModelGateway(input.modelGateway, {
+    const sourceChunks = input.sourceIds.flatMap((sourceId) => this.listSourceChunks(sourceId));
+    const sourceText = sourceChunks.map((chunk) => chunk.text).join("\n\n");
+    const generationTraceId = `trace_authoring_${randomUUID()}`;
+    const runId = randomUUID();
+    const generationTasks = createQuestionGenerationTasks({
+      runId,
+      skillAssets: preview.skillAssets,
+      sourceChunks
+    });
+    const modelTask = {
+      operation: "QuestionGenerationTasks",
       model: input.model ?? "local-authoring",
-      sourceText,
-      languagePolicy: preview.languagePolicy as unknown as JsonObject,
-      skillAssets: toAuthoringModelSkillAssets(preview.skillAssets),
-      metadata: {
-        studyContextId: input.studyContextId,
-        sourceIds: input.sourceIds
-      }
-    });
-    logAuthoringModelDebug("authoring.model_output", {
-      modelResponseId: response.id,
-      model: response.model,
-      candidateCount: response.value.candidates.length,
-      candidates: response.value.candidates as unknown as JsonValue
-    });
-    const parsedCandidates = await repairGeneratedAuthoringCandidatesIfNeeded({
+      recipeIds: preview.skillAssets.map((asset) => asset.id),
+      sourceChunkCount: sourceChunks.length,
+      eligibleTaskCount: sourceChunks.length * preview.skillAssets.length,
+      taskCount: generationTasks.length
+    };
+    const taskResults = await generateQuestionCandidatesForRun({
       modelGateway: input.modelGateway,
       model: input.model ?? "local-authoring",
       sourceText,
       languagePolicy: preview.languagePolicy as unknown as JsonObject,
-      skillAssets: toAuthoringModelSkillAssets(preview.skillAssets),
       studyContextId: input.studyContextId,
       sourceIds: input.sourceIds,
-      candidates: response.value.candidates as readonly ParsedAuthoringCandidate[]
+      sourceChunks,
+      tasks: generationTasks
     });
-    const runId = randomUUID();
+    const modelResponseIds = uniqueStrings(taskResults.flatMap((result) => result.modelResponseId ? [result.modelResponseId] : []));
     const createdConceptIds: string[] = [];
     const candidates: AuthoringCandidate[] = [];
 
-    for (const rawParsed of parsedCandidates) {
-      const parsed = normalizeGeneratedAuthoringCandidate(rawParsed);
-      const validationIssues = validateGeneratedAuthoringCandidate(parsed, input.sourceIds);
+    for (const taskResult of taskResults) {
+      const parsed = normalizeGeneratedAuthoringCandidate(taskResult.candidate);
+      const validationIssues = [
+        ...(taskResult.validationIssues ?? []),
+        ...validateGeneratedAuthoringCandidate(parsed, input.sourceIds, sourceChunks)
+      ];
 
       if (validationIssues.length > 0) {
         logAuthoringModelDebug("authoring.final_rejection", {
           runId,
+          taskId: taskResult.task.id,
           candidate: parsed as unknown as JsonValue,
           validationIssues: validationIssues as unknown as JsonValue
         });
@@ -2685,39 +2833,38 @@ class SqliteLearningEvidenceStore implements SynapsePersistenceStore {
           id: randomUUID(),
           runId,
           status: "rejected",
+          statusUpdatedAt: requestedAt,
           conceptLabel: parsed.conceptLabel ?? "",
+          promptText: parsed.promptText,
           expectedRecall: parsed.expectedRecall ?? "",
           answerKey: parsed.answerKey,
           promptFormatPolicy: parsed.promptFormatPolicy,
           sourceAnchorIds: parsed.sourceAnchorIds ?? [],
+          sourceChunkIds: parsed.sourceChunkIds,
+          sourceQuotes: parsed.sourceQuotes,
+          modelResponseId: taskResult.modelResponseId,
+          generationTraceId,
           validationIssues,
           createdAt: requestedAt
         });
         continue;
       }
 
-      const concept = this.createConcept({
-        studyContextId: input.studyContextId,
-        seed: parsed.conceptLabel!
-      });
-      const candidate = this.proposeRetrievalFacet({
-        conceptId: concept.id,
-        expectedRecall: parsed.expectedRecall!,
-        answerKey: parsed.answerKey,
-        promptFormatPolicy: parsed.promptFormatPolicy,
-        sourceAnchorIds: parsed.sourceAnchorIds!
-      });
-      createdConceptIds.push(concept.id);
       candidates.push({
         id: randomUUID(),
         runId,
-        status: "queued_for_ratification",
+        status: "valid",
+        statusUpdatedAt: requestedAt,
         conceptLabel: parsed.conceptLabel!,
+        promptText: parsed.promptText,
         expectedRecall: parsed.expectedRecall!,
         answerKey: parsed.answerKey,
         promptFormatPolicy: parsed.promptFormatPolicy,
         sourceAnchorIds: parsed.sourceAnchorIds!,
-        ratificationCandidateId: candidate.id,
+        sourceChunkIds: parsed.sourceChunkIds,
+        sourceQuotes: parsed.sourceQuotes,
+        modelResponseId: taskResult.modelResponseId,
+        generationTraceId,
         validationIssues: [],
         createdAt: requestedAt
       });
@@ -2732,8 +2879,59 @@ class SqliteLearningEvidenceStore implements SynapsePersistenceStore {
       status: candidates.some((candidate) => candidate.status === "rejected") ? "completed_with_rejections" : "completed",
       requestedAt,
       completedAt: requestedAt,
-      modelResponseId: response.id
+      modelResponseId: modelResponseIds[0],
+      generationTraceId
     };
+
+    recordAiWorkflowTrace({
+      id: generationTraceId,
+      workflowId: "native-authoring",
+      studyContextId: input.studyContextId,
+      promptVersion: preview.skillAssets.map((asset) => `${asset.id}@${asset.version}`).join("+"),
+      task: {
+        operation: "QuestionGenerationTasks",
+        model: input.model ?? "local-authoring",
+        request: modelTask as unknown as JsonObject
+      },
+      canonicalRefs: {
+        studyContextId: input.studyContextId,
+        authoringRunId: run.id,
+        sourceIds: input.sourceIds
+      },
+      metadata: {
+        modelResponseIds,
+        validCandidateCount: candidates.filter((candidate) => candidate.status === "valid").length,
+        rejectedCandidateCount: candidates.filter((candidate) => candidate.status === "rejected").length
+      },
+      status: "completed",
+      events: [
+        {
+          type: "model-task-started",
+          data: modelTask as unknown as JsonObject
+        },
+        {
+          type: "model-task-completed",
+          data: {
+            responseIds: modelResponseIds,
+            taskCount: taskResults.length,
+            candidateCount: candidates.length
+          }
+        },
+        {
+          type: "validation-result",
+          data: {
+            validCandidateCount: candidates.filter((candidate) => candidate.status === "valid").length,
+            rejectedCandidateCount: candidates.filter((candidate) => candidate.status === "rejected").length,
+            issues: candidates.flatMap((candidate) =>
+              candidate.validationIssues.map((issue) => ({
+                candidateId: candidate.id,
+                ...issue
+              }))
+            ) as unknown as JsonValue
+          }
+        }
+      ]
+    });
 
     this.database.exec("BEGIN IMMEDIATE");
 
@@ -2754,7 +2952,7 @@ class SqliteLearningEvidenceStore implements SynapsePersistenceStore {
         insertCandidate.run(
           candidate.id,
           candidate.runId,
-          stableStringify(candidate as unknown as JsonObject),
+          stringifyAuthoringCandidate(candidate),
           candidate.createdAt
         );
       }
@@ -2785,6 +2983,12 @@ class SqliteLearningEvidenceStore implements SynapsePersistenceStore {
     return { run, candidates, createdConceptIds };
   }
 
+  private persistAuthoringCandidate(candidate: AuthoringCandidate): void {
+    this.database
+      .prepare("UPDATE authoring_candidates SET candidate_json = ? WHERE id = ?")
+      .run(stringifyAuthoringCandidate(candidate), candidate.id);
+  }
+
   getAuthoringRun(runId: string): AuthoringRun | undefined {
     const row = this.database
       .prepare("SELECT id, run_json FROM authoring_runs WHERE id = ?")
@@ -2793,21 +2997,94 @@ class SqliteLearningEvidenceStore implements SynapsePersistenceStore {
     return row ? (JSON.parse(row.run_json) as AuthoringRun) : undefined;
   }
 
+  getLatestAuthoringRun(studyContextId: string): AuthoringRunResult | undefined {
+    const row = this.database
+      .prepare(
+        `SELECT id, run_json
+        FROM authoring_runs
+        WHERE study_context_id = ?
+        ORDER BY rowid DESC
+        LIMIT 1`
+      )
+      .get(studyContextId) as SqliteAuthoringRunRow | undefined;
+
+    if (!row) return undefined;
+
+    const run = JSON.parse(row.run_json) as AuthoringRun;
+    const candidates = this.listAuthoringCandidates(run.id);
+    return {
+      run,
+      candidates,
+      createdConceptIds: candidates
+        .map((candidate) => candidate.ratificationCandidateId ? this.getRetrievalFacetCandidate(candidate.ratificationCandidateId) : undefined)
+        .filter((candidate): candidate is RetrievalFacetCandidate => Boolean(candidate))
+        .map((candidate) => candidate.conceptId)
+    };
+  }
+
   listAuthoringCandidates(runId: string): AuthoringCandidate[] {
+    const run = this.getAuthoringRun(runId);
     const rows = this.database
       .prepare("SELECT id, run_id, candidate_json FROM authoring_candidates WHERE run_id = ?")
       .all(runId) as SqliteAuthoringCandidateRow[];
 
-    return rows.map((row) => JSON.parse(row.candidate_json) as AuthoringCandidate);
+    return rows.map((row) =>
+      this.revalidateStoredAuthoringCandidate(
+        normalizeStoredAuthoringCandidate(JSON.parse(row.candidate_json), undefined),
+        run,
+        { persist: true }
+      )
+    );
+  }
+
+  discardAuthoringCandidate(candidateId: string, discardedAt: string = new Date().toISOString()): AuthoringCandidate {
+    const row = this.database
+      .prepare("SELECT id, run_id, candidate_json FROM authoring_candidates WHERE id = ?")
+      .get(candidateId) as SqliteAuthoringCandidateRow | undefined;
+    const candidate = row ? normalizeStoredAuthoringCandidate(JSON.parse(row.candidate_json), undefined) : undefined;
+
+    if (!candidate) {
+      throw new AuthoringPipelineError([
+        {
+          field: "candidateId",
+          code: "authoring_candidate_discard_failed",
+          message: "Authoring candidate is not available to discard"
+        }
+      ]);
+    }
+
+    if (candidate.status === "discarded") {
+      return candidate;
+    }
+
+    if (candidate.status === "queued_for_ratification" || candidate.status === "ratified") {
+      throw new AuthoringPipelineError([
+        {
+          field: "candidateId",
+          code: "authoring_candidate_discard_failed",
+          message: "Queued or ratified Authoring candidates cannot be discarded"
+        }
+      ]);
+    }
+
+    const discarded: AuthoringCandidate = {
+      ...candidate,
+      status: "discarded",
+      statusUpdatedAt: discardedAt,
+      ratificationCandidateId: undefined
+    };
+
+    this.persistAuthoringCandidate(discarded);
+    return discarded;
   }
 
   sendCandidateToRatification(candidateId: string): AuthoringCandidate {
     const row = this.database
       .prepare("SELECT id, run_id, candidate_json FROM authoring_candidates WHERE id = ?")
       .get(candidateId) as SqliteAuthoringCandidateRow | undefined;
-    const candidate = row ? (JSON.parse(row.candidate_json) as AuthoringCandidate) : undefined;
+    const candidate = row ? normalizeStoredAuthoringCandidate(JSON.parse(row.candidate_json), undefined) : undefined;
 
-    if (!candidate || candidate.status !== "queued_for_ratification") {
+    if (!candidate) {
       throw new AuthoringPipelineError([
         {
           field: "candidateId",
@@ -2817,7 +3094,181 @@ class SqliteLearningEvidenceStore implements SynapsePersistenceStore {
       ]);
     }
 
-    return candidate;
+    const run = this.getAuthoringRun(candidate.runId);
+    if (!run) {
+      throw new AuthoringPipelineError([
+        {
+          field: "runId",
+          code: "ratification_queue_write_failed",
+          message: "Authoring run is missing for candidate"
+        }
+      ]);
+    }
+
+    const revalidatedCandidate = this.revalidateStoredAuthoringCandidate(candidate, run, { persist: true });
+
+    if (revalidatedCandidate.status === "queued_for_ratification" || revalidatedCandidate.status === "ratified") {
+      return revalidatedCandidate;
+    }
+
+    if (revalidatedCandidate.status === "discarded") {
+      throw new AuthoringPipelineError([
+        {
+          field: "candidateId",
+          code: "authoring_candidate_discard_failed",
+          message: "Discarded Authoring candidates cannot enter Ratification"
+        }
+      ]);
+    }
+
+    if (revalidatedCandidate.status !== "valid") {
+      throw new AuthoringPipelineError([
+        {
+          field: "candidateId",
+          code: "ratification_queue_write_failed",
+          message: "Only valid Authoring candidates can enter Ratification"
+        }
+      ]);
+    }
+
+    const concept = this.createConcept({
+      studyContextId: run.studyContextId,
+      seed: revalidatedCandidate.conceptLabel
+    });
+    const ratificationCandidate = this.proposeRetrievalFacet({
+      conceptId: concept.id,
+      expectedRecall: revalidatedCandidate.expectedRecall,
+      answerKey: revalidatedCandidate.answerKey,
+      promptFormatPolicy: revalidatedCandidate.promptFormatPolicy,
+      sourceAnchorIds: revalidatedCandidate.sourceAnchorIds
+    });
+    const queued: AuthoringCandidate = {
+      ...revalidatedCandidate,
+      status: "queued_for_ratification",
+      statusUpdatedAt: new Date().toISOString(),
+      ratificationCandidateId: ratificationCandidate.id
+    };
+
+    this.persistAuthoringCandidate(queued);
+    return queued;
+  }
+
+  private revalidateStoredAuthoringCandidate(
+    candidate: AuthoringCandidate,
+    run: AuthoringRun | undefined,
+    options: { readonly persist: boolean }
+  ): AuthoringCandidate {
+    if (!run || run.status === "previewed" || candidate.status === "rejected" || candidate.status === "discarded" || candidate.status === "superseded") {
+      return candidate;
+    }
+
+    const sourceIds = run.sourceIds.length > 0 ? run.sourceIds : candidate.sourceAnchorIds;
+    const sourceChunks = sourceIds.flatMap((sourceId) => this.listSourceChunks(sourceId));
+    const validationIssues = validateGeneratedAuthoringCandidate(candidate, sourceIds, sourceChunks);
+
+    if (validationIssues.length === 0) {
+      if (candidate.validationIssues.length === 0) return candidate;
+
+      const cleared: AuthoringCandidate = {
+        ...candidate,
+        validationIssues: []
+      };
+      if (options.persist) this.persistAuthoringCandidate(cleared);
+      return cleared;
+    }
+
+    const quarantined: AuthoringCandidate = {
+      ...candidate,
+      status: "rejected",
+      statusUpdatedAt: new Date().toISOString(),
+      validationIssues
+    };
+
+    if (options.persist) this.persistAuthoringCandidate(quarantined);
+    return quarantined;
+  }
+
+  private getAuthoringCandidateByRatificationCandidateId(ratificationCandidateId: string): AuthoringCandidate | undefined {
+    const rows = this.database
+      .prepare("SELECT id, run_id, candidate_json FROM authoring_candidates")
+      .all() as SqliteAuthoringCandidateRow[];
+
+    for (const row of rows) {
+      const candidate = normalizeStoredAuthoringCandidate(JSON.parse(row.candidate_json), undefined);
+      if (candidate.ratificationCandidateId === ratificationCandidateId) return candidate;
+    }
+
+    return undefined;
+  }
+
+  updateAuthoringCandidate(input: UpdateAuthoringCandidateInput): AuthoringCandidate {
+    const row = this.database
+      .prepare("SELECT id, run_id, candidate_json FROM authoring_candidates WHERE id = ?")
+      .get(input.candidateId) as SqliteAuthoringCandidateRow | undefined;
+    const existing = row ? normalizeStoredAuthoringCandidate(JSON.parse(row.candidate_json), undefined) : undefined;
+
+    if (!existing) {
+      throw new AuthoringPipelineError([
+        {
+          field: "candidateId",
+          code: "ratification_queue_write_failed",
+          message: "Authoring candidate does not exist"
+        }
+      ]);
+    }
+
+    if (existing.status === "queued_for_ratification" || existing.status === "ratified" || existing.status === "discarded") {
+      throw new AuthoringPipelineError([
+        {
+          field: "candidateId",
+          code: existing.status === "discarded" ? "authoring_candidate_discard_failed" : "ratification_queue_write_failed",
+          message: "Queued, ratified, or discarded Authoring candidates cannot be edited"
+        }
+      ]);
+    }
+
+    if (input.status === "queued_for_ratification" || input.status === "ratified" || input.status === "discarded") {
+      throw new AuthoringPipelineError([
+        {
+          field: "status",
+          code: input.status === "discarded" ? "authoring_candidate_discard_failed" : "ratification_queue_write_failed",
+          message: "Queue, Ratified, and Discarded statuses are controlled by dedicated routes"
+        }
+      ]);
+    }
+
+    const run = this.getAuthoringRun(existing.runId);
+    const nextCandidate = normalizeGeneratedAuthoringCandidate({
+      conceptLabel: input.conceptLabel ?? existing.conceptLabel,
+      promptText: input.promptText ?? existing.promptText,
+      expectedRecall: input.expectedRecall ?? existing.expectedRecall,
+      answerKey: input.answerKey ?? existing.answerKey,
+      promptFormatPolicy: input.promptFormatPolicy ?? existing.promptFormatPolicy,
+      sourceAnchorIds: input.sourceAnchorIds ?? existing.sourceAnchorIds,
+      sourceChunkIds: input.sourceChunkIds ?? existing.sourceChunkIds,
+      sourceQuotes: input.sourceQuotes ?? existing.sourceQuotes
+    });
+    const sourceIds = run?.sourceIds ?? existing.sourceAnchorIds;
+    const sourceChunks = sourceIds.flatMap((sourceId) => this.listSourceChunks(sourceId));
+    const validationIssues = validateGeneratedAuthoringCandidate(nextCandidate, sourceIds, sourceChunks);
+    const status = input.status ?? (validationIssues.length > 0 ? "rejected" : "valid");
+    const updated: AuthoringCandidate = {
+      ...existing,
+      status,
+      statusUpdatedAt: input.updatedAt ?? new Date().toISOString(),
+      conceptLabel: nextCandidate.conceptLabel ?? "",
+      promptText: nextCandidate.promptText,
+      expectedRecall: nextCandidate.expectedRecall ?? "",
+      answerKey: nextCandidate.answerKey,
+      promptFormatPolicy: nextCandidate.promptFormatPolicy,
+      sourceAnchorIds: nextCandidate.sourceAnchorIds ?? [],
+      sourceChunkIds: nextCandidate.sourceChunkIds,
+      sourceQuotes: nextCandidate.sourceQuotes,
+      validationIssues
+    };
+
+    this.persistAuthoringCandidate(updated);
+    return updated;
   }
 
   private getSourceInboxEntry(id: string): SourceInboxEntry | undefined {
@@ -3078,8 +3529,10 @@ type SqliteStudyContextRow = {
   readonly name: string;
   readonly mode: StudyContextMode;
   readonly study_language: string;
+  readonly description: string | null;
   readonly created_at: string;
   readonly updated_at: string;
+  readonly archived_at: string | null;
 };
 
 type SqliteSourceInboxEntryRow = {
@@ -3296,8 +3749,10 @@ function applyMigrations(database: DatabaseSync) {
       name TEXT NOT NULL,
       mode TEXT NOT NULL,
       study_language TEXT NOT NULL,
+      description TEXT,
       created_at TEXT NOT NULL,
-      updated_at TEXT NOT NULL
+      updated_at TEXT NOT NULL,
+      archived_at TEXT
     );
 
     INSERT OR IGNORE INTO schema_migrations (version, applied_at)
@@ -3524,6 +3979,8 @@ function applyMigrations(database: DatabaseSync) {
   ensureColumn(database, "facet_candidates", "prompt_format_policy_json", "TEXT");
   ensureColumn(database, "retrieval_facets", "answer_key_json", "TEXT");
   ensureColumn(database, "retrieval_facets", "prompt_format_policy_json", "TEXT");
+  ensureColumn(database, "study_contexts", "description", "TEXT");
+  ensureColumn(database, "study_contexts", "archived_at", "TEXT");
 }
 
 function ensureColumn(database: DatabaseSync, tableName: string, columnName: string, definition: string) {
@@ -3623,10 +4080,78 @@ function stableStringify(value: JsonValue): string {
   return JSON.stringify(value);
 }
 
+function stringifyAuthoringCandidate(candidate: AuthoringCandidate): string {
+  return JSON.stringify(candidate);
+}
+
+function normalizeStoredAuthoringCandidate(value: unknown, fallbackStatusUpdatedAt: string | undefined): AuthoringCandidate {
+  const candidate = value as Partial<AuthoringCandidate> & {
+    readonly validationIssues?: readonly AuthoringValidationIssue[];
+  };
+  const validationIssues = candidate.validationIssues ?? [];
+  const status = isAuthoringCandidateStatus(candidate.status)
+    ? candidate.status
+    : validationIssues.length > 0
+      ? "rejected"
+      : "valid";
+  const createdAt = candidate.createdAt ?? fallbackStatusUpdatedAt ?? new Date(0).toISOString();
+
+  return {
+    id: candidate.id ?? "",
+    runId: candidate.runId ?? "",
+    status,
+    statusUpdatedAt: candidate.statusUpdatedAt ?? createdAt,
+    conceptLabel: candidate.conceptLabel ?? "",
+    promptText: candidate.promptText,
+    expectedRecall: candidate.expectedRecall ?? "",
+    answerKey: candidate.answerKey,
+    promptFormatPolicy: candidate.promptFormatPolicy,
+    sourceAnchorIds: candidate.sourceAnchorIds ?? [],
+    sourceChunkIds: candidate.sourceChunkIds,
+    sourceQuotes: candidate.sourceQuotes,
+    ratificationCandidateId: candidate.ratificationCandidateId,
+    modelResponseId: candidate.modelResponseId,
+    generationTraceId: candidate.generationTraceId,
+    validationIssues,
+    createdAt
+  };
+}
+
+function isAuthoringCandidateStatus(value: unknown): value is AuthoringCandidateStatus {
+  return (
+    value === "draft" ||
+    value === "valid" ||
+    value === "rejected" ||
+    value === "discarded" ||
+    value === "queued_for_ratification" ||
+    value === "ratified" ||
+    value === "superseded"
+  );
+}
+
 function logAuthoringModelDebug(event: string, payload: JsonObject) {
   if (process.env.SYNAPSE_AUTHORING_DEBUG !== "1") return;
 
   console.info(`[synapse.authoring] ${event}`, stableStringify(payload));
+}
+
+function createAuthoringRunPreview(
+  store: Pick<SourceInboxStore, "listSourceChunks" | "listNormalizedSources"> & Pick<ProvenanceLedgerStore, "getAuthorityEligibility">,
+  input: PreviewAuthoringRunInput
+): AuthoringRunPreview {
+  const issues = validateAuthoringRunRequest(store, input);
+
+  if (issues.length > 0) {
+    throw new AuthoringPipelineError(issues);
+  }
+
+  return {
+    studyContextId: input.studyContextId,
+    sourceIds: input.sourceIds,
+    languagePolicy: input.languagePolicy!,
+    skillAssets: resolveAuthoringSkillAssets(input.skillAssetIds),
+    sourceChunkCount: input.sourceIds.flatMap((sourceId) => store.listSourceChunks(sourceId)).length
+  };
 }
 
 function hashPayload(payloadJson: string): string {
@@ -3649,11 +4174,7 @@ function normalizeStudyContext(input: CreateStudyContextInput): StudyContext {
   }
 
   if (name.length === 0) {
-    issues.push({
-      field: "name",
-      code: "required",
-      message: "Study Context name is required"
-    });
+    issues.push(requiredNameIssue());
   }
 
   if (!STUDY_CONTEXT_MODES.has(mode)) {
@@ -3683,6 +4204,7 @@ function normalizeStudyContext(input: CreateStudyContextInput): StudyContext {
     name,
     mode: mode as StudyContextMode,
     studyLanguage,
+    description: normalizeOptionalDescription(input.description),
     createdAt: now,
     updatedAt: now
   };
@@ -3694,9 +4216,51 @@ function mapStudyContextRow(row: SqliteStudyContextRow): StudyContext {
     name: row.name,
     mode: row.mode,
     studyLanguage: row.study_language,
+    ...(row.description ? { description: row.description } : {}),
     createdAt: row.created_at,
-    updatedAt: row.updated_at
+    updatedAt: row.updated_at,
+    ...(row.archived_at ? { archivedAt: row.archived_at } : {})
   };
+}
+
+function normalizeOptionalDescription(value: string | undefined, fallback?: string): string | undefined {
+  if (value === undefined) return fallback;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+function assertValidStudyContextName(name: string) {
+  if (name.length > 0) return;
+  throw new StudyContextValidationError([requiredNameIssue()]);
+}
+
+function requiredNameIssue(): ValidationIssue {
+  return {
+    field: "name",
+    code: "required",
+    message: "Deck name is required"
+  };
+}
+
+function assertUniqueActiveStudyContextName(database: DatabaseSync, name: string, exceptId?: string) {
+  const row = database
+    .prepare(
+      `SELECT id
+      FROM study_contexts
+      WHERE lower(name) = lower(?) AND archived_at IS NULL AND (? IS NULL OR id <> ?)
+      LIMIT 1`
+    )
+    .get(name.trim(), exceptId ?? null, exceptId ?? null) as { readonly id: string } | undefined;
+
+  if (!row) return;
+
+  throw new StudyContextValidationError([
+    {
+      field: "name",
+      code: "duplicate",
+      message: "A Deck with this name already exists"
+    }
+  ]);
 }
 
 function normalizeSourceInboxEntry(
@@ -3971,7 +4535,8 @@ function normalizeAnswerKey(
     acceptedVariants: normalizeStringArray(input?.acceptedVariants),
     rubric: normalizeStringArray(input?.rubric),
     commonExclusions: normalizeStringArray(input?.commonExclusions),
-    sourceAnchorIds: normalizeStringArray(input?.sourceAnchorIds) ?? [...sourceAnchorIds]
+    sourceAnchorIds: normalizeStringArray(input?.sourceAnchorIds) ?? [...sourceAnchorIds],
+    sourceQuotes: normalizeAnswerKeySourceQuotes(input?.sourceQuotes)
   };
 
   return removeUndefinedAnswerKeyFields(answerKey);
@@ -3993,6 +4558,7 @@ function normalizePromptFormatPolicy(input: PromptFormatPolicy | undefined): Pro
   return removeUndefinedPromptFormatPolicyFields({
     primary,
     alternates,
+    recall: input.recall,
     cloze: input.cloze,
     choice: input.choice
   });
@@ -4153,6 +4719,38 @@ function normalizeStringArray(values: readonly string[] | undefined): readonly s
   return normalized.length > 0 ? normalized : undefined;
 }
 
+function normalizeAnswerKeySourceQuotes(values: readonly AnswerKeySourceQuote[] | undefined): readonly AnswerKeySourceQuote[] | undefined {
+  if (!Array.isArray(values)) return undefined;
+
+  const normalized = values
+    .map((value): AnswerKeySourceQuote | undefined => {
+      if (!value || typeof value !== "object") return undefined;
+      const quoteValue = value as Partial<AnswerKeySourceQuote>;
+      const sourceId = typeof quoteValue.sourceId === "string" ? quoteValue.sourceId.trim() : "";
+      const sourceChunkId = typeof quoteValue.sourceChunkId === "string" ? quoteValue.sourceChunkId.trim() : "";
+      const quote = typeof quoteValue.quote === "string" ? quoteValue.quote.trim() : "";
+      const startOffset = typeof quoteValue.startOffset === "number" && Number.isFinite(quoteValue.startOffset)
+        ? quoteValue.startOffset
+        : undefined;
+      const endOffset = typeof quoteValue.endOffset === "number" && Number.isFinite(quoteValue.endOffset)
+        ? quoteValue.endOffset
+        : undefined;
+
+      if (!sourceId || !quote) return undefined;
+
+      return removeUndefinedObjectFields({
+        sourceId,
+        sourceChunkId: sourceChunkId || undefined,
+        quote,
+        startOffset,
+        endOffset
+      }) as AnswerKeySourceQuote;
+    })
+    .filter((value): value is AnswerKeySourceQuote => Boolean(value));
+
+  return normalized.length > 0 ? normalized : undefined;
+}
+
 function readUnknownArray(value: unknown): readonly string[] | undefined {
   return Array.isArray(value) ? (value.filter((item) => typeof item === "string") as string[]) : undefined;
 }
@@ -4212,6 +4810,14 @@ function validateRatificationInput(
   }
 
   if (candidate) {
+    if (input.studyContextId !== undefined && input.studyContextId !== candidate.studyContextId) {
+      issues.push({
+        field: "studyContextId",
+        code: "permission_denied",
+        message: "Retrieval Facet candidate does not belong to the requested Study Context"
+      });
+    }
+
     validatePromptFormatPolicyReadiness(candidate.promptFormatPolicy, candidate.answerKey, issues);
   }
 
@@ -4840,6 +5446,26 @@ const BUILTIN_AUTHORING_SKILL_ASSETS: AuthoringSkillAsset[] = [
     promptKind: "recall",
     title: "Recall from Source",
     description: "Generate direct retrieval prompts with Answer Keys from grounded source chunks.",
+    instruction:
+      "Create a Recall candidate. conceptLabel is a terse topic label. promptText is a question that asks the learner to retrieve the idea without including the answer. expectedRecall and answerKey.expected contain the answer. Include exact sourceQuotes.",
+    outputSchemaName: "RecallFromSourceCandidate",
+    positiveExample: {
+      conceptLabel: "Bayes posterior update",
+      promptText: "How does Bayes' theorem combine the likelihood and the prior to form the posterior?",
+      expectedRecall: "The posterior is proportional to the likelihood times the prior.",
+      promptFormatPolicy: {
+        primary: "recall",
+        alternates: [],
+        recall: {
+          promptText: "How does Bayes' theorem combine the likelihood and the prior to form the posterior?"
+        }
+      }
+    },
+    negativeExample: {
+      conceptLabel: "The posterior is proportional to the likelihood times the prior.",
+      promptText: "The posterior is proportional to the likelihood times the prior.",
+      reason: "The label and prompt disclose the answer instead of asking for retrieval."
+    },
     developerEditable: true
   },
   {
@@ -4848,6 +5474,9 @@ const BUILTIN_AUTHORING_SKILL_ASSETS: AuthoringSkillAsset[] = [
     promptKind: "cloze",
     title: "Cloze from Source",
     description: "Generate cloze prompts with validated spans from source chunks.",
+    instruction:
+      "Create a Cloze candidate with exact spans. The cloze text must contain the hidden answer and every span must match the exact character range. Include exact sourceQuotes.",
+    outputSchemaName: "ClozeFromSourceCandidate",
     developerEditable: true
   },
   {
@@ -4856,6 +5485,9 @@ const BUILTIN_AUTHORING_SKILL_ASSETS: AuthoringSkillAsset[] = [
     promptKind: "choice",
     title: "Choice from Source",
     description: "Generate multiple-choice prompts with rationales for every distractor.",
+    instruction:
+      "Create a Choice candidate with one correct option and plausible distractors. Every incorrect option needs a rationale explaining the misconception it tests. Include exact sourceQuotes.",
+    outputSchemaName: "ChoiceFromSourceCandidate",
     developerEditable: true
   }
 ];
@@ -4912,125 +5544,240 @@ function applyAuthoringProviderPolicy(
 
 type ParsedAuthoringCandidate = {
   readonly conceptLabel?: string;
+  readonly promptText?: string;
   readonly expectedRecall?: string;
   readonly answerKey?: AnswerKey;
   readonly promptFormatPolicy?: PromptFormatPolicy;
   readonly sourceAnchorIds?: readonly string[];
+  readonly sourceChunkIds?: readonly string[];
+  readonly sourceQuotes?: readonly AnswerKeySourceQuote[];
 };
 
-type RepairGeneratedAuthoringCandidatesInput = {
+type QuestionGenerationTask = {
+  readonly id: string;
+  readonly sessionId: string;
+  readonly sourceChunk: SourceChunk;
+  readonly sourceQuote?: string;
+  readonly skillAsset: AuthoringSkillAsset;
+  readonly promptKind: PromptFormat;
+};
+
+type QuestionGenerationTaskResult = {
+  readonly task: QuestionGenerationTask;
+  readonly candidate: ParsedAuthoringCandidate;
+  readonly modelResponseId?: string;
+  readonly validationIssues?: readonly AuthoringValidationIssue[];
+};
+
+type GenerateQuestionCandidatesForRunInput = {
   readonly modelGateway: ModelGateway;
   readonly model: string;
   readonly sourceText: string;
   readonly languagePolicy: JsonObject;
-  readonly skillAssets: readonly JsonObject[];
   readonly studyContextId: string;
   readonly sourceIds: readonly string[];
-  readonly candidates: readonly ParsedAuthoringCandidate[];
+  readonly sourceChunks: readonly SourceChunk[];
+  readonly tasks: readonly QuestionGenerationTask[];
 };
 
-function toAuthoringModelSkillAssets(skillAssets: readonly AuthoringSkillAsset[]): readonly JsonObject[] {
-  return skillAssets.map((asset) => ({
-    id: asset.id,
-    version: asset.version,
-    promptKind: asset.promptKind,
-    title: asset.title
-  }));
+function createQuestionGenerationTasks(input: {
+  readonly runId: string;
+  readonly skillAssets: readonly AuthoringSkillAsset[];
+  readonly sourceChunks: readonly SourceChunk[];
+}): readonly QuestionGenerationTask[] {
+  const tasks: QuestionGenerationTask[] = [];
+
+  for (const [skillIndex, skillAsset] of input.skillAssets.entries()) {
+    const sourceChunk = selectAuthoringTaskSourceChunk({
+      sourceChunks: input.sourceChunks,
+      skillIndex,
+      skillCount: input.skillAssets.length
+    });
+    if (!sourceChunk) continue;
+
+    tasks.push({
+      id: `task_${tasks.length + 1}`,
+      sessionId: `${input.runId}:${sourceChunk.id}:${skillAsset.id}`,
+      sourceChunk,
+      sourceQuote: readAuthoringTaskQuote(sourceChunk.text),
+      skillAsset,
+      promptKind: skillAsset.promptKind
+    });
+  }
+
+  return tasks;
 }
 
-function normalizeGeneratedAuthoringCandidate(candidate: ParsedAuthoringCandidate): ParsedAuthoringCandidate {
-  if (!candidate.promptFormatPolicy) return candidate;
+function selectAuthoringTaskSourceChunk(input: {
+  readonly sourceChunks: readonly SourceChunk[];
+  readonly skillIndex: number;
+  readonly skillCount: number;
+}): SourceChunk | undefined {
+  if (input.sourceChunks.length === 0 || input.skillCount <= 0) return undefined;
 
-  return {
-    ...candidate,
-    promptFormatPolicy: {
-      ...candidate.promptFormatPolicy,
-      // Authoring skill selection requests separate primary prompt forms. Do not
-      // let model-invented alternates make an otherwise valid recall card invalid.
-      alternates: []
+  const chunkIndex = input.sourceChunks.length <= input.skillCount
+    ? input.skillIndex % input.sourceChunks.length
+    : Math.floor((input.skillIndex * input.sourceChunks.length) / input.skillCount);
+  return input.sourceChunks[chunkIndex];
+}
+
+async function generateQuestionCandidatesForRun(
+  input: GenerateQuestionCandidatesForRunInput
+): Promise<readonly QuestionGenerationTaskResult[]> {
+  const results: QuestionGenerationTaskResult[] = [];
+
+  for (const task of input.tasks) {
+    try {
+      const response = await generateQuestionCandidateWithModelGateway(input.modelGateway, {
+        model: input.model,
+        promptKind: task.promptKind,
+        sourceText: input.sourceText,
+        sourceChunk: toAuthoringSourceChunkPayload(task.sourceChunk),
+        sourceQuote: task.sourceQuote,
+        languagePolicy: input.languagePolicy,
+        skillAsset: toAuthoringModelSkillAsset(task.skillAsset),
+        sessionId: task.sessionId,
+        metadata: {
+          studyContextId: input.studyContextId,
+          sourceIds: input.sourceIds,
+          sourceChunks: input.sourceChunks.map(toAuthoringSourceChunkPayload),
+          taskId: task.id,
+          sessionId: task.sessionId,
+          promptKind: task.promptKind
+        }
+      });
+      const candidate = response.value.candidate as unknown as ParsedAuthoringCandidate;
+      logAuthoringModelDebug("authoring.question_candidate", {
+        taskId: task.id,
+        sessionId: task.sessionId,
+        promptKind: task.promptKind,
+        modelResponseId: response.id,
+        model: response.model,
+        candidate: candidate as unknown as JsonValue
+      });
+
+      results.push({
+        task,
+        candidate,
+        modelResponseId: response.id
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      logAuthoringModelDebug("authoring.question_candidate_rejected", {
+        taskId: task.id,
+        sessionId: task.sessionId,
+        promptKind: task.promptKind,
+        error: message
+      });
+      results.push({
+        task,
+        candidate: createRejectedQuestionTaskCandidate(task),
+        validationIssues: [
+          {
+            field: "modelOutput",
+            code: "invalid_model_output",
+            message
+          }
+        ]
+      });
     }
+  }
+
+  return results;
+}
+
+function createRejectedQuestionTaskCandidate(task: QuestionGenerationTask): ParsedAuthoringCandidate {
+  return {
+    conceptLabel: readAuthoringTaskConceptLabel(task.sourceChunk),
+    promptText: undefined,
+    expectedRecall: "",
+    promptFormatPolicy: {
+      primary: task.promptKind,
+      alternates: []
+    },
+    sourceAnchorIds: [task.sourceChunk.sourceId],
+    sourceChunkIds: [task.sourceChunk.id]
   };
 }
 
-async function repairGeneratedAuthoringCandidatesIfNeeded(
-  input: RepairGeneratedAuthoringCandidatesInput
-): Promise<readonly ParsedAuthoringCandidate[]> {
-  const normalizedCandidates = input.candidates.map(normalizeGeneratedAuthoringCandidate);
-  const firstPass = normalizedCandidates.map((candidate, index) => ({
-    index,
-    candidate,
-    issues: validateGeneratedAuthoringCandidate(candidate, input.sourceIds)
-  }));
-  const invalidFirstPass = firstPass.filter((result) => result.issues.length > 0);
+function readAuthoringTaskQuote(text: string): string | undefined {
+  const normalized = text.replace(/\s+/g, " ").trim();
+  if (!normalized) return undefined;
 
-  if (invalidFirstPass.length === 0) return normalizedCandidates;
+  const sentence = normalized.match(/^.{24,240}?[.!?](?=\s|$)/s)?.[0]?.trim();
+  return sentence ?? normalized.slice(0, 220).trim();
+}
 
-  logAuthoringModelDebug("authoring.validation_errors", {
-    studyContextId: input.studyContextId,
-    invalidCandidateCount: invalidFirstPass.length,
-    validationIssues: invalidFirstPass.map((result) => ({
-      candidateIndex: result.index,
-      issues: result.issues
-    })) as unknown as JsonValue
-  });
+function readAuthoringTaskConceptLabel(chunk: SourceChunk): string {
+  const heading = chunk.headingPath.at(-1)?.trim();
+  if (heading) return heading;
+  return `Source section ${chunk.sequence}`;
+}
 
-  let repairedCandidates: readonly ParsedAuthoringCandidate[];
-  try {
-    const repairResponse = await generateAuthoringCandidatesWithModelGateway(input.modelGateway, {
-      model: input.model,
-      sourceText: input.sourceText,
-      languagePolicy: input.languagePolicy,
-      skillAssets: input.skillAssets,
-      metadata: {
-        studyContextId: input.studyContextId,
-        sourceIds: input.sourceIds,
-        repair: {
-          previousCandidates: normalizedCandidates as unknown as JsonValue,
-          validationIssues: invalidFirstPass.map((result) => ({
-            candidateIndex: result.index,
-            issues: result.issues.map((issue) => ({
-              field: issue.field,
-              code: issue.code,
-              message: issue.message
-            }))
-          }))
-        }
-      }
-    });
-    repairedCandidates = repairResponse.value.candidates as readonly ParsedAuthoringCandidate[];
-    logAuthoringModelDebug("authoring.repair_result", {
-      modelResponseId: repairResponse.id,
-      model: repairResponse.model,
-      candidateCount: repairedCandidates.length,
-      candidates: repairedCandidates as unknown as JsonValue
-    });
-  } catch {
-    logAuthoringModelDebug("authoring.repair_result", {
-      status: "failed",
-      invalidCandidateCount: invalidFirstPass.length
-    });
-    return input.candidates;
+function toAuthoringModelSkillAsset(asset: AuthoringSkillAsset): JsonObject {
+  return (
+    removeUndefinedObjectFields({
+      id: asset.id,
+      version: asset.version,
+      promptKind: asset.promptKind,
+      title: asset.title,
+      description: asset.description,
+      instruction: asset.instruction,
+      outputSchemaName: asset.outputSchemaName,
+      positiveExample: asset.positiveExample,
+      negativeExample: asset.negativeExample
+    }) as JsonObject
+  );
+}
+
+function normalizeGeneratedAuthoringCandidate(candidate: ParsedAuthoringCandidate): ParsedAuthoringCandidate {
+  const promptText = readAuthoringPromptText(candidate);
+  if (!candidate.promptFormatPolicy) {
+    return {
+      ...candidate,
+      promptText
+    };
   }
 
-  return normalizedCandidates.map((candidate, index) => {
-    if (firstPass[index]?.issues.length === 0) return candidate;
+  const primary = candidate.promptFormatPolicy.primary;
 
-    const repaired = repairedCandidates[index];
-    if (!repaired || validateGeneratedAuthoringCandidate(repaired, input.sourceIds).length > 0) {
-      logAuthoringModelDebug("authoring.repair_result", {
-        status: "candidate_still_invalid",
-        candidateIndex: index,
-        validationIssues: (repaired ? validateGeneratedAuthoringCandidate(repaired, input.sourceIds) : firstPass[index]?.issues ?? []) as unknown as JsonValue
-      });
-      return candidate;
-    }
+  return {
+    ...candidate,
+    promptText,
+    answerKey: candidate.answerKey
+      ? {
+          ...candidate.answerKey,
+          sourceQuotes: normalizeAnswerKeySourceQuotes(candidate.answerKey.sourceQuotes ?? candidate.sourceQuotes)
+        }
+      : candidate.answerKey,
+    promptFormatPolicy: {
+      ...candidate.promptFormatPolicy,
+      ...(primary === "recall" && promptText
+        ? {
+            recall: {
+              promptText
+            }
+          }
+        : {}),
+      // Authoring skill selection requests separate primary prompt forms. Do not
+      // let model-invented alternates make an otherwise valid recall card invalid.
+      alternates: []
+    },
+    sourceChunkIds: normalizeStringArray(candidate.sourceChunkIds),
+    sourceQuotes: normalizeAnswerKeySourceQuotes(candidate.sourceQuotes ?? candidate.answerKey?.sourceQuotes)
+  };
+}
 
-    return repaired;
-  });
+function readAuthoringPromptText(candidate: ParsedAuthoringCandidate): string | undefined {
+  const direct = typeof candidate.promptText === "string" ? candidate.promptText.trim() : "";
+  if (direct) return direct;
+
+  const recallPrompt = candidate.promptFormatPolicy?.recall?.promptText;
+  return typeof recallPrompt === "string" && recallPrompt.trim().length > 0 ? recallPrompt.trim() : undefined;
 }
 
 function validateAuthoringRunRequest(
-  store: SynapsePersistenceStore,
+  store: Pick<SourceInboxStore, "listNormalizedSources"> & Pick<ProvenanceLedgerStore, "getAuthorityEligibility">,
   input: PreviewAuthoringRunInput
 ): AuthoringValidationIssue[] {
   const issues: AuthoringValidationIssue[] = [];
@@ -5125,7 +5872,8 @@ function parseAuthoringModelOutput(text: string): readonly ParsedAuthoringCandid
 
 function validateGeneratedAuthoringCandidate(
   candidate: ParsedAuthoringCandidate,
-  sourceIds: readonly string[]
+  sourceIds: readonly string[],
+  sourceChunks: readonly SourceChunk[] = []
 ): AuthoringValidationIssue[] {
   const issues: AuthoringValidationIssue[] = [];
 
@@ -5137,6 +5885,35 @@ function validateGeneratedAuthoringCandidate(
     });
   }
 
+  if (candidate.conceptLabel && candidate.expectedRecall && conceptLabelDuplicatesAnswer(candidate)) {
+    issues.push({
+      field: "candidate.conceptLabel",
+      code: "concept_label_duplicates_answer",
+      message: "Generated prompt needs a concept or question label, not the expected answer text"
+    });
+  }
+
+  const primary = candidate.promptFormatPolicy && isPromptFormat(candidate.promptFormatPolicy.primary)
+    ? candidate.promptFormatPolicy.primary
+    : undefined;
+  const promptText = readAuthoringPromptText(candidate);
+
+  if (primary === "recall" && !promptText) {
+    issues.push({
+      field: "candidate.promptText",
+      code: "prompt_text_required",
+      message: "Recall candidates require a learner-facing promptText separate from the expected answer"
+    });
+  }
+
+  if (promptText && candidate.expectedRecall && promptDisclosesAnswer(promptText, candidate.expectedRecall, candidate.answerKey?.expected)) {
+    issues.push({
+      field: "candidate.promptText",
+      code: "prompt_discloses_answer",
+      message: "Generated promptText must ask for retrieval without disclosing the expected answer"
+    });
+  }
+
   if (!candidate.sourceAnchorIds?.length || candidate.sourceAnchorIds.some((sourceId) => !sourceIds.includes(sourceId))) {
     issues.push({
       field: "candidate.sourceAnchorIds",
@@ -5145,8 +5922,10 @@ function validateGeneratedAuthoringCandidate(
     });
   }
 
+  const sourceQuoteIssues = validateGeneratedSourceQuotes(candidate, sourceIds, sourceChunks);
+  issues.push(...sourceQuoteIssues);
+
   const policy = candidate.promptFormatPolicy;
-  const primary = policy && isPromptFormat(policy.primary) ? policy.primary : undefined;
 
   if (primary === "choice") {
     const options = policy?.choice?.options ?? [];
@@ -5186,4 +5965,94 @@ function validateGeneratedAuthoringCandidate(
   }
 
   return issues;
+}
+
+function conceptLabelDuplicatesAnswer(candidate: ParsedAuthoringCandidate): boolean {
+  const conceptLabel = normalizeComparableAuthoringText(candidate.conceptLabel);
+  if (!conceptLabel) return false;
+
+  const answerTexts = [candidate.expectedRecall, candidate.answerKey?.expected];
+  return answerTexts.some((answerText) => normalizeComparableAuthoringText(answerText) === conceptLabel);
+}
+
+function promptDisclosesAnswer(promptText: string, expectedRecall: string | undefined, answerKeyExpected: string | undefined): boolean {
+  const prompt = normalizeComparableAuthoringText(promptText);
+  if (!prompt) return false;
+
+  const answerTexts = [expectedRecall, answerKeyExpected]
+    .map(normalizeComparableAuthoringText)
+    .filter((value) => value.length >= 12);
+
+  return answerTexts.some((answer) => prompt === answer || prompt.includes(answer));
+}
+
+function validateGeneratedSourceQuotes(
+  candidate: ParsedAuthoringCandidate,
+  sourceIds: readonly string[],
+  sourceChunks: readonly SourceChunk[]
+): AuthoringValidationIssue[] {
+  const issues: AuthoringValidationIssue[] = [];
+  const quotes = normalizeAnswerKeySourceQuotes(candidate.sourceQuotes ?? candidate.answerKey?.sourceQuotes);
+  if (!quotes || quotes.length === 0) {
+    issues.push({
+      field: "candidate.sourceQuotes",
+      code: "source_quote_required",
+      message: "Generated candidates require at least one exact source quote"
+    });
+    return issues;
+  }
+
+  const chunksById = new Map(sourceChunks.map((chunk) => [chunk.id, chunk]));
+  const chunksBySourceId = new Map<string, SourceChunk[]>();
+
+  for (const chunk of sourceChunks) {
+    chunksBySourceId.set(chunk.sourceId, [...(chunksBySourceId.get(chunk.sourceId) ?? []), chunk]);
+  }
+
+  for (const [index, quote] of quotes.entries()) {
+    if (!sourceIds.includes(quote.sourceId)) {
+      issues.push({
+        field: `candidate.sourceQuotes[${index}].sourceId`,
+        code: "source_required",
+        message: "Source quote must cite a selected source"
+      });
+      continue;
+    }
+
+    const candidateChunks = quote.sourceChunkId
+      ? [chunksById.get(quote.sourceChunkId)].filter((chunk): chunk is SourceChunk => Boolean(chunk))
+      : chunksBySourceId.get(quote.sourceId) ?? [];
+    const quoteText = quote.quote.trim();
+    const found = candidateChunks.some((chunk) => chunk.sourceId === quote.sourceId && chunk.text.includes(quoteText));
+
+    if (!found) {
+      issues.push({
+        field: `candidate.sourceQuotes[${index}].quote`,
+        code: "source_quote_not_in_source",
+        message: "Source quote must appear exactly in the cited source chunk"
+      });
+    }
+  }
+
+  return issues;
+}
+
+function toAuthoringSourceChunkPayload(chunk: SourceChunk): JsonObject {
+  return removeUndefinedObjectFields({
+    id: chunk.id,
+    sourceId: chunk.sourceId,
+    sequence: chunk.sequence,
+    headingPath: chunk.headingPath as unknown as JsonValue,
+    text: chunk.text,
+    startOffset: chunk.startOffset,
+    endOffset: chunk.endOffset
+  }) as JsonObject;
+}
+
+function normalizeComparableAuthoringText(value: string | undefined): string {
+  return (value ?? "")
+    .trim()
+    .toLocaleLowerCase()
+    .replace(/[\s.,;:!?'"`()\[\]{}<>/\\|_-]+/g, " ")
+    .trim();
 }

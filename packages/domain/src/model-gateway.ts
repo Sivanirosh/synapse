@@ -93,10 +93,13 @@ export type ModelGatewayFeedbackVerdictInput = {
 
 export type ModelGatewayAuthoringCandidate = ModelGatewayJsonObject & {
   readonly conceptLabel?: string;
+  readonly promptText?: string;
   readonly expectedRecall?: string;
   readonly answerKey?: ModelGatewayJsonObject;
   readonly promptFormatPolicy?: ModelGatewayJsonObject;
   readonly sourceAnchorIds?: readonly string[];
+  readonly sourceChunkIds?: readonly string[];
+  readonly sourceQuotes?: readonly ModelGatewayJsonObject[];
 };
 
 export type ModelGatewayAuthoringCandidatesValue = ModelGatewayJsonObject & {
@@ -108,6 +111,23 @@ export type ModelGatewayAuthoringCandidatesInput = {
   readonly sourceText: string;
   readonly languagePolicy: ModelGatewayJsonValue;
   readonly skillAssets: readonly ModelGatewayJsonObject[];
+  readonly timeoutMs?: number;
+  readonly metadata?: ModelGatewayJsonObject;
+};
+
+export type ModelGatewayQuestionCandidateValue = ModelGatewayJsonObject & {
+  readonly candidate: ModelGatewayAuthoringCandidate;
+};
+
+export type ModelGatewayQuestionCandidateInput = {
+  readonly model?: string;
+  readonly promptKind: "recall" | "cloze" | "choice";
+  readonly sourceText: string;
+  readonly sourceChunk?: ModelGatewayJsonObject;
+  readonly sourceQuote?: string;
+  readonly languagePolicy: ModelGatewayJsonValue;
+  readonly skillAsset: ModelGatewayJsonObject;
+  readonly sessionId: string;
   readonly timeoutMs?: number;
   readonly metadata?: ModelGatewayJsonObject;
 };
@@ -152,6 +172,9 @@ export type ModelGateway = {
   readonly generateAuthoringCandidates?: (
     input: ModelGatewayAuthoringCandidatesInput
   ) => Promise<ModelGatewayStructuredResult<ModelGatewayAuthoringCandidatesValue>>;
+  readonly generateQuestionCandidate?: (
+    input: ModelGatewayQuestionCandidateInput
+  ) => Promise<ModelGatewayStructuredResult<ModelGatewayQuestionCandidateValue>>;
   readonly streamAgentTurn?: (input: ModelGatewayAgentTurnInput) => Promise<ModelGatewayAgentTurnResult>;
   readonly embedTexts?: (input: ModelGatewayEmbeddingInput) => Promise<ModelGatewayEmbeddingResult>;
 };

@@ -87,6 +87,17 @@ SYNAPSE_MODEL_BASE_URL=http://127.0.0.1:8081
 SYNAPSE_MODEL=local-gguf
 ```
 
+GGUF files imported through Settings are copied into the Local Model Library
+under the app model directory. Users can also copy `.gguf` files into that
+directory and use `Scan folder` in Settings. See `docs/local-models.md` for the
+storage, registry, and managed runtime contract.
+
+Settings can start a managed `llama-server` process for the selected model when
+`llama-server` is available on `PATH` or `SYNAPSE_LLAMA_SERVER_BIN` points to
+the executable. The managed runtime is local-only and exposes the selected
+model through the same OpenAI-compatible llama.cpp base URL used by the Model
+Gateway.
+
 The adapter always returns Synapse-owned `ModelGatewayResponse` chunks. Provider
 responses never cross into domain, server route, or frontend code.
 

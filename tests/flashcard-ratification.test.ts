@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FlashcardRatificationError, createInMemoryLearningEvidenceStore } from "@synapse/adapters";
+import { createInMemoryLearningEvidenceStore } from "@synapse/adapters";
 
 const ratifiedAt = "2026-01-02T08:30:00.000Z";
 
@@ -196,8 +196,8 @@ describe("Flashcard Concept, candidate Retrieval Facet, and Ratification", () =>
     expect(store.listScheduledRetrievalFacets(context.id)[0]!.schedulerState.retrievalFacetId).toBe(facet.id);
   });
 
-  it("rejects duplicate Ratification clearly", () => {
-    const { store, source } = createStudySource();
+  it("makes duplicate Ratification idempotent without duplicate Scheduler obligations", () => {
+    const { store, context, source } = createStudySource();
     const concept = store.createConcept({
       studyContextId: source.studyContextId,
       seed: "Bayes theorem"
@@ -208,16 +208,17 @@ describe("Flashcard Concept, candidate Retrieval Facet, and Ratification", () =>
       sourceAnchorIds: [source.id]
     });
 
-    store.ratifyRetrievalFacet({
+    const first = store.ratifyRetrievalFacet({
       candidateId: candidate.id,
       ratifiedAt
     });
+    const repeated = store.ratifyRetrievalFacet({
+      candidateId: candidate.id,
+      ratifiedAt: "2026-01-02T08:30:05.000Z"
+    });
 
-    expect(() =>
-      store.ratifyRetrievalFacet({
-        candidateId: candidate.id,
-        ratifiedAt
-      })
-    ).toThrow(FlashcardRatificationError);
+    expect(repeated).toEqual(first);
+    expect(store.listScheduledRetrievalFacets(context.id)).toEqual([first]);
+    expect(store.readLearningEvents().filter((event) => event.type === "RetrievalFacetRatified")).toHaveLength(1);
   });
 });

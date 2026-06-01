@@ -66,6 +66,7 @@ export type TranslationKey =
   | "navInsights"
   | "navChat"
   | "navLibrary"
+  | "navDecks"
   | "settings"
   | "studyNow"
   | "dueNow"
@@ -220,6 +221,7 @@ const translations: Record<InterfaceLocale, Record<TranslationKey, string>> = {
     navInsights: "Insights",
     navChat: "Chat",
     navLibrary: "Library",
+    navDecks: "Decks",
     settings: "Settings",
     studyNow: "Study now",
     dueNow: "due now",
@@ -235,6 +237,7 @@ const translations: Record<InterfaceLocale, Record<TranslationKey, string>> = {
     navInsights: "Analyses",
     navChat: "Discuter",
     navLibrary: "Bibliotheque",
+    navDecks: "Decks",
     settings: "Parametres",
     studyNow: "Etudier",
     dueNow: "a reviser",

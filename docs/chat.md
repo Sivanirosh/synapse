@@ -60,13 +60,26 @@ requires explicit approval before durable mutation.
 
 ## UI Contract
 
-The first browser shell renders four Chat states from frontend-consumable
-contracts:
+The browser shell renders Chat states from frontend-consumable contracts:
 
 - Grounded answer
 - Proposal draft
 - Approval required
 - Scaffolded tutor turn
+
+The Study Chat tab also owns the presentation mechanics around those states:
+
+- Markdown, tables, fenced code blocks, and math are rendered in the browser as
+  display concerns only.
+- Assistant responses expose copy and regenerate actions. Regeneration resends
+  the prior learner turn through the same Chat route instead of mutating Study
+  memory directly.
+- Tool results, proposals, and approval requests render as inspectable event
+  cards so learner-visible grounding is not hidden in diagnostics.
+- The composer auto-resizes, supports IME composition, and keeps voice transcript
+  routing as a transport action.
+- Local model readiness is visible in Chat, but Settings remains the model setup
+  and runtime control surface.
 
 The frontend owns layout, interaction model, and visual language. It consumes
 contracts and UI-system tokens, not learning-domain internals or adapters.

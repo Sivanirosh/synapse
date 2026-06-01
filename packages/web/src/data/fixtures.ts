@@ -14,13 +14,29 @@ import type {
   ChoicePromptOption,
   ClozePromptSpec,
   DeterministicFeedback,
+  DeleteLocalModelRequest,
+  DeleteLocalModelResult,
   FeedbackJob,
   FeedbackVerdict,
+  ImportLocalModelOptions,
+  ImportLocalModelResult,
   LearnerResponsePayload,
+  LocalModelLibrary,
+  LocalModelRuntimeStatus,
+  OpenLocalModelFolderResult,
   PromptInstance,
   PromptInstanceBase,
   PreviewAuthoringRunRequest,
+  ReviewCardListResponse,
+  ReviewCardQuery,
+  ScanLocalModelLibraryResult,
+  ReviewCardSummary,
+  StartLocalModelRuntimeRequest,
   StartAuthoringRunRequest,
+  StorageBackupResult,
+  StorageInfo,
+  StorageResetRequest,
+  StorageRestoreRequest,
   UpdateModelConnectionRequest
 } from "@synapse/contracts";
 import type {
@@ -34,10 +50,12 @@ import type {
 } from "./model";
 import type { DataClient, FeedbackJobSnapshot, ReviewSessionView, VoiceTranscriptRouteResult } from "./types";
 
+const RENDERED_AT = "2026-05-31T12:00:00.000Z";
+
 const CONTEXTS: StudyContextSummary[] = [
-  { id: "ctx-bayes", name: "Bayes revision", mode: "personal", studyLanguage: "EN", due: 5, facets: 48, retention: 0.86 },
-  { id: "ctx-cfa", name: "CFA L1 — Derivatives", mode: "course-exam", studyLanguage: "EN", due: 5, facets: 120, retention: 0.79 },
-  { id: "ctx-de", name: "German A2", mode: "personal", studyLanguage: "DE", due: 0, facets: 30, retention: 0.91 }
+  createFixtureDeck({ id: "ctx-bayes", name: "Bayes revision", mode: "personal", studyLanguage: "en", due: 5, facets: 48, retention: 0.86 }),
+  createFixtureDeck({ id: "ctx-cfa", name: "CFA L1: Derivatives", mode: "course-exam", studyLanguage: "en", due: 5, facets: 120, retention: 0.79 }),
+  createFixtureDeck({ id: "ctx-de", name: "German A2", mode: "personal", studyLanguage: "de", due: 0, facets: 30, retention: 0.91 })
 ];
 
 const DASHBOARD: Dashboard = {
@@ -50,12 +68,33 @@ const DASHBOARD: Dashboard = {
     { key: "reviewed", label: "Reviewed · 7d", value: "143" }
   ],
   contexts: CONTEXTS,
+  decks: CONTEXTS,
   recent: [
     "Ratified 2 facets in Bayes revision",
     "Calibrated 1 prompt: Outside scope",
     "9 reviews yesterday · retention 86%"
   ]
 };
+
+function createFixtureDeck(input: {
+  readonly id: string;
+  readonly name: string;
+  readonly mode: StudyContextSummary["mode"];
+  readonly studyLanguage: string;
+  readonly due: number;
+  readonly facets: number;
+  readonly retention: number;
+}): StudyContextSummary {
+  return {
+    ...input,
+    status: "active",
+    sourceCount: input.facets > 0 ? 1 : 0,
+    cardCount: input.facets,
+    dueCount: input.due,
+    createdAt: RENDERED_AT,
+    updatedAt: RENDERED_AT
+  };
+}
 
 const AUTHORING_SOURCES: readonly AuthoringSourceItem[] = [
   {
@@ -150,8 +189,6 @@ const LADDER = (concept: string, hint: string, socratic: string, worked: string,
   { move: "worked_example", text: worked },
   { move: "answer_reveal", text: `${answer} (${concept})` }
 ];
-
-const RENDERED_AT = "2026-05-31T12:00:00.000Z";
 
 function answerKey(expected: string, acceptedVariants: readonly string[] = []): AnswerKey {
   return {
@@ -561,7 +598,7 @@ function startAuthoring(studyContextId: string, input: StartAuthoringRunRequest)
     },
     candidates,
     createdConceptIds: candidates
-      .filter((candidate) => candidate.status === "queued_for_ratification")
+      .filter((candidate) => candidate.status === "queued_for_ratification" || candidate.status === "ratified")
       .map((candidate) => `${candidate.id}-concept`)
   };
 
@@ -570,25 +607,46 @@ function startAuthoring(studyContextId: string, input: StartAuthoringRunRequest)
 
 function createAuthoringCandidates(preview: AuthoringRunPreview, createdAt: string): readonly AuthoringCandidate[] {
   const sourceAnchorIds = preview.sourceIds.length > 0 ? [preview.sourceIds[0]!] : [];
+  const primarySourceId = sourceAnchorIds[0];
+  const primaryChunkId = primarySourceId ? `${primarySourceId}#chunk-1` : undefined;
+  const sourceChunkIds = primaryChunkId ? [primaryChunkId] : [];
+  const sourceQuotesFor = (quote: string): NonNullable<AuthoringCandidate["sourceQuotes"]> =>
+    primarySourceId
+      ? [
+          {
+            sourceId: primarySourceId,
+            ...(primaryChunkId ? { sourceChunkId: primaryChunkId } : {}),
+            quote
+          }
+        ]
+      : [];
   const includes = (skillId: string) => preview.skillAssets.some((asset) => asset.id === skillId);
   const candidates: AuthoringCandidate[] = [];
 
   if (includes("builtin.recall-from-source")) {
+    const promptText = "How does Bayes' theorem combine the likelihood and prior to form the posterior?";
+    const sourceQuotes = sourceQuotesFor("The posterior is proportional to the likelihood times the prior.");
     candidates.push({
       id: "auth-candidate-recall-1",
       runId: "authoring-run-bayes-1",
-      status: "queued_for_ratification",
+      status: "valid",
+      statusUpdatedAt: createdAt,
       conceptLabel: "Bayes theorem",
+      promptText,
       expectedRecall: "The posterior is proportional to the likelihood times the prior.",
       answerKey: {
         expected: "The posterior is proportional to the likelihood times the prior.",
         acceptedVariants: ["Posterior is proportional to likelihood times prior."],
         rubric: ["Mentions posterior", "Mentions likelihood", "Mentions prior"],
-        sourceAnchorIds
+        sourceAnchorIds,
+        sourceQuotes
       },
       promptFormatPolicy: {
         primary: "recall",
         alternates: ["cloze", "choice"],
+        recall: {
+          promptText
+        },
         cloze: {
           text: "The posterior is proportional to the likelihood times the prior.",
           spans: [{ id: "posterior", start: 4, end: 13, answer: "posterior" }]
@@ -601,23 +659,30 @@ function createAuthoringCandidates(preview: AuthoringRunPreview, createdAt: stri
         }
       },
       sourceAnchorIds,
-      ratificationCandidateId: "facet-candidate-recall-1",
+      sourceChunkIds,
+      sourceQuotes,
+      modelResponseId: "local-authoring-fixture-1",
+      generationTraceId: "trace-authoring-fixture-recall-1",
       validationIssues: [],
       createdAt
     });
   }
 
   if (includes("builtin.cloze-from-source")) {
+    const sourceQuotes = sourceQuotesFor("P(E) normalizes the posterior.");
     candidates.push({
       id: "auth-candidate-cloze-1",
       runId: "authoring-run-bayes-1",
-      status: "queued_for_ratification",
+      status: "valid",
+      statusUpdatedAt: createdAt,
       conceptLabel: "Evidence normalizer",
+      promptText: "Complete the statement about the evidence term in Bayes' theorem.",
       expectedRecall: "P(E) normalizes the posterior.",
       answerKey: {
         expected: "P(E) normalizes the posterior.",
         rubric: ["Identifies P(E)", "Describes normalization"],
-        sourceAnchorIds
+        sourceAnchorIds,
+        sourceQuotes
       },
       promptFormatPolicy: {
         primary: "cloze",
@@ -628,23 +693,30 @@ function createAuthoringCandidates(preview: AuthoringRunPreview, createdAt: stri
         }
       },
       sourceAnchorIds,
-      ratificationCandidateId: "facet-candidate-cloze-1",
+      sourceChunkIds,
+      sourceQuotes,
+      modelResponseId: "local-authoring-fixture-1",
+      generationTraceId: "trace-authoring-fixture-cloze-1",
       validationIssues: [],
       createdAt
     });
   }
 
   if (includes("builtin.choice-from-source")) {
+    const bayesUpdateQuotes = sourceQuotesFor("Likelihood updates the prior into the posterior.");
     candidates.push(
       {
         id: "auth-candidate-choice-1",
         runId: "authoring-run-bayes-1",
-        status: "queued_for_ratification",
+        status: "valid",
+        statusUpdatedAt: createdAt,
         conceptLabel: "Bayes update",
+        promptText: "What role does the likelihood play in a Bayes update?",
         expectedRecall: "Likelihood updates the prior into the posterior.",
         answerKey: {
           expected: "Likelihood updates the prior into the posterior.",
-          sourceAnchorIds
+          sourceAnchorIds,
+          sourceQuotes: bayesUpdateQuotes
         },
         promptFormatPolicy: {
           primary: "choice",
@@ -667,7 +739,10 @@ function createAuthoringCandidates(preview: AuthoringRunPreview, createdAt: stri
           }
         },
         sourceAnchorIds,
-        ratificationCandidateId: "facet-candidate-choice-1",
+        sourceChunkIds,
+        sourceQuotes: bayesUpdateQuotes,
+        modelResponseId: "local-authoring-fixture-1",
+        generationTraceId: "trace-authoring-fixture-choice-1",
         validationIssues: [],
         createdAt
       },
@@ -675,11 +750,14 @@ function createAuthoringCandidates(preview: AuthoringRunPreview, createdAt: stri
         id: "auth-candidate-choice-rejected",
         runId: "authoring-run-bayes-1",
         status: "rejected",
+        statusUpdatedAt: createdAt,
         conceptLabel: "Invalid distractor",
+        promptText: "Which part of a Bayes update turns a prior into a posterior?",
         expectedRecall: "Likelihood updates the prior.",
         answerKey: {
           expected: "Likelihood updates the prior.",
-          sourceAnchorIds
+          sourceAnchorIds,
+          sourceQuotes: bayesUpdateQuotes
         },
         promptFormatPolicy: {
           primary: "choice",
@@ -692,6 +770,10 @@ function createAuthoringCandidates(preview: AuthoringRunPreview, createdAt: stri
           }
         },
         sourceAnchorIds,
+        sourceChunkIds,
+        sourceQuotes: bayesUpdateQuotes,
+        modelResponseId: "local-authoring-fixture-1",
+        generationTraceId: "trace-authoring-fixture-choice-rejected",
         validationIssues: [
           {
             field: "promptFormatPolicy.choice.options[1].rationale",
@@ -853,12 +935,266 @@ function sendChatTurn(thread: ChatDockThread, userTurn: string): ChatTurnRespons
   };
 }
 
+function fixtureStorageInfo(): StorageInfo {
+  return {
+    runtime: {
+      databaseMode: "memory-test",
+      demoMode: true,
+      modelSource: "local",
+      modelRuntime: "deterministic"
+    },
+    health: {
+      status: "unavailable",
+      checkedAt: RENDERED_AT,
+      databaseMode: "memory-test",
+      dataPresent: true,
+      writable: false,
+      sqliteIntegrity: "not_checked",
+      errorCode: "storage_unavailable",
+      errorMessage: "Fixture data is not backed by a local SQLite database."
+    }
+  };
+}
+
+function fixtureLocalModelLibrary(): LocalModelLibrary {
+  return {
+    modelDirectory: "~/.local/share/synapse/models",
+    selectedModelId: "fixture-local-model",
+    models: [
+      {
+        modelId: "fixture-local-model",
+        displayName: "Fixture local model",
+        runtime: "llama.cpp",
+        filename: "fixture-local-model.gguf",
+        path: "~/.local/share/synapse/models/fixture-local-model.gguf",
+        sizeBytes: 1024,
+        importedAt: RENDERED_AT,
+        selected: true,
+        filePresent: true
+      }
+    ]
+  };
+}
+
+function fixtureLocalModelImportResult(input?: {
+  readonly modelId?: string;
+  readonly displayName?: string;
+  readonly importedAt?: string;
+}): ImportLocalModelResult {
+  const modelId = input?.modelId ?? "fixture-local-model";
+  const displayName = input?.displayName ?? "Fixture local model";
+  const filename = `${displayName}.gguf`;
+  return {
+    localModels: {
+      modelDirectory: "~/.local/share/synapse/models",
+      selectedModelId: modelId,
+      models: [
+        {
+          modelId,
+          displayName,
+          runtime: "llama.cpp",
+          filename,
+          path: `~/.local/share/synapse/models/${filename}`,
+          sizeBytes: 1024,
+          importedAt: input?.importedAt ?? RENDERED_AT,
+          selected: true,
+          filePresent: true
+        }
+      ]
+    },
+    modelConnection: {
+      source: "local",
+      runtime: "llama.cpp",
+      providerName: "llama.cpp",
+      baseUrl: "http://127.0.0.1:8081",
+      model: modelId,
+      apiKeyConfigured: false
+    }
+  };
+}
+
+function fixtureLocalModelRuntimeStatus(input?: {
+  readonly status?: LocalModelRuntimeStatus["status"];
+  readonly modelId?: string;
+  readonly port?: number;
+}): LocalModelRuntimeStatus {
+  const port = input?.port ?? 8081;
+  const modelId = input?.modelId ?? "fixture-local-model";
+  return {
+    status: input?.status ?? "stopped",
+    managed: input?.status === "running",
+    runtime: "llama.cpp",
+    modelId,
+    modelPath: "~/.local/share/synapse/models/fixture-local-model.gguf",
+    baseUrl: `http://127.0.0.1:${port}`,
+    port,
+    pid: input?.status === "running" ? 4242 : undefined,
+    checkedAt: RENDERED_AT,
+    latencyMs: input?.status === "running" ? 1 : undefined
+  };
+}
+
+function toFixtureReviewCardSummary(card: ReviewCard): ReviewCardSummary {
+  return {
+    id: card.facetId,
+    deckId: card.promptInstance.studyContextId,
+    conceptId: card.promptInstance.references.conceptId,
+    conceptLabel: card.concept,
+    promptFormats: [card.promptInstance.promptKind],
+    primaryPromptFormat: card.promptInstance.promptKind,
+    expectedRecall: card.promptInstance.expectedRecall,
+    answerKeySummary: card.promptInstance.answerKey.expected,
+    sourceAnchorIds: card.promptInstance.scopeAnchor.sourceAnchorIds,
+    scheduler: {
+      state: card.fsrs.state,
+      due: card.fsrs.due === "today" ? RENDERED_AT : card.fsrs.due,
+      reps: card.fsrs.reps,
+      lapses: card.fsrs.lapses,
+      stability: card.fsrs.stability,
+      difficulty: card.fsrs.difficulty
+    },
+    ratifiedAt: card.promptInstance.renderedAt
+  };
+}
+
+function listFixtureReviewCards(deckId: string, query: ReviewCardQuery = {}): ReviewCardListResponse {
+  const deck = CONTEXTS.find((context) => context.id === deckId);
+  if (!deck) throw new Error("Deck does not exist");
+
+  const allCards = (QUEUES[deckId] ?? []).map(toFixtureReviewCardSummary);
+  const search = query.q?.trim().toLocaleLowerCase();
+  const cards = allCards
+    .filter((card) => {
+      if (query.promptFormat && query.promptFormat !== "all" && !card.promptFormats.includes(query.promptFormat)) {
+        return false;
+      }
+      if (query.due === "due" && new Date(card.scheduler.due).getTime() > new Date(RENDERED_AT).getTime()) {
+        return false;
+      }
+      if (query.due === "not-due" && new Date(card.scheduler.due).getTime() <= new Date(RENDERED_AT).getTime()) {
+        return false;
+      }
+      if (!search) return true;
+      return [
+        card.conceptLabel,
+        card.expectedRecall,
+        card.answerKeySummary,
+        ...card.sourceAnchorIds
+      ].some((value) => value.toLocaleLowerCase().includes(search));
+    })
+    .sort((left, right) => {
+      if (query.sort === "concept") return left.conceptLabel.localeCompare(right.conceptLabel);
+      if (query.sort === "due") return left.scheduler.due.localeCompare(right.scheduler.due);
+      return left.ratifiedAt.localeCompare(right.ratifiedAt);
+    });
+
+  return {
+    deck,
+    cards,
+    total: allCards.length,
+    query
+  };
+}
+
 export const fixtureDataClient: DataClient & {
   readonly getDashboard: () => Dashboard;
   readonly listContexts: () => readonly StudyContextSummary[];
   readonly getContext: (id: string) => StudyContextSummary | undefined;
   readonly getReviewQueue: (contextId: string) => readonly ReviewCard[];
+  readonly listDeckReviewCards: (deckId: string, query?: ReviewCardQuery) => ReviewCardListResponse;
+  readonly getReviewCard: (reviewCardId: string) => ReviewCardSummary;
 } = {
+  getHealth() {
+    return {
+      status: "ok",
+      app: "synapse",
+      runtime: {
+        databaseMode: "memory-test",
+        demoMode: true,
+        modelSource: "local",
+        modelRuntime: "deterministic"
+      }
+    };
+  },
+  getStorageInfo(): StorageInfo {
+    return fixtureStorageInfo();
+  },
+  createStorageBackup(): StorageBackupResult {
+    throw new Error("Fixture data cannot be backed up");
+  },
+  restoreStorageBackup(_input: StorageRestoreRequest): StorageBackupResult {
+    throw new Error("Fixture data cannot be restored");
+  },
+  resetStorage(_input: StorageResetRequest) {
+    return { ok: true as const, storage: fixtureStorageInfo() };
+  },
+  getLocalModels(): LocalModelLibrary {
+    return fixtureLocalModelLibrary();
+  },
+  importLocalModel(file: File, options: ImportLocalModelOptions = {}): ImportLocalModelResult {
+    const displayName = file.name.replace(/\.gguf$/i, "") || "Fixture local model";
+    const modelId = displayName.toLocaleLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "fixture-local-model";
+    return fixtureLocalModelImportResult({
+      modelId,
+      displayName,
+      importedAt: options.importedAt
+    });
+  },
+  selectLocalModel(modelId: string): ImportLocalModelResult {
+    return fixtureLocalModelImportResult({ modelId, displayName: modelId });
+  },
+  scanLocalModels(): ScanLocalModelLibraryResult {
+    return {
+      ...fixtureLocalModelImportResult(),
+      registeredCount: 0,
+      missingCount: 0
+    };
+  },
+  deleteLocalModel(_modelId: string, _input: DeleteLocalModelRequest): DeleteLocalModelResult {
+    return {
+      localModels: {
+        modelDirectory: "~/.local/share/synapse/models",
+        models: []
+      },
+      modelConnection: {
+        source: "local",
+        runtime: "llama.cpp",
+        providerName: "llama.cpp",
+        baseUrl: "http://127.0.0.1:8081",
+        model: "local-model",
+        apiKeyConfigured: false
+      }
+    };
+  },
+  openLocalModelFolder(): OpenLocalModelFolderResult {
+    return {
+      opened: true,
+      modelDirectory: "~/.local/share/synapse/models"
+    };
+  },
+  getLocalModelRuntime(): LocalModelRuntimeStatus {
+    return fixtureLocalModelRuntimeStatus();
+  },
+  startLocalModelRuntime(input: StartLocalModelRuntimeRequest = {}): LocalModelRuntimeStatus {
+    return fixtureLocalModelRuntimeStatus({
+      status: "running",
+      modelId: input.modelId,
+      port: input.port
+    });
+  },
+  stopLocalModelRuntime(): LocalModelRuntimeStatus {
+    return fixtureLocalModelRuntimeStatus({ status: "stopped" });
+  },
+  restartLocalModelRuntime(input: StartLocalModelRuntimeRequest = {}): LocalModelRuntimeStatus {
+    return fixtureLocalModelRuntimeStatus({
+      status: "running",
+      modelId: input.modelId,
+      port: input.port
+    });
+  },
+  checkLocalModelRuntime(): LocalModelRuntimeStatus {
+    return fixtureLocalModelRuntimeStatus({ status: "running" });
+  },
   checkLocalModel() {
     return {
       status: "available",
@@ -897,6 +1233,38 @@ export const fixtureDataClient: DataClient & {
   },
   getDashboard(): Dashboard {
     return DASHBOARD;
+  },
+  createDeck(input): StudyContextSummary {
+    return createFixtureDeck({
+      id: `ctx-${input.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "deck"}`,
+      name: input.name,
+      mode: "personal",
+      studyLanguage: input.studyLanguage ?? "en",
+      due: 0,
+      facets: 0,
+      retention: 0
+    });
+  },
+  renameDeck(id: string, name: string): StudyContextSummary {
+    const context = CONTEXTS.find((c) => c.id === id);
+    if (!context) throw new Error("Study Context not found");
+    return { ...context, name, updatedAt: RENDERED_AT };
+  },
+  archiveDeck(id: string): StudyContextSummary {
+    const context = CONTEXTS.find((c) => c.id === id);
+    if (!context) throw new Error("Study Context not found");
+    return { ...context, status: "archived", archivedAt: RENDERED_AT, updatedAt: RENDERED_AT };
+  },
+  listDeckReviewCards(deckId: string, query?: ReviewCardQuery): ReviewCardListResponse {
+    return listFixtureReviewCards(deckId, query);
+  },
+  getReviewCard(reviewCardId: string): ReviewCardSummary {
+    const card = Object.values(QUEUES)
+      .flat()
+      .map(toFixtureReviewCardSummary)
+      .find((item) => item.id === reviewCardId);
+    if (!card) throw new Error("Review Card does not exist");
+    return card;
   },
   listContexts(): readonly StudyContextSummary[] {
     return CONTEXTS;
@@ -1004,6 +1372,34 @@ export const fixtureDataClient: DataClient & {
   startAuthoringRun(studyContextId: string, input: StartAuthoringRunRequest): AuthoringRunResult {
     return startAuthoring(studyContextId, input);
   },
+  discardAuthoringCandidate(candidateId: string): AuthoringCandidate {
+    const candidate = latestAuthoringRun?.candidates.find((item) => item.id === candidateId);
+
+    if (!candidate) {
+      throw new Error("Authoring candidate not found");
+    }
+
+    if (candidate.status === "discarded") {
+      return candidate;
+    }
+
+    if (candidate.status === "queued_for_ratification" || candidate.status === "ratified") {
+      throw new Error("Queued or ratified Authoring candidates cannot be discarded");
+    }
+
+    const discarded: AuthoringCandidate = {
+      ...candidate,
+      status: "discarded",
+      statusUpdatedAt: RENDERED_AT,
+      ratificationCandidateId: undefined
+    };
+    latestAuthoringRun = {
+      ...latestAuthoringRun!,
+      candidates: latestAuthoringRun!.candidates.map((item) => item.id === candidateId ? discarded : item)
+    };
+
+    return discarded;
+  },
   sendAuthoringCandidateToRatification(candidateId: string): AuthoringCandidate {
     const candidate = latestAuthoringRun?.candidates.find((item) => item.id === candidateId);
 
@@ -1011,7 +1407,27 @@ export const fixtureDataClient: DataClient & {
       throw new Error("Authoring candidate not found");
     }
 
-    return candidate;
+    if (candidate.status === "queued_for_ratification" || candidate.status === "ratified") {
+      return candidate;
+    }
+
+    if (candidate.status !== "valid") {
+      throw new Error("Only valid Authoring candidates can enter Ratification");
+    }
+
+    const queued: AuthoringCandidate = {
+      ...candidate,
+      status: "queued_for_ratification",
+      statusUpdatedAt: RENDERED_AT,
+      ratificationCandidateId: `facet-candidate-${candidate.id}`
+    };
+    latestAuthoringRun = {
+      ...latestAuthoringRun!,
+      candidates: latestAuthoringRun!.candidates.map((item) => item.id === candidateId ? queued : item),
+      createdConceptIds: [...latestAuthoringRun!.createdConceptIds, `${candidate.id}-concept`]
+    };
+
+    return queued;
   },
   ratifyRetrievalFacet(candidateId: string) {
     return { candidateId, scheduled: true };

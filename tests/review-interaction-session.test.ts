@@ -91,7 +91,7 @@ describe("ReviewInteractionSession", () => {
     expect(state.rating).toBe("Good");
     expect(state.submittedPayload).toEqual(payload);
     expect(selectReviewInteractionView(state)).toMatchObject({
-      phase: "Late feedback saved",
+      phase: "Feedback saved",
       availableActions: {
         canStartFollowUp: true
       }

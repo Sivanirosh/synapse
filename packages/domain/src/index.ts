@@ -74,6 +74,7 @@ export type CreateStudyContextInput = {
   readonly name: string;
   readonly mode: StudyContextMode;
   readonly studyLanguage: string;
+  readonly description?: string;
 };
 
 export type StudyContext = {
@@ -81,13 +82,32 @@ export type StudyContext = {
   readonly name: string;
   readonly mode: StudyContextMode;
   readonly studyLanguage: string;
+  readonly description?: string;
   readonly createdAt: string;
   readonly updatedAt: string;
+  readonly archivedAt?: string;
 };
 
 export type UpdateStudyContextLanguageInput = {
   readonly studyContextId: string;
   readonly studyLanguage: string;
+};
+
+export type CreateStudyContextDeckInput = {
+  readonly name: string;
+  readonly studyLanguage: string;
+  readonly description?: string;
+};
+
+export type RenameStudyContextDeckInput = {
+  readonly studyContextId: string;
+  readonly name: string;
+  readonly description?: string;
+};
+
+export type ArchiveStudyContextDeckInput = {
+  readonly studyContextId: string;
+  readonly archivedAt?: string;
 };
 
 export type SourceInboxContentType = "text/plain" | "text/markdown";
@@ -223,6 +243,7 @@ export type ProposeRetrievalFacetInput = {
 
 export type RatifyRetrievalFacetInput = {
   readonly candidateId: string;
+  readonly studyContextId?: string;
   readonly ratifiedAt: string;
 };
 
@@ -245,9 +266,22 @@ export type AnswerKey = {
   readonly rubric?: readonly string[];
   readonly commonExclusions?: readonly string[];
   readonly sourceAnchorIds?: readonly string[];
+  readonly sourceQuotes?: readonly AnswerKeySourceQuote[];
 };
 
 export type PromptFormat = (typeof PROMPT_FORMATS)[number];
+
+export type AnswerKeySourceQuote = {
+  readonly sourceId: string;
+  readonly sourceChunkId?: string;
+  readonly quote: string;
+  readonly startOffset?: number;
+  readonly endOffset?: number;
+};
+
+export type RecallPromptSpec = {
+  readonly promptText: string;
+};
 
 export type ClozeSpan = {
   readonly id: string;
@@ -275,6 +309,7 @@ export type ChoicePromptSpec = {
 export type PromptFormatPolicy = {
   readonly primary: PromptFormat;
   readonly alternates: readonly PromptFormat[];
+  readonly recall?: RecallPromptSpec;
   readonly cloze?: ClozePromptSpec;
   readonly choice?: ChoicePromptSpec;
 };
@@ -700,6 +735,10 @@ export type AuthoringSkillAsset = {
   readonly promptKind: PromptFormat;
   readonly title: string;
   readonly description: string;
+  readonly instruction?: string;
+  readonly outputSchemaName?: string;
+  readonly positiveExample?: JsonObject;
+  readonly negativeExample?: JsonObject;
   readonly developerEditable: true;
 };
 
@@ -718,6 +757,7 @@ export type AuthoringRun = {
   readonly requestedAt: string;
   readonly completedAt?: string;
   readonly modelResponseId?: string;
+  readonly generationTraceId?: string;
 };
 
 export type AuthoringValidationIssue = {
@@ -728,26 +768,59 @@ export type AuthoringValidationIssue = {
     | "authoring_language_policy_required"
     | "skill_asset_not_found"
     | "invalid_model_output"
+    | "prompt_text_required"
+    | "prompt_discloses_answer"
+    | "concept_label_duplicates_answer"
+    | "source_quote_required"
+    | "source_quote_not_in_source"
     | "choice_distractor_rationale_required"
     | "invalid_cloze_span"
+    | "authoring_candidate_discard_failed"
     | "ratification_queue_write_failed";
   readonly message: string;
 };
 
-export type AuthoringCandidateStatus = "queued_for_ratification" | "rejected";
+export type AuthoringCandidateStatus =
+  | "draft"
+  | "valid"
+  | "rejected"
+  | "discarded"
+  | "queued_for_ratification"
+  | "ratified"
+  | "superseded";
 
 export type AuthoringCandidate = {
   readonly id: string;
   readonly runId: string;
   readonly status: AuthoringCandidateStatus;
+  readonly statusUpdatedAt: string;
   readonly conceptLabel: string;
+  readonly promptText?: string;
   readonly expectedRecall: string;
   readonly answerKey?: AnswerKey;
   readonly promptFormatPolicy?: PromptFormatPolicy;
   readonly sourceAnchorIds: readonly string[];
+  readonly sourceChunkIds?: readonly string[];
+  readonly sourceQuotes?: readonly AnswerKeySourceQuote[];
   readonly ratificationCandidateId?: string;
+  readonly modelResponseId?: string;
+  readonly generationTraceId?: string;
   readonly validationIssues: readonly AuthoringValidationIssue[];
   readonly createdAt: string;
+};
+
+export type UpdateAuthoringCandidateInput = {
+  readonly candidateId: string;
+  readonly conceptLabel?: string;
+  readonly promptText?: string;
+  readonly expectedRecall?: string;
+  readonly answerKey?: AnswerKey;
+  readonly promptFormatPolicy?: PromptFormatPolicy;
+  readonly sourceAnchorIds?: readonly string[];
+  readonly sourceChunkIds?: readonly string[];
+  readonly sourceQuotes?: readonly AnswerKeySourceQuote[];
+  readonly status?: AuthoringCandidateStatus;
+  readonly updatedAt?: string;
 };
 
 export type PreviewAuthoringRunInput = {
@@ -906,7 +979,8 @@ function normalizeRenderableAnswerKey(answerKey: AnswerKey | undefined, expected
     acceptedVariants: sanitizeStringArray(answerKey?.acceptedVariants),
     rubric: sanitizeStringArray(answerKey?.rubric),
     commonExclusions: sanitizeStringArray(answerKey?.commonExclusions),
-    sourceAnchorIds: sanitizeStringArray(answerKey?.sourceAnchorIds)
+    sourceAnchorIds: sanitizeStringArray(answerKey?.sourceAnchorIds),
+    sourceQuotes: sanitizeAnswerKeySourceQuotes(answerKey?.sourceQuotes)
   });
 }
 
@@ -929,6 +1003,7 @@ function normalizeRenderablePromptFormatPolicy(policy: PromptFormatPolicy | unde
   return {
     primary: policy.primary,
     alternates,
+    recall: isRecord(policy.recall) ? (policy.recall as RecallPromptSpec) : undefined,
     cloze: isRecord(policy.cloze) ? (policy.cloze as ClozePromptSpec) : undefined,
     choice: isRecord(policy.choice) ? (policy.choice as ChoicePromptSpec) : undefined
   };
@@ -941,7 +1016,9 @@ function getAllowedPromptFormats(policy: PromptFormatPolicy): readonly PromptFor
 function renderPromptText(format: PromptFormat, answerKey: AnswerKey, policy: PromptFormatPolicy): string {
   switch (format) {
     case "recall":
-      return "Write the answer from memory.";
+      return typeof policy.recall?.promptText === "string" && policy.recall.promptText.trim().length > 0
+        ? policy.recall.promptText.trim()
+        : "Write the answer from memory.";
     case "cloze":
       return `Fill the missing span: ${maskClozeText(validateClozePromptSpec(policy.cloze, answerKey))}`;
     case "choice":
@@ -1081,8 +1158,41 @@ function sanitizeStringArray(values: readonly string[] | undefined): readonly st
   return normalized.length > 0 ? normalized : undefined;
 }
 
+function sanitizeAnswerKeySourceQuotes(values: readonly AnswerKeySourceQuote[] | undefined): readonly AnswerKeySourceQuote[] | undefined {
+  if (!Array.isArray(values)) {
+    return undefined;
+  }
+
+  const normalized = values
+    .map((value): AnswerKeySourceQuote | undefined => {
+      if (!isRecord(value)) return undefined;
+      const sourceId = typeof value.sourceId === "string" ? value.sourceId.trim() : "";
+      const sourceChunkId = typeof value.sourceChunkId === "string" ? value.sourceChunkId.trim() : "";
+      const quote = typeof value.quote === "string" ? value.quote.trim() : "";
+      const startOffset = typeof value.startOffset === "number" && Number.isFinite(value.startOffset) ? value.startOffset : undefined;
+      const endOffset = typeof value.endOffset === "number" && Number.isFinite(value.endOffset) ? value.endOffset : undefined;
+
+      if (!sourceId || !quote) return undefined;
+
+      return removeUndefinedObjectFields({
+        sourceId,
+        sourceChunkId: sourceChunkId || undefined,
+        quote,
+        startOffset,
+        endOffset
+      }) as AnswerKeySourceQuote;
+    })
+    .filter((value): value is AnswerKeySourceQuote => Boolean(value));
+
+  return normalized.length > 0 ? normalized : undefined;
+}
+
 function removeUndefinedAnswerKeyFields(answerKey: AnswerKey): AnswerKey {
   return Object.fromEntries(Object.entries(answerKey).filter(([, value]) => value !== undefined)) as AnswerKey;
+}
+
+function removeUndefinedObjectFields<T extends Record<string, unknown>>(value: T): Partial<T> {
+  return Object.fromEntries(Object.entries(value).filter(([, nested]) => nested !== undefined)) as Partial<T>;
 }
 
 function uniqueStrings<T extends string>(values: readonly T[]): T[] {

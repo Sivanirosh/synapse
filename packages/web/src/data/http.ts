@@ -1,9 +1,28 @@
 import type {
   ChatDockThread,
   ChatTurnResponse,
+  DeleteLocalModelRequest,
+  DeleteLocalModelResult,
+  HealthStatus,
+  ImportLocalModelOptions,
+  ImportLocalModelResult,
   LearnerResponsePayload,
+  LocalModelLibrary,
   LocalModelHealthStatus,
+  LocalModelRuntimeStatus,
   ModelConnectionConfig,
+  OpenLocalModelFolderResult,
+  DeckSummary,
+  ReviewCardListResponse,
+  ReviewCardQuery,
+  ReviewCardSummary,
+  ScanLocalModelLibraryResult,
+  StartLocalModelRuntimeRequest,
+  StorageBackupRequest,
+  StorageBackupResult,
+  StorageInfo,
+  StorageResetRequest,
+  StorageRestoreRequest,
   UpdateModelConnectionRequest
 } from "@synapse/contracts";
 import type { CalibrationReason, MemoryRating } from "./model";
@@ -23,6 +42,68 @@ export function createHttpDataClient(baseUrl: string): DataClient {
   const api = baseUrl.replace(/\/+$/, "");
 
   return {
+    async getHealth(): Promise<HealthStatus> {
+      return getJson(`${api}/health`);
+    },
+    async getStorageInfo(): Promise<StorageInfo> {
+      return (await getJson<{ storage: StorageInfo }>(`${api}/settings/storage`)).storage;
+    },
+    async createStorageBackup(input: StorageBackupRequest = {}): Promise<StorageBackupResult> {
+      return (await postJson<{ backup: StorageBackupResult }>(`${api}/settings/storage/backup`, input)).backup;
+    },
+    async restoreStorageBackup(input: StorageRestoreRequest): Promise<StorageBackupResult> {
+      return (await postJson<{ backup: StorageBackupResult }>(`${api}/settings/storage/restore`, input)).backup;
+    },
+    async resetStorage(input: StorageResetRequest): Promise<{ readonly ok: true; readonly storage: StorageInfo }> {
+      return postJson(`${api}/settings/storage/reset`, input);
+    },
+    async getLocalModels(): Promise<LocalModelLibrary> {
+      return (await getJson<{ localModels: LocalModelLibrary }>(`${api}/settings/local-models`)).localModels;
+    },
+    async importLocalModel(file: File, options: ImportLocalModelOptions = {}): Promise<ImportLocalModelResult> {
+      const formData = new FormData();
+      formData.set("file", file);
+      if (options.importedAt) formData.set("importedAt", options.importedAt);
+      return requestJson(`${api}/settings/local-models/import`, {
+        method: "POST",
+        body: formData
+      });
+    },
+    async scanLocalModels(): Promise<ScanLocalModelLibraryResult> {
+      return postJson(`${api}/settings/local-models/scan`, {});
+    },
+    async selectLocalModel(modelId: string): Promise<ImportLocalModelResult> {
+      return requestJson(`${api}/settings/local-models/${encodeURIComponent(modelId)}/select`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: "{}"
+      });
+    },
+    async deleteLocalModel(modelId: string, input: DeleteLocalModelRequest): Promise<DeleteLocalModelResult> {
+      return requestJson(`${api}/settings/local-models/${encodeURIComponent(modelId)}`, {
+        method: "DELETE",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(input)
+      });
+    },
+    async openLocalModelFolder(): Promise<OpenLocalModelFolderResult> {
+      return postJson(`${api}/settings/local-models/open-folder`, {});
+    },
+    async getLocalModelRuntime(): Promise<LocalModelRuntimeStatus> {
+      return (await getJson<{ runtime: LocalModelRuntimeStatus }>(`${api}/local-model/runtime`)).runtime;
+    },
+    async startLocalModelRuntime(input: StartLocalModelRuntimeRequest = {}): Promise<LocalModelRuntimeStatus> {
+      return (await postJson<{ runtime: LocalModelRuntimeStatus }>(`${api}/local-model/runtime/start`, input)).runtime;
+    },
+    async stopLocalModelRuntime(): Promise<LocalModelRuntimeStatus> {
+      return (await postJson<{ runtime: LocalModelRuntimeStatus }>(`${api}/local-model/runtime/stop`, {})).runtime;
+    },
+    async restartLocalModelRuntime(input: StartLocalModelRuntimeRequest = {}): Promise<LocalModelRuntimeStatus> {
+      return (await postJson<{ runtime: LocalModelRuntimeStatus }>(`${api}/local-model/runtime/restart`, input)).runtime;
+    },
+    async checkLocalModelRuntime(): Promise<LocalModelRuntimeStatus> {
+      return (await postJson<{ runtime: LocalModelRuntimeStatus }>(`${api}/local-model/runtime/check`, {})).runtime;
+    },
     async checkLocalModel(): Promise<LocalModelHealthStatus> {
       return (await getJson<{ localModel: LocalModelHealthStatus }>(`${api}/local-model/check`)).localModel;
     },
@@ -34,6 +115,27 @@ export function createHttpDataClient(baseUrl: string): DataClient {
     },
     async getDashboard() {
       return getJson(`${api}/dashboard`);
+    },
+    async createDeck(input) {
+      return (await postJson<{ deck: DeckSummary }>(`${api}/study-contexts`, input)).deck;
+    },
+    async renameDeck(id, name) {
+      return (await patchJson<{ deck: DeckSummary }>(`${api}/study-contexts/${id}`, { name })).deck;
+    },
+    async archiveDeck(id) {
+      return (await postJson<{ deck: DeckSummary }>(`${api}/study-contexts/${id}/archive`, {})).deck;
+    },
+    async listDeckReviewCards(deckId: string, query: ReviewCardQuery = {}): Promise<ReviewCardListResponse> {
+      const search = new URLSearchParams();
+      if (query.q) search.set("q", query.q);
+      if (query.promptFormat) search.set("promptFormat", query.promptFormat);
+      if (query.due) search.set("due", query.due);
+      if (query.sort) search.set("sort", query.sort);
+      const suffix = search.toString() ? `?${search.toString()}` : "";
+      return getJson(`${api}/decks/${deckId}/review-cards${suffix}`);
+    },
+    async getReviewCard(reviewCardId: string): Promise<ReviewCardSummary> {
+      return (await getJson<{ card: ReviewCardSummary }>(`${api}/review-cards/${reviewCardId}`)).card;
     },
     async listContexts() {
       return (await getJson<{ contexts: DataClient extends { listContexts: () => infer T } ? Awaited<T> : never }>(`${api}/contexts`)).contexts;
@@ -110,6 +212,12 @@ export function createHttpDataClient(baseUrl: string): DataClient {
         `${api}/contexts/${studyContextId}/authoring/runs`,
         input
       )).result;
+    },
+    async discardAuthoringCandidate(candidateId) {
+      return (await postJson<{ candidate: Awaited<ReturnType<DataClient["discardAuthoringCandidate"]>> }>(
+        `${api}/authoring/candidates/${candidateId}/discard`,
+        {}
+      )).candidate;
     },
     async sendAuthoringCandidateToRatification(candidateId) {
       return (await postJson<{ candidate: Awaited<ReturnType<DataClient["sendAuthoringCandidateToRatification"]>> }>(

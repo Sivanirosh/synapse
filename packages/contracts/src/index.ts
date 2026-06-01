@@ -1,7 +1,88 @@
 export type HealthStatus = {
   readonly status: "ok";
   readonly app: "synapse";
+  readonly runtime?: {
+    readonly databaseMode: "persistent" | "memory-test" | "injected";
+    readonly databasePath?: string;
+    readonly demoMode: boolean;
+    readonly modelSource?: ModelConnectionSource;
+    readonly modelRuntime?: ModelConnectionRuntime;
+  };
 };
+
+export type StorageBackupManifest = {
+  readonly format: "synapse.sqlite-backup";
+  readonly schemaVersion: 1;
+  readonly appVersion: string;
+  readonly createdAt: string;
+  readonly database: {
+    readonly mode: "persistent";
+    readonly sourcePath: string;
+    readonly fileName: "synapse.sqlite";
+    readonly sizeBytes: number;
+    readonly sha256: string;
+  };
+  readonly integrity: {
+    readonly algorithm: "sha256";
+    readonly sqliteIntegrity: "ok";
+    readonly checkedAt: string;
+  };
+  readonly rebuildable: {
+    readonly semanticMemoryIndex: true;
+    readonly statisticsProjections: true;
+  };
+};
+
+export type StorageHealthStatus = {
+  readonly status: "ok" | "unavailable" | "error";
+  readonly checkedAt: string;
+  readonly databaseMode: "persistent" | "memory-test" | "injected";
+  readonly databasePath?: string;
+  readonly dataDirectory?: string;
+  readonly defaultBackupDirectory?: string;
+  readonly dataPresent: boolean;
+  readonly writable: boolean;
+  readonly databaseSizeBytes?: number;
+  readonly sqliteIntegrity?: "ok" | "error" | "not_checked";
+  readonly errorCode?: StorageManagementErrorCode;
+  readonly errorMessage?: string;
+};
+
+export type StorageInfo = {
+  readonly runtime: NonNullable<HealthStatus["runtime"]>;
+  readonly health: StorageHealthStatus;
+};
+
+export type StorageBackupRequest = {
+  readonly backupDirectory?: string;
+};
+
+export type StorageBackupResult = {
+  readonly directory: string;
+  readonly manifestPath: string;
+  readonly databasePath: string;
+  readonly manifest: StorageBackupManifest;
+};
+
+export type StorageRestoreRequest = {
+  readonly backupDirectory: string;
+  readonly overwrite?: boolean;
+  readonly confirmation?: "RESTORE";
+};
+
+export type StorageResetRequest = {
+  readonly mode: "demo" | "all";
+  readonly confirmation?: "RESET DEMO DATA" | "RESET ALL LOCAL DATA";
+};
+
+export type StorageManagementErrorCode =
+  | "storage_unavailable"
+  | "database_busy"
+  | "invalid_backup"
+  | "schema_version_unsupported"
+  | "permission_denied"
+  | "restore_would_overwrite"
+  | "destructive_confirmation_required";
 
 export type LocalModelHealthStatus = {
   readonly status: "available" | "unavailable";
@@ -11,6 +92,97 @@ export type LocalModelHealthStatus = {
   readonly finishReason?: "stop" | "length" | "tool-calls";
   readonly responseText?: string;
   readonly errorMessage?: string;
+};
+
+export type LocalModelLibraryErrorCode =
+  | "invalid_model_file"
+  | "model_file_too_large"
+  | "model_duplicate"
+  | "model_storage_unavailable"
+  | "permission_denied"
+  | "insufficient_storage"
+  | "model_not_found"
+  | "model_delete_confirmation_required"
+  | "model_in_use"
+  | "open_folder_unsupported";
+
+export type LocalModelProfile = {
+  readonly modelId: string;
+  readonly displayName: string;
+  readonly runtime: "llama.cpp";
+  readonly filename: string;
+  readonly path: string;
+  readonly sizeBytes: number;
+  readonly sha256?: string;
+  readonly importedAt: string;
+  readonly selected: boolean;
+  readonly filePresent?: boolean;
+};
+
+export type LocalModelLibrary = {
+  readonly modelDirectory: string;
+  readonly selectedModelId?: string;
+  readonly models: readonly LocalModelProfile[];
+};
+
+export type ImportLocalModelOptions = {
+  readonly importedAt?: string;
+};
+
+export type ImportLocalModelResult = {
+  readonly localModels: LocalModelLibrary;
+  readonly modelConnection: ModelConnectionConfig;
+};
+
+export type ScanLocalModelLibraryResult = ImportLocalModelResult & {
+  readonly registeredCount: number;
+  readonly missingCount: number;
+};
+
+export type DeleteLocalModelRequest = {
+  readonly deleteFile: boolean;
+  readonly confirmation?: "DELETE LOCAL MODEL FILE";
+};
+
+export type DeleteLocalModelResult = {
+  readonly localModels: LocalModelLibrary;
+  readonly modelConnection: ModelConnectionConfig;
+};
+
+export type OpenLocalModelFolderResult = {
+  readonly opened: boolean;
+  readonly modelDirectory: string;
+};
+
+export type LocalModelRuntimeErrorCode =
+  | "model_not_selected"
+  | "model_file_missing"
+  | "llama_server_missing"
+  | "llama_server_start_failed"
+  | "port_in_use"
+  | "model_unavailable"
+  | "model_start_timeout"
+  | "permission_denied";
+
+export type LocalModelRuntimeStatus = {
+  readonly status: "stopped" | "starting" | "running" | "error";
+  readonly managed: boolean;
+  readonly runtime: "llama.cpp";
+  readonly modelId?: string;
+  readonly modelPath?: string;
+  readonly baseUrl: string;
+  readonly port: number;
+  readonly pid?: number;
+  readonly checkedAt: string;
+  readonly latencyMs?: number;
+  readonly errorCode?: LocalModelRuntimeErrorCode;
+  readonly errorMessage?: string;
+};
+
+export type StartLocalModelRuntimeRequest = {
+  readonly modelId?: string;
+  readonly port?: number;
+  readonly contextSize?: number;
 };
 
 export type ModelConnectionSource = "local" | "api";
@@ -25,6 +197,98 @@ export type ModelConnectionConfig = {
   readonly temperature?: number;
   readonly timeoutMs?: number;
   readonly apiKeyConfigured: boolean;
+};
+
+export type StudyContextMode = "personal" | "course-exam";
+
+export type DeckStatus = "active" | "archived";
+
+export type DeckSummary = {
+  readonly id: string;
+  readonly name: string;
+  readonly mode: StudyContextMode;
+  readonly studyLanguage: string;
+  readonly description?: string;
+  readonly status: DeckStatus;
+  readonly sourceCount: number;
+  readonly cardCount: number;
+  readonly dueCount: number;
+  readonly lastStudiedAt?: string;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+  readonly archivedAt?: string;
+  readonly due: number;
+  readonly facets: number;
+  readonly retention: number;
+};
+
+export type SchedulerCardState = "New" | "Learning" | "Review" | "Relearning";
+
+export type ReviewCardSchedulerSummary = {
+  readonly state: SchedulerCardState;
+  readonly due: string;
+  readonly lastReview?: string;
+  readonly reps: number;
+  readonly lapses: number;
+  readonly stability: number | null;
+  readonly difficulty: number | null;
+};
+
+export type ReviewCardSummary = {
+  readonly id: string;
+  readonly deckId: string;
+  readonly conceptId: string;
+  readonly conceptLabel: string;
+  readonly promptFormats: readonly PromptFormat[];
+  readonly primaryPromptFormat: PromptFormat;
+  readonly expectedRecall: string;
+  readonly answerKeySummary: string;
+  readonly sourceAnchorIds: readonly string[];
+  readonly scheduler: ReviewCardSchedulerSummary;
+  readonly ratifiedAt: string;
+};
+
+export type ReviewCardDueFilter = "all" | "due" | "not-due";
+export type ReviewCardSort = "created" | "due" | "concept";
+
+export type ReviewCardQuery = {
+  readonly q?: string;
+  readonly promptFormat?: PromptFormat | "all";
+  readonly due?: ReviewCardDueFilter;
+  readonly sort?: ReviewCardSort;
+};
+
+export type ReviewCardListResponse = {
+  readonly deck: DeckSummary;
+  readonly cards: readonly ReviewCardSummary[];
+  readonly total: number;
+  readonly query: ReviewCardQuery;
+};
+
+export type DashboardStat = {
+  readonly key: string;
+  readonly label: string;
+  readonly value: string;
+};
+
+export type Dashboard = {
+  readonly dueTotal: number;
+  readonly primaryContextId: string;
+  readonly stats: readonly DashboardStat[];
+  readonly contexts: readonly DeckSummary[];
+  readonly decks: readonly DeckSummary[];
+  readonly recent: readonly string[];
+};
+
+export type CreateDeckRequest = {
+  readonly name: string;
+  readonly studyLanguage?: string;
+  readonly description?: string;
+};
+
+export type RenameDeckRequest = {
+  readonly name?: string;
+  readonly description?: string;
 };
 
 export type UpdateModelConnectionRequest = {
@@ -53,9 +317,22 @@ export type AnswerKey = {
   readonly rubric?: readonly string[];
   readonly commonExclusions?: readonly string[];
   readonly sourceAnchorIds?: readonly string[];
+  readonly sourceQuotes?: readonly AnswerKeySourceQuote[];
 };
 
 export type PromptFormat = "recall" | "cloze" | "choice";
+
+export type AnswerKeySourceQuote = {
+  readonly sourceId: string;
+  readonly sourceChunkId?: string;
+  readonly quote: string;
+  readonly startOffset?: number;
+  readonly endOffset?: number;
+};
+
+export type RecallPromptSpec = {
+  readonly promptText: string;
+};
 
 export type ClozeSpan = {
   readonly id: string;
@@ -83,6 +360,7 @@ export type ChoicePromptSpec = {
 export type PromptFormatPolicy = {
   readonly primary: PromptFormat;
   readonly alternates: readonly PromptFormat[];
+  readonly recall?: RecallPromptSpec;
   readonly cloze?: ClozePromptSpec;
   readonly choice?: ChoicePromptSpec;
 };
@@ -336,6 +614,10 @@ export type AuthoringSkillAsset = {
   readonly promptKind: PromptFormat;
   readonly title: string;
   readonly description: string;
+  readonly instruction?: string;
+  readonly outputSchemaName?: string;
+  readonly positiveExample?: ContractJsonObject;
+  readonly negativeExample?: ContractJsonObject;
   readonly developerEditable: true;
 };
 
@@ -354,6 +636,7 @@ export type AuthoringRun = {
   readonly requestedAt: string;
   readonly completedAt?: string;
   readonly modelResponseId?: string;
+  readonly generationTraceId?: string;
 };
 
 export type AuthoringValidationIssue = {
@@ -364,24 +647,43 @@ export type AuthoringValidationIssue = {
     | "authoring_language_policy_required"
     | "skill_asset_not_found"
     | "invalid_model_output"
+    | "prompt_text_required"
+    | "prompt_discloses_answer"
+    | "concept_label_duplicates_answer"
+    | "source_quote_required"
+    | "source_quote_not_in_source"
     | "choice_distractor_rationale_required"
     | "invalid_cloze_span"
+    | "authoring_candidate_discard_failed"
     | "ratification_queue_write_failed";
   readonly message: string;
 };
 
-export type AuthoringCandidateStatus = "queued_for_ratification" | "rejected";
+export type AuthoringCandidateStatus =
+  | "draft"
+  | "valid"
+  | "rejected"
+  | "discarded"
+  | "queued_for_ratification"
+  | "ratified"
+  | "superseded";
 
 export type AuthoringCandidate = {
   readonly id: string;
   readonly runId: string;
   readonly status: AuthoringCandidateStatus;
+  readonly statusUpdatedAt: string;
   readonly conceptLabel: string;
+  readonly promptText?: string;
   readonly expectedRecall: string;
   readonly answerKey?: AnswerKey;
   readonly promptFormatPolicy?: PromptFormatPolicy;
   readonly sourceAnchorIds: readonly string[];
+  readonly sourceChunkIds?: readonly string[];
+  readonly sourceQuotes?: readonly AnswerKeySourceQuote[];
   readonly ratificationCandidateId?: string;
+  readonly modelResponseId?: string;
+  readonly generationTraceId?: string;
   readonly validationIssues: readonly AuthoringValidationIssue[];
   readonly createdAt: string;
 };
@@ -429,6 +731,19 @@ export type PreviewAuthoringRunRequest = {
 export type StartAuthoringRunRequest = PreviewAuthoringRunRequest & {
   readonly requestedAt: string;
   readonly model?: string;
+};
+
+export type UpdateAuthoringCandidateRequest = {
+  readonly conceptLabel?: string;
+  readonly promptText?: string;
+  readonly expectedRecall?: string;
+  readonly answerKey?: AnswerKey;
+  readonly promptFormatPolicy?: PromptFormatPolicy;
+  readonly sourceAnchorIds?: readonly string[];
+  readonly sourceChunkIds?: readonly string[];
+  readonly sourceQuotes?: readonly AnswerKeySourceQuote[];
+  readonly status?: AuthoringCandidateStatus;
+  readonly updatedAt?: string;
 };
 
 export type AuthoringRunResult = {

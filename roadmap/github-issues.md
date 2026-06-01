@@ -9,6 +9,7 @@ coarse roadmap-slice tickets into AFK-ready implementation leaf issues.
 |---|---|---|
 | [#1](https://github.com/Sivanirosh/synapse/issues/1) | Tracking / coordination | PRD: Synapse AI-native local-first learning foundation |
 | [#39](https://github.com/Sivanirosh/synapse/issues/39) | Tracking / coordination | PRD: AI-native review feedback chat and authoring expansion |
+| [#56](https://github.com/Sivanirosh/synapse/issues/56) | Tracking / coordination | PRD: Production readiness hardening |
 
 ## Implementation Rule
 
@@ -96,10 +97,75 @@ notes to cite the retrieved source files read through `opensrc`.
 | SYN-029 | `roadmap/35-review-interaction-session.md` | [#51](https://github.com/Sivanirosh/synapse/issues/51) |
 | SYN-030 | `roadmap/36-ai-workflow-trace-evals.md` | [#55](https://github.com/Sivanirosh/synapse/issues/55) |
 
+## Production-Readiness Hardening
+
+`SYN-031` through `SYN-037` capture the product hardening gaps found after the
+app became functionally wired but still felt like a test harness: in-memory
+defaults, implicit demo content, fixture fallback, missing Deck lifecycle,
+non-rehydrated Authoring state, Ratification projection gaps, production UX
+copy/error recovery, local data ownership, and restart-level workflow gates.
+
+These slices were published as GitHub issues #57 through #63 under tracking
+PRD #56. Implement them in this order:
+
+| Roadmap slice | Workpackage | Suggested issue role |
+|---|---|---|
+| SYN-031 | `roadmap/37-local-runtime-persistence-demo-isolation.md` | [#57](https://github.com/Sivanirosh/synapse/issues/57) |
+| SYN-032 | `roadmap/38-study-context-deck-lifecycle.md` | [#58](https://github.com/Sivanirosh/synapse/issues/58), blocked by #57 |
+| SYN-033 | `roadmap/39-authoring-state-rehydration-candidate-lifecycle.md` | [#59](https://github.com/Sivanirosh/synapse/issues/59), blocked by #57 |
+| SYN-034 | `roadmap/40-ratification-home-review-projection-coherence.md` | [#60](https://github.com/Sivanirosh/synapse/issues/60), blocked by #59 |
+| SYN-035 | `roadmap/41-production-ux-language-error-recovery.md` | [#61](https://github.com/Sivanirosh/synapse/issues/61), blocked by #57 |
+| SYN-036 | `roadmap/42-local-data-management-recovery.md` | [#62](https://github.com/Sivanirosh/synapse/issues/62), blocked by #57 |
+| SYN-037 | `roadmap/43-production-workflow-regression-gate.md` | [#63](https://github.com/Sivanirosh/synapse/issues/63), blocked by #57, #58, #59, and #60 |
+
+## Deck Library Track
+
+`SYN-038` through `SYN-040` capture the missing Decks/Browse management surface
+from the legacy Qt app without reopening every legacy parity feature at once.
+`SYN-038` is published as an AFK implementation issue. `SYN-039` and `SYN-040`
+are not yet published as AFK implementation issues.
+
+| Roadmap slice | Workpackage | Suggested issue role |
+|---|---|---|
+| SYN-038 | `roadmap/44-deck-library-card-browser.md` | [#64](https://github.com/Sivanirosh/synapse/issues/64), implemented |
+| SYN-039 | `roadmap/45-review-card-lifecycle-management.md` | Planned after SYN-038: edit/archive/delete Review Card lifecycle |
+| SYN-040 | `roadmap/46-deck-organization-legacy-parity.md` | Explicitly deferred: hierarchy, merge, tag study, alternate session modes, import/export parity |
+
+## Local Model Library Track
+
+`SYN-041` through `SYN-043` capture GGUF local model ownership, llama.cpp
+process management, and non-technical Settings onboarding. These slices are
+published as GitHub issues #65 through #68.
+
+| Roadmap slice | Workpackage | Suggested issue role |
+|---|---|---|
+| SYN-041 | `roadmap/47-local-model-library-import-selection.md` | [#65](https://github.com/Sivanirosh/synapse/issues/65): import GGUF into the Local Model Library; [#66](https://github.com/Sivanirosh/synapse/issues/66): scan and reconcile manually copied GGUF models |
+| SYN-042 | `roadmap/48-llama-cpp-runtime-supervision.md` | [#67](https://github.com/Sivanirosh/synapse/issues/67), blocked by #65 |
+| SYN-043 | `roadmap/49-local-model-settings-onboarding.md` | [#68](https://github.com/Sivanirosh/synapse/issues/68), blocked by #65, #66, and #67 |
+
+## Interface Locale Deepening Track
+
+`SYN-045` through `SYN-048` capture the pre-translation architecture work for
+Interface locale. The sequence intentionally deepens `@synapse/ui-system`
+before broad screen translation starts, then propagates locale through app
+chrome, adds hardcoded-copy guardrails, and only then completes the English /
+French catalog rollout. These slices are not yet published as GitHub
+implementation issues.
+
+| Roadmap slice | Workpackage | Suggested issue role |
+|---|---|---|
+| SYN-045 | `roadmap/51-ui-system-locale-module-deepening.md` | Next startable Interface locale slice: deepen ui-system Locale module |
+| SYN-046 | `roadmap/52-locale-propagation-app-chrome.md` | Planned after SYN-045: locale provider, document metadata, screen access |
+| SYN-047 | `roadmap/53-localization-copy-guardrails.md` | Planned after SYN-045 and SYN-046: hardcoded-copy inventory and guardrails |
+| SYN-048 | `roadmap/54-interface-translation-rollout.md` | Planned after SYN-045 through SYN-047: complete current English/French app chrome translation |
+
 Earliest startable tracking leaves:
 
 - SYN-008 can start with #25 after #2; #26 and #36 wait for their leaf blockers.
 - SYN-012 can start with #31 after #25; later Chat leaves wait for Tool Registry and UI blockers.
+- Deck Library work should start with SYN-038 before SYN-039.
+- Local Model Library work should start with SYN-041 before SYN-042 or SYN-043.
+- Interface locale deepening should start with SYN-045 before any complete-translation issue is published.
 
 ## Coherent Slice Notes
 

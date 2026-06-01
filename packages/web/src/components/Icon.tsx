@@ -16,9 +16,13 @@ export type IconName =
   | "chevron-left"
   | "chevron-right"
   | "arrow-right"
+  | "arrow-down"
   | "close"
+  | "copy"
+  | "refresh"
   | "source"
-  | "flag";
+  | "flag"
+  | "more";
 
 const PATHS: Record<IconName, JSX.Element> = {
   home: <path d="M4 11.5 12 4l8 7.5M6 10v9h12v-9" />,
@@ -34,9 +38,19 @@ const PATHS: Record<IconName, JSX.Element> = {
   "chevron-left": <path d="M15 6l-6 6 6 6" />,
   "chevron-right": <path d="M9 6l6 6-6 6" />,
   "arrow-right": <path d="M5 12h14M13 6l6 6-6 6" />,
+  "arrow-down": <path d="M12 5v14M6 13l6 6 6-6" />,
   close: <path d="M6 6l12 12M18 6 6 18" />,
+  copy: <><rect x="8" y="8" width="11" height="11" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v1" /></>,
+  refresh: <><path d="M20 6v5h-5" /><path d="M4 18v-5h5" /><path d="M18 9a7 7 0 0 0-11.7-2.7L4 8.5M6 15a7 7 0 0 0 11.7 2.7L20 15.5" /></>,
   source: <><path d="M7 3h7l4 4v14H7z" /><path d="M14 3v4h4M9.5 12h6M9.5 15.5h6" /></>,
-  flag: <path d="M6 21V4.5M6 5h11l-1.8 3.5L17 12H6" />
+  flag: <path d="M6 21V4.5M6 5h11l-1.8 3.5L17 12H6" />,
+  more: (
+    <>
+      <circle cx="12" cy="5" r="1.5" fill="currentColor" stroke="none" />
+      <circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none" />
+      <circle cx="12" cy="19" r="1.5" fill="currentColor" stroke="none" />
+    </>
+  )
 };
 
 export function Icon({ name, size = 20 }: { readonly name: IconName; readonly size?: number }): JSX.Element {

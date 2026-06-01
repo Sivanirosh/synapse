@@ -7,10 +7,19 @@ import type {
   PromptFormat
 } from "@synapse/contracts";
 import { Icon } from "../components/Icon";
+import { EmptyState, LoadingState, RecoveryNotice } from "../components/UxState";
 import { dataClient } from "../data/client";
 import type { AuthoringWorkspaceState } from "../data/model";
+import { classifyRecovery, errorMessage, type RecoveryKind } from "../data/recovery";
 
-type CandidateDrafts = Record<string, { readonly conceptLabel: string; readonly expectedRecall: string }>;
+type CandidateDraft = {
+  readonly conceptLabel: string;
+  readonly promptText: string;
+  readonly expectedRecall: string;
+};
+type CandidateDraftField = keyof CandidateDraft;
+type CandidateDrafts = Record<string, CandidateDraft>;
+type CandidateSourceQuote = NonNullable<AuthoringCandidate["sourceQuotes"]>[number];
 
 export function AuthoringScreen({
   studyContextId,
@@ -29,12 +38,12 @@ export function AuthoringScreen({
     "idle"
   );
   const [error, setError] = useState<string | undefined>();
+  const [errorKind, setErrorKind] = useState<RecoveryKind>("unknown");
   const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState<readonly string[]>([]);
-  const [sentToRatification, setSentToRatification] = useState<readonly string[]>([]);
-  const [ratifiedCandidates, setRatifiedCandidates] = useState<readonly string[]>([]);
   const [drafts, setDrafts] = useState<CandidateDrafts>({});
   const [candidateOverrides, setCandidateOverrides] = useState<Record<string, AuthoringCandidate>>({});
+  const [generationTick, setGenerationTick] = useState(0);
   const [sourceTitle, setSourceTitle] = useState("");
   const [sourceBody, setSourceBody] = useState("");
 
@@ -52,10 +61,14 @@ export function AuthoringScreen({
         setLanguagePolicy(nextWorkspace.defaultLanguagePolicy);
         setPreview(nextWorkspace.latestPreview);
         setRunResult(nextWorkspace.latestRun);
-        setPhase(nextWorkspace.latestRun ? "completed" : "idle");
+        setPhase(nextWorkspace.latestRun?.run.status === "previewed" ? "previewed" : nextWorkspace.latestRun ? "completed" : "idle");
         setError(undefined);
       } catch (caught) {
-        if (!cancelled) setError(caught instanceof Error ? caught.message : "Authoring workspace failed to load");
+        if (!cancelled) {
+          const message = errorMessage(caught, "Authoring workspace failed to load");
+          setError(message);
+          setErrorKind(classifyRecovery({ area: "authoring", message }));
+        }
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -67,21 +80,37 @@ export function AuthoringScreen({
     };
   }, [studyContextId]);
 
+  useEffect(() => {
+    if (phase !== "running") {
+      setGenerationTick(0);
+      return;
+    }
+
+    const interval = window.setInterval(() => {
+      setGenerationTick((current) => current + 1);
+    }, 700);
+
+    return () => window.clearInterval(interval);
+  }, [phase]);
+
   if (loading && !workspace) {
-    return <div className="panel loading-panel">Loading Authoring workspace...</div>;
+    return <LoadingState title="Preparing your card builder" body="Synapse is loading saved Sources, Draft Cards, and card types for this Deck." />;
   }
 
   if (!workspace) {
-    return <div className="panel error-panel" role="alert">{error ?? "Authoring workspace unavailable"}</div>;
+    return <RecoveryNotice kind={errorKind} detail={error ?? "Authoring workspace unavailable"} onRetry={() => window.location.reload()} />;
   }
 
   const sourceChunkCount = workspace.sources
     .filter((source) => selectedSourceIds.includes(source.id))
     .reduce((total, source) => total + source.chunkCount, 0);
   const candidates = runResult?.candidates.map((candidate) => candidateOverrides[candidate.id] ?? candidate) ?? [];
-  const validCandidates = candidates.filter((candidate) => candidate.status === "queued_for_ratification");
+  const visibleCandidates = candidates.filter((candidate) => candidate.status !== "discarded");
+  const validCandidates = candidates.filter((candidate) => candidate.status === "valid" || candidate.status === "queued_for_ratification" || candidate.status === "ratified");
   const rejectedCandidates = candidates.filter((candidate) => candidate.status === "rejected");
+  const discardedCandidates = candidates.filter((candidate) => candidate.status === "discarded");
   const canPreview = selectedSourceIds.length > 0 && selectedSkillIds.length > 0;
+  const plannedGenerationTasks = Math.max(1, preview?.skillAssets.length ?? selectedSkillIds.length);
 
   function toggleSource(sourceId: string) {
     setSelectedSourceIds((current) =>
@@ -110,7 +139,9 @@ export function AuthoringScreen({
       setSourceTitle("");
       setSourceBody("");
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Source ingestion failed");
+      const message = errorMessage(caught, "Source could not be added");
+      setError(message);
+      setErrorKind(classifyRecovery({ area: "source", message }));
     }
   }
 
@@ -125,7 +156,9 @@ export function AuthoringScreen({
       setPreview(nextPreview);
       setPhase("previewed");
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Authoring preview failed");
+      const message = errorMessage(caught, "Draft Card preview failed");
+      setError(message);
+      setErrorKind(classifyRecovery({ area: "authoring", message }));
     }
   }
 
@@ -133,6 +166,10 @@ export function AuthoringScreen({
     try {
       setError(undefined);
       setPhase("running");
+      setRunResult(undefined);
+      setCandidateOverrides({});
+      setDrafts({});
+      setEditing([]);
       const result = await dataClient.startAuthoringRun(studyContextId, {
         sourceIds: selectedSourceIds,
         skillAssetIds: selectedSkillIds,
@@ -142,8 +179,6 @@ export function AuthoringScreen({
       });
       setRunResult(result);
       setCandidateOverrides({});
-      setSentToRatification([]);
-      setRatifiedCandidates([]);
       setPreview({
         studyContextId,
         sourceIds: result.run.sourceIds,
@@ -155,8 +190,28 @@ export function AuthoringScreen({
       });
       setPhase("completed");
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Authoring run failed");
+      const message = errorMessage(caught, "Draft Cards were not generated");
+      setError(message);
+      setErrorKind(classifyRecovery({ area: "authoring", message }));
       setPhase(preview ? "previewed" : "idle");
+    }
+  }
+
+  async function testLocalModel() {
+    try {
+      const localModel = await dataClient.checkLocalModel();
+      if (localModel.status === "available") {
+        setError(undefined);
+        setErrorKind("unknown");
+        return;
+      }
+
+      setError(localModel.errorMessage ?? "The Local Model is still unavailable.");
+      setErrorKind("model_unavailable");
+    } catch (caught) {
+      const message = errorMessage(caught, "Local Model health check failed");
+      setError(message);
+      setErrorKind(classifyRecovery({ area: "authoring", message }));
     }
   }
 
@@ -165,6 +220,7 @@ export function AuthoringScreen({
       ...current,
       [candidate.id]: current[candidate.id] ?? {
         conceptLabel: candidate.conceptLabel,
+        promptText: readCandidatePromptText(candidate) ?? "",
         expectedRecall: candidate.expectedRecall
       }
     }));
@@ -173,7 +229,7 @@ export function AuthoringScreen({
     );
   }
 
-  function updateDraft(candidateId: string, key: "conceptLabel" | "expectedRecall", value: string) {
+  function updateDraft(candidateId: string, key: CandidateDraftField, value: string) {
     setDrafts((current) => {
       const existing = current[candidateId];
       if (!existing) return current;
@@ -189,26 +245,54 @@ export function AuthoringScreen({
 
   async function sendToRatification(candidateId: string) {
     try {
-      await dataClient.sendAuthoringCandidateToRatification(candidateId);
-      setSentToRatification((current) => (current.includes(candidateId) ? current : [...current, candidateId]));
+      const candidate = await dataClient.sendAuthoringCandidateToRatification(candidateId);
+      setCandidateOverrides((current) => ({ ...current, [candidate.id]: candidate }));
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Ratification handoff failed");
+      const message = errorMessage(caught, "Draft Card could not be sent for approval");
+      setError(message);
+      setErrorKind(classifyRecovery({ area: "ratification", message }));
+    }
+  }
+
+  async function discardCandidate(candidate: AuthoringCandidate) {
+    try {
+      const discarded = await dataClient.discardAuthoringCandidate(candidate.id);
+      setCandidateOverrides((current) => ({ ...current, [discarded.id]: discarded }));
+      setEditing((current) => current.filter((id) => id !== discarded.id));
+      setDrafts((current) => {
+        const next = { ...current };
+        delete next[discarded.id];
+        return next;
+      });
+    } catch (caught) {
+      const message = errorMessage(caught, "Draft Card could not be discarded");
+      setError(message);
+      setErrorKind(classifyRecovery({ area: "authoring", message }));
     }
   }
 
   async function ratifyCandidate(candidate: AuthoringCandidate) {
     if (!candidate.ratificationCandidateId) {
-      setError("Candidate must be sent to Ratification before it can be ratified");
+      setError("Send this Draft Card for approval before adding it to Review.");
+      setErrorKind("ratification_failed");
       return;
     }
 
     try {
       await dataClient.ratifyRetrievalFacet(candidate.ratificationCandidateId);
-      setSentToRatification((current) => (current.includes(candidate.id) ? current : [...current, candidate.id]));
-      setRatifiedCandidates((current) => (current.includes(candidate.id) ? current : [...current, candidate.id]));
+      setCandidateOverrides((current) => ({
+        ...current,
+        [candidate.id]: {
+          ...candidate,
+          status: "ratified",
+          statusUpdatedAt: new Date().toISOString()
+        }
+      }));
       await onLearningStateChanged?.();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Flashcard Ratification failed");
+      const message = errorMessage(caught, "Draft Card could not be approved for review");
+      setError(message);
+      setErrorKind(classifyRecovery({ area: "ratification", message }));
     }
   }
 
@@ -218,10 +302,12 @@ export function AuthoringScreen({
       ...current,
       [candidate.id]: {
         ...candidate,
-        status: "queued_for_ratification",
+        status: "valid",
+        statusUpdatedAt: new Date().toISOString(),
         conceptLabel: draft?.conceptLabel ?? candidate.conceptLabel,
+        promptText: draft?.promptText.trim() ? draft.promptText : candidate.promptText,
         expectedRecall: draft?.expectedRecall ?? candidate.expectedRecall,
-        ratificationCandidateId: `${candidate.id}-regenerated`,
+        ratificationCandidateId: undefined,
         validationIssues: [],
         promptFormatPolicy: addMissingChoiceRationales(candidate.promptFormatPolicy)
       }
@@ -234,13 +320,12 @@ export function AuthoringScreen({
       <header className="authoring-hero">
         <div>
           <p className="t-label">Authoring</p>
-          <h2 className="t-headline">Build prompts from source</h2>
-          <p className="muted measure">Generated cards stay outside review until you ratify them.</p>
+          <h2 className="t-headline">Build cards from Sources</h2>
+          <p className="muted measure">Generated Draft Cards stay outside Review until you approve them.</p>
         </div>
         <div className="authoring-hero__chips" aria-label="Authoring safeguards">
-          <span className="chip"><Icon name="source" size={14} /> Native recipes</span>
-          <span className="chip">Scheduler writes <span className="num">0</span></span>
-          <span className="chip chip--accent">Ratification required</span>
+          <span className="chip"><Icon name="source" size={14} /> Source-backed</span>
+          <span className="chip chip--accent">Approval required</span>
         </div>
       </header>
 
@@ -249,13 +334,18 @@ export function AuthoringScreen({
           <div className="authoring-block-head">
             <div>
               <p className="t-label">1 Material</p>
-              <h3 className="t-title">Source material</h3>
+              <h3 className="t-title">Sources</h3>
             </div>
-            <span className="chip num">{sourceChunkCount} chunks</span>
+            <span className="chip num">{selectedSourceIds.length} selected</span>
           </div>
 
           <div className="source-list">
-            {workspace.sources.map((source) => {
+            {workspace.sources.length === 0 ? (
+              <EmptyState
+                title="No Sources yet"
+                body="Add notes, articles, or pasted text before generating Draft Cards."
+              />
+            ) : workspace.sources.map((source) => {
               const active = selectedSourceIds.includes(source.id);
               return (
                 <button
@@ -269,7 +359,7 @@ export function AuthoringScreen({
                   <span className="source-row__copy">
                     <span className="t-body">{source.title}</span>
                     <span className="faint num">
-                      {source.status} · {source.contentType} · {source.sourceLanguage.toUpperCase()}
+                      {source.status === "normalized" ? "Ready" : "Needs attention"} · {source.sourceLanguage.toUpperCase()}
                     </span>
                   </span>
                   <span className="chip num">{source.chunkCount}</span>
@@ -295,7 +385,7 @@ export function AuthoringScreen({
               <span>Content</span>
               <textarea
                 value={sourceBody}
-                placeholder="Paste source material here. It will be normalized into the Source Inbox."
+                placeholder="Paste Source material here."
                 rows={7}
                 onChange={(event) => setSourceBody(event.target.value)}
               />
@@ -310,11 +400,11 @@ export function AuthoringScreen({
           <div className="authoring-block-head">
             <div>
               <p className="t-label">2 Question types</p>
-              <h3 className="t-title">Generation skills</h3>
+              <h3 className="t-title">Card types</h3>
             </div>
             <span className="chip num">{selectedSkillIds.length} selected</span>
           </div>
-          <div className="recipe-grid" aria-label="Question generation skills">
+          <div className="recipe-grid" aria-label="Card types">
             {workspace.skillAssets.map((asset) => {
               const active = selectedSkillIds.includes(asset.id);
               return (
@@ -349,8 +439,8 @@ export function AuthoringScreen({
           <div className="authoring-run-layout">
             <div className="authoring-run-summary">
               <div className="authoring-steps" aria-label="Authoring progress">
-                {["Select", "Preview", "Run", "Ratify"].map((label, index) => (
-                  <span key={label} className="authoring-step" data-state={stepState(index, phase, sentToRatification.length)}>
+                {["Select", "Preview", "Generate", "Approve"].map((label, index) => (
+                  <span key={label} className="authoring-step" data-state={stepState(index, phase, candidates.filter((candidate) => candidate.status === "queued_for_ratification" || candidate.status === "ratified").length)}>
                     <span className="num">{index + 1}</span>
                     {label}
                   </span>
@@ -359,12 +449,16 @@ export function AuthoringScreen({
 
               {preview ? (
                 <div className="preview-strip" aria-label="Authoring preview">
-                  <span><strong className="num">{preview.sourceChunkCount}</strong> eligible chunks</span>
-                  <span><strong className="num">{preview.skillAssets.length}</strong> skills</span>
+                  <span><strong className="num">{preview.sourceChunkCount}</strong> Source sections</span>
+                  <span><strong className="num">{preview.skillAssets.length}</strong> card types</span>
                   <span>{preview.languagePolicy.sourceLanguage.toUpperCase()} to {preview.languagePolicy.outputLanguage.toUpperCase()}</span>
                 </div>
               ) : (
-                <p className="authoring-preview-empty">Preview shows chunks, selected skills, and language before model work begins.</p>
+                <p className="authoring-preview-empty">Preview checks selected Sources, card types, and language before the Local Model starts.</p>
+              )}
+
+              {phase === "running" && (
+                <GenerationProgress taskCount={plannedGenerationTasks} tick={generationTick} />
               )}
             </div>
 
@@ -394,8 +488,8 @@ export function AuthoringScreen({
                 </label>
               </div>
 
-              <details className="provider-details">
-                <summary>Provider boundary</summary>
+              <details className="provider-details developer-diagnostics">
+                <summary>Developer Diagnostics</summary>
                 <div className="provider-list">
                   {workspace.providerCapabilities.map((provider) => (
                     <div key={provider.id} className="provider-row">
@@ -415,49 +509,73 @@ export function AuthoringScreen({
               </details>
 
               <div className="authoring-run-actions">
-                <button type="button" className="btn" onClick={() => void previewRun()} disabled={!canPreview}>
+                <button type="button" className="btn" onClick={() => void previewRun()} disabled={!canPreview || phase === "running"}>
                   Preview
                 </button>
                 <button type="button" className="btn btn--accent" onClick={() => void startRun()} disabled={!canPreview || phase === "running"}>
-                  {phase === "running" ? "Running" : "Generate candidates"}
+                  {phase === "running" ? "Generating" : "Generate Draft Cards"}
                 </button>
               </div>
             </div>
           </div>
 
-          {error && <p className="authoring-error" role="alert">{error}</p>}
+          {error && (
+            <RecoveryNotice
+              kind={errorKind}
+              detail={error}
+              compact
+              onRetry={
+                errorKind === "model_unavailable"
+                  ? () => void testLocalModel()
+                  : errorKind === "generation_failed"
+                    ? () => void (phase === "previewed" || preview ? startRun() : previewRun())
+                    : undefined
+              }
+            />
+          )}
         </section>
       </div>
 
       <section className="panel authoring-panel authoring-candidates">
         <div className="authoring-block-head">
           <div>
-            <p className="t-label">4 Ratify</p>
-            <h3 className="t-title">Candidate queue</h3>
+            <p className="t-label">4 Approve</p>
+            <h3 className="t-title">Draft Cards</h3>
           </div>
           <div className="row">
             <span className="chip num">{validCandidates.length} ready</span>
             <span className="chip num">{rejectedCandidates.length} rejected</span>
+            {discardedCandidates.length > 0 && <span className="chip num">{discardedCandidates.length} discarded</span>}
           </div>
         </div>
 
         {!runResult ? (
-          <div className="empty-authoring">
-            <p className="t-body">Run authoring to review candidate prompts here.</p>
-          </div>
+          <EmptyState
+            title="No Draft Cards yet"
+            body="Select at least one Source and card type, preview the run, then generate Draft Cards here."
+          />
+        ) : phase === "running" ? (
+          <EmptyState
+            title="Generating Draft Cards"
+            body="Draft Cards will appear here when the Local Model finishes the source-grounded checks."
+          />
+        ) : visibleCandidates.length === 0 ? (
+          <EmptyState
+            title="All Draft Cards discarded"
+            body="Generate again when you want another set of source-grounded Draft Cards."
+          />
         ) : (
           <div className="candidate-list">
-            {candidates.map((candidate) => (
+            {visibleCandidates.map((candidate) => (
               <CandidateRow
                 key={candidate.id}
                 candidate={candidate}
                 draft={drafts[candidate.id]}
                 editing={editing.includes(candidate.id)}
-                sent={sentToRatification.includes(candidate.id)}
-                ratified={ratifiedCandidates.includes(candidate.id)}
                 onToggleEdit={() => toggleEdit(candidate)}
                 onChangeDraft={(key, value) => updateDraft(candidate.id, key, value)}
                 onRegenerate={() => regenerateCandidate(candidate)}
+                onDiscard={() => void discardCandidate(candidate)}
                 onSend={() => void sendToRatification(candidate.id)}
                 onRatify={() => void ratifyCandidate(candidate)}
               />
@@ -468,10 +586,14 @@ export function AuthoringScreen({
 
       {runResult && (
         <section className="panel authoring-panel run-history">
-          <p className="t-label">Run history</p>
+          <p className="t-label">Generation history</p>
           <div className="meta-row"><span>Status</span><strong>{runResult.run.status}</strong></div>
-          <div className="meta-row"><span>Model response</span><strong>{runResult.run.modelResponseId}</strong></div>
-          <div className="meta-row"><span>Created concepts</span><strong className="num">{runResult.createdConceptIds.length}</strong></div>
+          <div className="meta-row"><span>Draft Cards</span><strong className="num">{runResult.candidates.length}</strong></div>
+          <details className="developer-diagnostics">
+            <summary>Developer Diagnostics</summary>
+            <div className="meta-row"><span>Model response</span><strong>{runResult.run.modelResponseId}</strong></div>
+            <div className="meta-row"><span>Created concepts</span><strong className="num">{runResult.createdConceptIds.length}</strong></div>
+          </details>
         </section>
       )}
     </div>
@@ -482,32 +604,35 @@ function CandidateRow({
   candidate,
   draft,
   editing,
-  sent,
-  ratified,
   onToggleEdit,
   onChangeDraft,
   onRegenerate,
+  onDiscard,
   onSend,
   onRatify
 }: {
   readonly candidate: AuthoringCandidate;
-  readonly draft: { readonly conceptLabel: string; readonly expectedRecall: string } | undefined;
+  readonly draft: CandidateDraft | undefined;
   readonly editing: boolean;
-  readonly sent: boolean;
-  readonly ratified: boolean;
   readonly onToggleEdit: () => void;
-  readonly onChangeDraft: (key: "conceptLabel" | "expectedRecall", value: string) => void;
+  readonly onChangeDraft: (key: CandidateDraftField, value: string) => void;
   readonly onRegenerate: () => void;
+  readonly onDiscard: () => void;
   readonly onSend: () => void;
   readonly onRatify: () => void;
 }) {
-  const display = draft ?? candidate;
+  const conceptLabel = draft?.conceptLabel ?? candidate.conceptLabel;
+  const promptText = draft?.promptText ?? readCandidatePromptText(candidate);
+  const expectedRecall = draft?.expectedRecall ?? candidate.expectedRecall;
   const rejected = candidate.status === "rejected";
+  const queued = candidate.status === "queued_for_ratification";
+  const ratified = candidate.status === "ratified";
+  const locked = queued || ratified;
 
   return (
     <article className="candidate-row" data-status={candidate.status}>
       <div className="candidate-row__head">
-        <span className={`chip ${rejected ? "" : "chip--accent"}`}>{candidateStatusLabel(candidate.status, sent)}</span>
+        <span className={`chip ${rejected ? "" : "chip--accent"}`}>{candidateStatusLabel(candidate.status)}</span>
         <span className="chip">{formatPromptKind(candidate.promptFormatPolicy?.primary ?? "recall")}</span>
       </div>
       <div className="candidate-row__body">
@@ -516,24 +641,44 @@ function CandidateRow({
             <label>
               <span>Concept</span>
               <input
-                value={display.conceptLabel}
+                value={conceptLabel}
                 onChange={(event) => onChangeDraft("conceptLabel", event.target.value)}
+              />
+            </label>
+            <label>
+              <span>Learner prompt</span>
+              <textarea
+                value={promptText ?? ""}
+                placeholder="Question shown to the learner."
+                onChange={(event) => onChangeDraft("promptText", event.target.value)}
               />
             </label>
             <label>
               <span>Expected answer</span>
               <textarea
-                value={display.expectedRecall}
+                value={expectedRecall}
                 onChange={(event) => onChangeDraft("expectedRecall", event.target.value)}
               />
             </label>
           </div>
         ) : (
-          <div>
-            <h4 className="t-title">{display.conceptLabel}</h4>
-            <p className="muted">{display.expectedRecall}</p>
+          <div className="candidate-edit">
+            <div>
+              <p className="t-label">Learner prompt</p>
+              {promptText ? <h4 className="t-title">{promptText}</h4> : <p className="muted">No learner prompt supplied.</p>}
+            </div>
+            <div>
+              <p className="t-label">Concept</p>
+              <p className="t-body">{conceptLabel}</p>
+            </div>
+            <div>
+              <p className="t-label">Expected recall</p>
+              <p className="muted">{expectedRecall}</p>
+            </div>
           </div>
         )}
+
+        <CandidateEvidence candidate={candidate} />
 
         {candidate.validationIssues.length > 0 && (
           <div className="validation-list">
@@ -545,23 +690,120 @@ function CandidateRow({
       </div>
       <div className="candidate-row__actions">
         <button type="button" className="btn btn--sm" onClick={onToggleEdit}>
-          {editing ? "Save changes" : "Edit candidate"}
+          {editing ? "Save changes" : "Edit Draft Card"}
         </button>
         {rejected && (
           <button type="button" className="btn btn--sm" onClick={onRegenerate}>
-            Regenerate candidate
+            Repair Draft Card
           </button>
         )}
-        <button type="button" className="btn btn--sm btn--accent" onClick={onSend} disabled={rejected || sent}>
-          {sent ? "In Ratification queue" : "Send to Ratification"}
+        <button type="button" className="btn btn--sm" onClick={onDiscard} disabled={locked}>
+          Discard Draft Card
         </button>
-        {sent && (
+        <button type="button" className="btn btn--sm btn--accent" onClick={onSend} disabled={rejected || locked}>
+          {queued || ratified ? "Ready for Review approval" : "Approve for Review"}
+        </button>
+        {(queued || ratified) && (
           <button type="button" className="btn btn--sm btn--accent" onClick={onRatify} disabled={ratified}>
-            {ratified ? "Ratified" : "Ratify card"}
+            {ratified ? "Review Card ready" : "Add to Review"}
           </button>
         )}
       </div>
     </article>
+  );
+}
+
+function GenerationProgress({
+  taskCount,
+  tick
+}: {
+  readonly taskCount: number;
+  readonly tick: number;
+}) {
+  const stages = [
+    "Preparing source-grounded prompts",
+    "Opening isolated model sessions"
+  ];
+  const waiting = tick >= stages.length;
+  const stage = waiting ? "Waiting for the local model to finish" : stages[tick]!;
+  const progress = Math.min(88, 18 + tick * 17);
+  const elapsedSeconds = Math.max(1, Math.round(tick * 0.7));
+
+  return (
+    <div
+      className="generation-progress"
+      data-state={waiting ? "waiting" : "starting"}
+      role="status"
+      aria-live="polite"
+      aria-label="Generation progress"
+      aria-busy="true"
+    >
+      <div className="generation-progress__copy">
+        <div>
+          <p className="t-body">Model is generating Draft Cards</p>
+          <p className="muted">{stage}</p>
+        </div>
+        <div className="generation-progress__meta">
+          <span className="chip num">{taskCount} atomic tasks</span>
+          <span className="chip num">{formatElapsedSeconds(elapsedSeconds)}</span>
+        </div>
+      </div>
+      <div className="generation-progress__track" aria-hidden="true">
+        <span style={waiting ? undefined : { width: `${progress}%` }} />
+      </div>
+    </div>
+  );
+}
+
+function formatElapsedSeconds(seconds: number): string {
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  const remainder = seconds % 60;
+  return `${minutes}m ${remainder.toString().padStart(2, "0")}s`;
+}
+
+function CandidateEvidence({ candidate }: { readonly candidate: AuthoringCandidate }) {
+  const quotes = candidateSourceQuotes(candidate);
+  const sourceChunkIds = candidate.sourceChunkIds ?? [];
+  const hasTraceMetadata = Boolean(candidate.generationTraceId || candidate.modelResponseId);
+
+  if (quotes.length === 0 && sourceChunkIds.length === 0 && !hasTraceMetadata) {
+    return null;
+  }
+
+  return (
+    <details className="developer-diagnostics">
+      <summary>Evidence and trace</summary>
+      <div className="provider-list">
+        {quotes.map((quote, index) => (
+          <div className="provider-row" key={`${quote.sourceId}-${quote.sourceChunkId ?? "source"}-${index}`}>
+            <div style={{ minWidth: 0 }}>
+              <p className="t-body">Source quote</p>
+              <p className="muted">"{quote.quote}"</p>
+              <p className="muted num">{formatSourceQuoteLocation(quote)}</p>
+            </div>
+          </div>
+        ))}
+        {sourceChunkIds.length > 0 && (
+          <div className="provider-row">
+            <div style={{ minWidth: 0 }}>
+              <p className="t-body">Source chunks</p>
+              <p className="muted num">{sourceChunkIds.join(", ")}</p>
+            </div>
+            <span className="chip num">{sourceChunkIds.length}</span>
+          </div>
+        )}
+        {hasTraceMetadata && (
+          <div className="provider-row">
+            <div style={{ minWidth: 0 }}>
+              <p className="t-body">Trace metadata</p>
+              {candidate.generationTraceId && <p className="muted num">Trace {candidate.generationTraceId}</p>}
+              {candidate.modelResponseId && <p className="muted num">Model response {candidate.modelResponseId}</p>}
+            </div>
+          </div>
+        )}
+      </div>
+    </details>
   );
 }
 
@@ -571,9 +813,14 @@ function formatPromptKind(kind: PromptFormat): string {
   return "Recall";
 }
 
-function candidateStatusLabel(status: AuthoringCandidate["status"], sent: boolean): string {
+function candidateStatusLabel(status: AuthoringCandidate["status"]): string {
+  if (status === "draft") return "Draft";
+  if (status === "valid") return "Ready";
   if (status === "rejected") return "Rejected";
-  return sent ? "In Ratification queue" : "Ready";
+  if (status === "discarded") return "Discarded";
+  if (status === "ratified") return "Review Card";
+  if (status === "superseded") return "Superseded";
+  return "Awaiting approval";
 }
 
 function stepState(index: number, phase: "idle" | "previewed" | "running" | "completed", sentCount: number) {
@@ -581,6 +828,31 @@ function stepState(index: number, phase: "idle" | "previewed" | "running" | "com
   if (index === 1) return phase === "idle" ? "todo" : "done";
   if (index === 2) return phase === "completed" ? "done" : phase === "running" ? "active" : "todo";
   return sentCount > 0 ? "done" : "todo";
+}
+
+function readCandidatePromptText(candidate: AuthoringCandidate): string | undefined {
+  const direct = candidate.promptText?.trim();
+  if (direct) return direct;
+
+  const recallPrompt = candidate.promptFormatPolicy?.recall?.promptText?.trim();
+  return recallPrompt || undefined;
+}
+
+function candidateSourceQuotes(candidate: AuthoringCandidate): readonly CandidateSourceQuote[] {
+  if (candidate.sourceQuotes && candidate.sourceQuotes.length > 0) {
+    return candidate.sourceQuotes;
+  }
+
+  return candidate.answerKey?.sourceQuotes ?? [];
+}
+
+function formatSourceQuoteLocation(quote: CandidateSourceQuote): string {
+  const parts = [quote.sourceId];
+  if (quote.sourceChunkId) parts.push(quote.sourceChunkId);
+  if (quote.startOffset !== undefined && quote.endOffset !== undefined) {
+    parts.push(`${quote.startOffset}-${quote.endOffset}`);
+  }
+  return parts.join(" · ");
 }
 
 function addMissingChoiceRationales(policy: AuthoringCandidate["promptFormatPolicy"]) {

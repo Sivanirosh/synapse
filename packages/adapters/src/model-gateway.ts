@@ -17,6 +17,8 @@ import {
   type ModelGatewayFinishReason,
   type ModelGatewayJsonObject,
   type ModelGatewayJsonValue,
+  type ModelGatewayQuestionCandidateInput,
+  type ModelGatewayQuestionCandidateValue,
   type ModelGatewayRequest,
   type ModelGatewayResponse,
   type ModelGatewayStructuredResult
@@ -76,6 +78,8 @@ export type LocalModelGatewayOptions = {
   readonly apiKey?: string;
   readonly temperature?: number;
   readonly timeoutMs?: number;
+  readonly supportsStructuredOutputs?: boolean;
+  readonly strictJsonSchema?: boolean;
   readonly fetch?: ModelGatewayHttpFetch;
 };
 
@@ -191,6 +195,8 @@ export function createLocalModelGateway(options: LocalModelGatewayOptions = {}):
     apiKey: options.apiKey ?? (runtime === "ollama" ? "ollama" : "local"),
     temperature: options.temperature,
     timeoutMs: options.timeoutMs,
+    supportsStructuredOutputs: options.supportsStructuredOutputs ?? true,
+    strictJsonSchema: options.strictJsonSchema ?? (runtime === "ollama" ? false : true),
     fetch: options.fetch
   });
 }
@@ -208,7 +214,9 @@ export function createConfiguredLocalModelGateway(
     model: env.SYNAPSE_MODEL ?? env.LLAMA_CPP_MODEL ?? env.OLLAMA_MODEL,
     apiKey: env.SYNAPSE_MODEL_API_KEY,
     temperature: parseTemperature(env.SYNAPSE_MODEL_TEMPERATURE),
-    timeoutMs: parseTimeoutMs(env.SYNAPSE_MODEL_TIMEOUT_MS)
+    timeoutMs: parseTimeoutMs(env.SYNAPSE_MODEL_TIMEOUT_MS),
+    supportsStructuredOutputs: parseBoolean(env.SYNAPSE_MODEL_STRUCTURED_OUTPUTS),
+    strictJsonSchema: parseBoolean(env.SYNAPSE_MODEL_STRICT_JSON_SCHEMA)
   });
 }
 
@@ -219,6 +227,8 @@ export type AiSdkOpenAiCompatibleModelGatewayOptions = {
   readonly apiKey?: string;
   readonly temperature?: number;
   readonly timeoutMs?: number;
+  readonly supportsStructuredOutputs?: boolean;
+  readonly strictJsonSchema?: boolean;
   readonly fetch?: ModelGatewayHttpFetch;
 };
 
@@ -230,7 +240,7 @@ export function createAiSdkOpenAiCompatibleModelGateway(
     baseURL: toOpenAiCompatibleBaseUrl(options.baseUrl),
     apiKey: options.apiKey,
     includeUsage: true,
-    supportsStructuredOutputs: true,
+    supportsStructuredOutputs: options.supportsStructuredOutputs ?? true,
     fetch: options.fetch ? adaptModelGatewayFetch(options.fetch) : undefined
   });
 
@@ -284,6 +294,17 @@ export async function generateAuthoringCandidatesWithModelGateway(
   return generateAuthoringCandidatesWithRun(gateway.run, input);
 }
 
+export async function generateQuestionCandidateWithModelGateway(
+  gateway: ModelGateway,
+  input: ModelGatewayQuestionCandidateInput
+) {
+  if (gateway.generateQuestionCandidate) {
+    return gateway.generateQuestionCandidate(input);
+  }
+
+  return generateQuestionCandidateWithRun(gateway.run, input);
+}
+
 export async function streamAgentTurnWithModelGateway(gateway: ModelGateway, input: ModelGatewayAgentTurnInput) {
   if (gateway.streamAgentTurn) {
     return gateway.streamAgentTurn(input);
@@ -300,6 +321,9 @@ function createTaskShapedModelGateway(run: ModelGateway["run"]): ModelGateway {
     },
     generateAuthoringCandidates(input) {
       return generateAuthoringCandidatesWithRun(run, input);
+    },
+    generateQuestionCandidate(input) {
+      return generateQuestionCandidateWithRun(run, input);
     },
     streamAgentTurn(input) {
       return streamAgentTurnWithRun(run, input);
@@ -427,6 +451,53 @@ async function generateAuthoringCandidatesWithRun(
   }
 }
 
+async function generateQuestionCandidateWithRun(
+  run: ModelGateway["run"],
+  input: ModelGatewayQuestionCandidateInput
+) {
+  const allowedSourceAnchorIds = Array.isArray(input.metadata?.sourceIds)
+    ? input.metadata.sourceIds.filter((sourceId): sourceId is string => typeof sourceId === "string")
+    : [];
+  const response = await run({
+    model: input.model ?? "local-authoring",
+    messages: [
+      {
+        role: "system",
+        content: questionCandidateSystemPrompt(input.promptKind)
+      },
+      {
+        role: "user",
+        content: JSON.stringify({
+          sessionId: input.sessionId,
+          promptKind: input.promptKind,
+          sourceText: input.sourceText,
+          sourceChunk: input.sourceChunk,
+          sourceQuote: input.sourceQuote,
+          languagePolicy: input.languagePolicy,
+          skillAsset: input.skillAsset,
+          allowedSourceAnchorIds
+        })
+      }
+    ],
+    responseFormat: "json",
+    responseJsonSchema: z.toJSONSchema(
+      createQuestionCandidateResponseSchema(input.promptKind, allowedSourceAnchorIds)
+    ) as ModelGatewayJsonObject,
+    responseJsonName: `${capitalizePromptKind(input.promptKind)}QuestionCandidate`,
+    responseJsonDescription:
+      "One source-grounded Synapse question-generation candidate for a single prompt format and Authoring session.",
+    toolCallPolicy: "none",
+    timeoutMs: input.timeoutMs,
+    metadata: {
+      ...(input.metadata ?? {}),
+      sessionId: input.sessionId,
+      promptKind: input.promptKind
+    }
+  });
+
+  return toQuestionCandidateResult(response, input.promptKind);
+}
+
 async function runAuthoringCandidatesRequest(
   run: ModelGateway["run"],
   input: ModelGatewayAuthoringCandidatesInput
@@ -443,12 +514,13 @@ async function runAuthoringCandidatesRequest(
       {
         role: "system",
         content:
-          "Return only an AuthoringCandidates JSON object matching the provided JSON Schema. Each candidate must include conceptLabel, expectedRecall, answerKey, promptFormatPolicy, and sourceAnchorIds. Use only allowed sourceAnchorIds. Treat requestedPromptFormats as requested primary card forms: create separate candidates whose promptFormatPolicy.primary is recall, cloze, or choice as requested. Do not put requested forms in alternates; use alternates: [] unless the alternate is fully specified. If repair context is present, correct the invalid candidates and return the full candidates array."
+          "Return only an AuthoringCandidates JSON object matching the provided JSON Schema. Generate learner-facing study questions from the provided sourcePack. Each candidate must include conceptLabel, promptText, expectedRecall, answerKey, promptFormatPolicy, sourceAnchorIds, sourceChunkIds, and sourceQuotes. conceptLabel is a short topic label; promptText is the actual question/task shown to the learner and must not disclose the answer. expectedRecall and answerKey.expected are answer fields. For recall candidates, also copy promptText into promptFormatPolicy.recall.promptText. Use only allowed sourceAnchorIds and source chunk ids from sourcePack. Every sourceQuotes item must quote exact text from the cited source chunk. Treat requestedPromptFormats as requested primary card forms: create separate candidates whose promptFormatPolicy.primary is recall, cloze, or choice as requested. Do not put requested forms in alternates; use alternates: [] unless the alternate is fully specified. Prefer one clear candidate per requested format. If repair context is present, correct invalid candidates and return the full candidates array."
       },
       {
         role: "user",
         content: JSON.stringify({
           sourceText: input.sourceText,
+          sourcePack: input.metadata?.sourceChunks,
           languagePolicy: input.languagePolicy,
           skillAssets: input.skillAssets,
           requestedPromptFormats,
@@ -475,6 +547,20 @@ function toAuthoringCandidatesResult(response: ModelGatewayResponse): ModelGatew
     id: response.id,
     model: response.model,
     value: parseAuthoringCandidatesValue(response.text),
+    text: response.text,
+    chunks: response.chunks,
+    finishReason: response.finishReason
+  };
+}
+
+function toQuestionCandidateResult(
+  response: ModelGatewayResponse,
+  promptKind: ModelGatewayQuestionCandidateInput["promptKind"]
+): ModelGatewayStructuredResult<ModelGatewayQuestionCandidateValue> {
+  return {
+    id: response.id,
+    model: response.model,
+    value: parseQuestionCandidateValue(response.text, promptKind),
     text: response.text,
     chunks: response.chunks,
     finishReason: response.finishReason
@@ -567,82 +653,202 @@ function parseAuthoringCandidatesValue(text: string): ModelGatewayAuthoringCandi
 
   return {
     candidates: parsed.data.candidates.map((record): ModelGatewayAuthoringCandidate => {
-      return {
+      return removeUndefinedModelJsonFields({
         conceptLabel: record.conceptLabel,
+        promptText: record.promptText,
         expectedRecall: record.expectedRecall,
         answerKey: record.answerKey,
         promptFormatPolicy: record.promptFormatPolicy,
-        sourceAnchorIds: record.sourceAnchorIds
-      };
+        sourceAnchorIds: record.sourceAnchorIds,
+        sourceChunkIds: record.sourceChunkIds,
+        sourceQuotes: record.sourceQuotes
+      }) as ModelGatewayAuthoringCandidate;
     })
   };
 }
 
-function createAuthoringCandidatesResponseSchema(allowedSourceAnchorIds: readonly string[] = []) {
+function parseQuestionCandidateValue(
+  text: string,
+  promptKind: ModelGatewayQuestionCandidateInput["promptKind"]
+): ModelGatewayQuestionCandidateValue {
+  const value = parseJsonObject(text, "Question candidate");
+  const candidateValue = value.candidate
+    ? value
+    : Array.isArray(value.candidates) && value.candidates.length === 1
+      ? { candidate: value.candidates[0] }
+      : value;
+  const parsed = createQuestionCandidateResponseSchema(promptKind).safeParse(candidateValue);
+
+  if (!parsed.success) {
+    throw new ModelGatewayError("structured_output_invalid", `${capitalizePromptKind(promptKind)} question candidate output is invalid`);
+  }
+
+  return {
+    candidate: removeUndefinedModelJsonFields({
+      conceptLabel: parsed.data.candidate.conceptLabel,
+      promptText: parsed.data.candidate.promptText,
+      expectedRecall: parsed.data.candidate.expectedRecall,
+      answerKey: parsed.data.candidate.answerKey,
+      promptFormatPolicy: parsed.data.candidate.promptFormatPolicy,
+      sourceAnchorIds: parsed.data.candidate.sourceAnchorIds,
+      sourceChunkIds: parsed.data.candidate.sourceChunkIds,
+      sourceQuotes: parsed.data.candidate.sourceQuotes
+    }) as ModelGatewayAuthoringCandidate
+  };
+}
+
+function createAuthoringCandidateSchema(allowedSourceAnchorIds: readonly string[] = []) {
   const sourceAnchorId = createSourceAnchorIdSchema(allowedSourceAnchorIds);
   const sourceAnchorIds = z.array(sourceAnchorId).min(1);
   const promptFormat = z.enum(["recall", "cloze", "choice"]);
 
   return z
     .object({
-      candidates: z
+      conceptLabel: z
+        .string()
+        .trim()
+        .min(1)
+        .describe("Short topic label for grouping; do not repeat the answer and do not use it as the learner-facing prompt."),
+      promptText: z
+        .string()
+        .trim()
+        .min(1)
+        .describe("The actual learner-facing question or task. It must ask for retrieval without disclosing the expected answer."),
+      expectedRecall: z.string().trim().min(1),
+      answerKey: z
+        .object({
+          expected: z.string().trim().min(1),
+          acceptedVariants: z.array(z.string().trim().min(1)).optional(),
+          rubric: z.array(z.string().trim().min(1)).optional(),
+          commonExclusions: z.array(z.string().trim().min(1)).optional(),
+          sourceAnchorIds: sourceAnchorIds.optional(),
+          sourceQuotes: z
+            .array(
+              z
+                .object({
+                  sourceId: sourceAnchorId,
+                  sourceChunkId: z.string().trim().min(1).optional(),
+                  quote: z.string().trim().min(1),
+                  startOffset: z.number().int().min(0).optional(),
+                  endOffset: z.number().int().min(1).optional()
+                })
+                .strict()
+            )
+            .optional()
+        })
+        .strict(),
+      promptFormatPolicy: z
+        .object({
+          primary: promptFormat,
+          alternates: z.array(promptFormat),
+          recall: z
+            .object({
+              promptText: z.string().trim().min(1)
+            })
+            .strict()
+            .optional(),
+          cloze: z
+            .object({
+              text: z.string().trim().min(1),
+              spans: z.array(
+                z
+                  .object({
+                    id: z.string().trim().min(1),
+                    start: z.number().int().min(0),
+                    end: z.number().int().min(1),
+                    answer: z.string().trim().min(1)
+                  })
+                  .strict()
+              )
+            })
+            .strict()
+            .optional(),
+          choice: z
+            .object({
+              options: z
+                .array(
+                  z
+                    .object({
+                      id: z.string().trim().min(1),
+                      text: z.string().trim().min(1),
+                      isCorrect: z.boolean(),
+                      rationale: z.string().trim().min(1).optional()
+                    })
+                    .strict()
+                )
+                .min(2)
+            })
+            .strict()
+            .optional()
+        })
+        .strict(),
+      sourceAnchorIds,
+      sourceChunkIds: z.array(z.string().trim().min(1)).optional(),
+      sourceQuotes: z
         .array(
           z
             .object({
-              conceptLabel: z.string().trim().min(1),
-              expectedRecall: z.string().trim().min(1),
-              answerKey: z
-                .object({
-                  expected: z.string().trim().min(1),
-                  acceptedVariants: z.array(z.string().trim().min(1)).optional(),
-                  rubric: z.array(z.string().trim().min(1)).optional(),
-                  commonExclusions: z.array(z.string().trim().min(1)).optional(),
-                  sourceAnchorIds: sourceAnchorIds.optional()
-                })
-                .strict(),
-              promptFormatPolicy: z
-                .object({
-                  primary: promptFormat,
-                  alternates: z.array(promptFormat),
-                  cloze: z
-                    .object({
-                      text: z.string().trim().min(1),
-                      spans: z.array(
-                        z
-                          .object({
-                            id: z.string().trim().min(1),
-                            start: z.number().int().min(0),
-                            end: z.number().int().min(1),
-                            answer: z.string().trim().min(1)
-                          })
-                          .strict()
-                      )
-                    })
-                    .strict()
-                    .optional(),
-                  choice: z
-                    .object({
-                      options: z
-                        .array(
-                          z
-                            .object({
-                              id: z.string().trim().min(1),
-                              text: z.string().trim().min(1),
-                              isCorrect: z.boolean(),
-                              rationale: z.string().trim().min(1).optional()
-                            })
-                            .strict()
-                        )
-                        .min(2)
-                    })
-                    .strict()
-                    .optional()
-                })
-                .strict(),
-              sourceAnchorIds
+              sourceId: sourceAnchorId,
+              sourceChunkId: z.string().trim().min(1).optional(),
+              quote: z.string().trim().min(1),
+              startOffset: z.number().int().min(0).optional(),
+              endOffset: z.number().int().min(1).optional()
             })
             .strict()
         )
+        .optional()
+    })
+    .strict();
+}
+
+function createQuestionCandidateResponseSchema(
+  promptKind: ModelGatewayQuestionCandidateInput["promptKind"],
+  allowedSourceAnchorIds: readonly string[] = []
+) {
+  return z
+    .object({
+      candidate: createAuthoringCandidateSchema(allowedSourceAnchorIds).superRefine((candidate, context) => {
+        if (candidate.promptFormatPolicy.primary !== promptKind) {
+          context.addIssue({
+            code: "custom",
+            path: ["promptFormatPolicy", "primary"],
+            message: `Question candidate primary prompt format must be ${promptKind}`
+          });
+        }
+
+        if (promptKind === "recall" && !candidate.promptFormatPolicy.recall) {
+          context.addIssue({
+            code: "custom",
+            path: ["promptFormatPolicy", "recall"],
+            message: "Recall question candidate requires recall promptText"
+          });
+        }
+
+        if (promptKind === "cloze" && !candidate.promptFormatPolicy.cloze) {
+          context.addIssue({
+            code: "custom",
+            path: ["promptFormatPolicy", "cloze"],
+            message: "Cloze question candidate requires cloze text and spans"
+          });
+        }
+
+        if (promptKind === "choice" && !candidate.promptFormatPolicy.choice) {
+          context.addIssue({
+            code: "custom",
+            path: ["promptFormatPolicy", "choice"],
+            message: "Choice question candidate requires options"
+          });
+        }
+      })
+    })
+    .strict();
+}
+
+function createAuthoringCandidatesResponseSchema(allowedSourceAnchorIds: readonly string[] = []) {
+  return z
+    .object({
+      candidates: z
+        .array(createAuthoringCandidateSchema(allowedSourceAnchorIds))
         .min(1)
     })
     .strict();
@@ -657,6 +863,25 @@ function createSourceAnchorIdSchema(allowedSourceAnchorIds: readonly string[]) {
 
 function uniquePromptFormats(values: readonly ModelGatewayJsonValue[]): readonly string[] {
   return [...new Set(values.filter((value): value is string => ["recall", "cloze", "choice"].includes(String(value))))];
+}
+
+function capitalizePromptKind(promptKind: ModelGatewayQuestionCandidateInput["promptKind"]): string {
+  return `${promptKind.slice(0, 1).toUpperCase()}${promptKind.slice(1)}`;
+}
+
+function questionCandidateSystemPrompt(promptKind: ModelGatewayQuestionCandidateInput["promptKind"]): string {
+  const shared =
+    "Return only a QuestionCandidate JSON object matching the provided JSON Schema. Generate exactly one source-grounded draft Retrieval Facet candidate for the requested promptKind. Use only the provided sourceChunk/sourceQuote and allowedSourceAnchorIds. Include conceptLabel, promptText, expectedRecall, answerKey, promptFormatPolicy, sourceAnchorIds, sourceChunkIds, and exact sourceQuotes. Use alternates: []. If the source cannot support the requested promptKind, return the best minimal candidate shape and let validation reject it.";
+
+  if (promptKind === "cloze") {
+    return `${shared} For Cloze, promptFormatPolicy.primary must be cloze, cloze.text must contain the exact hidden answer, and every span must use exact character offsets.`;
+  }
+
+  if (promptKind === "choice") {
+    return `${shared} For Choice, promptFormatPolicy.primary must be choice, include one correct option, and every incorrect option must include a rationale explaining why it is plausible but wrong.`;
+  }
+
+  return `${shared} For Recall, promptFormatPolicy.primary must be recall and promptFormatPolicy.recall.promptText must ask a learner-facing retrieval question without disclosing the answer.`;
 }
 
 function parseJsonObject(text: string, label: string): ModelGatewayJsonObject {
@@ -696,6 +921,10 @@ function readOptionalJsonObject(value: unknown): ModelGatewayJsonObject | undefi
   return value && typeof value === "object" && !Array.isArray(value)
     ? (value as ModelGatewayJsonObject)
     : undefined;
+}
+
+function removeUndefinedModelJsonFields(value: Record<string, unknown>): ModelGatewayJsonObject {
+  return Object.fromEntries(Object.entries(value).filter(([, nested]) => nested !== undefined)) as ModelGatewayJsonObject;
 }
 
 function assertModelRequest(request: ModelGatewayRequest) {
@@ -742,7 +971,10 @@ type AiSdkLanguageModel = Parameters<typeof generateText>[0]["model"];
 async function generateAiSdkTextWithStructuredFallback(
   model: AiSdkLanguageModel,
   request: ModelGatewayRequest,
-  options: Pick<AiSdkOpenAiCompatibleModelGatewayOptions, "temperature" | "timeoutMs">
+  options: Pick<
+    AiSdkOpenAiCompatibleModelGatewayOptions,
+    "providerName" | "temperature" | "timeoutMs" | "strictJsonSchema"
+  >
 ) {
   const baseRequest = {
     model,
@@ -750,7 +982,16 @@ async function generateAiSdkTextWithStructuredFallback(
     temperature: options.temperature ?? 0,
     maxOutputTokens: request.maxOutputTokens,
     maxRetries: 0,
-    timeout: resolveRequestTimeout(request.timeoutMs, options.timeoutMs)
+    timeout: resolveRequestTimeout(request.timeoutMs, options.timeoutMs),
+    ...(request.responseFormat === "json" && options.strictJsonSchema !== undefined
+      ? {
+          providerOptions: {
+            [options.providerName]: {
+              strictJsonSchema: options.strictJsonSchema
+            }
+          }
+        }
+      : {})
   };
 
   try {
@@ -1115,6 +1356,15 @@ function parseTemperature(value: string | undefined): number | undefined {
 
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : undefined;
+}
+
+function parseBoolean(value: string | undefined): boolean | undefined {
+  if (!value) return undefined;
+
+  const normalized = value.trim().toLocaleLowerCase();
+  if (["1", "true", "yes", "on"].includes(normalized)) return true;
+  if (["0", "false", "no", "off"].includes(normalized)) return false;
+  return undefined;
 }
 
 function parseTimeoutMs(value: string | undefined): number | undefined {
