@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { CSSProperties } from "react";
+import type { ResolvedAppearanceMode } from "@synapse/ui-system";
 import { EmptyState, LoadingState, RecoveryNotice } from "../components/UxState";
 import { dataClient } from "../data/client";
 import { classifyRecovery, errorMessage, type RecoveryKind } from "../data/recovery";
@@ -9,7 +10,6 @@ import {
   buildVerdictLine,
   classifyCell,
   computeOverallMastery,
-  fmtPct,
   getRankGlyphSpec,
   severityTier,
   severityTierLabel,
@@ -54,13 +54,33 @@ const HERO_BRACKET: readonly ("corner" | "arm" | 0)[] = [
   "arm", 0, 0, 0,
 ];
 
+function replayMatrixEnter(setReady: (ready: boolean) => void): void {
+  setReady(false);
+  requestAnimationFrame(() => {
+    requestAnimationFrame(() => setReady(true));
+  });
+}
+
 // 10×10 hero mastery matrix; `pct` is 0–100.
-function HeroMatrix({ pct }: { readonly pct: number }) {
+function HeroMatrix({
+  pct,
+  appearanceMode,
+}: {
+  readonly pct: number;
+  readonly appearanceMode: ResolvedAppearanceMode;
+}) {
   const filled = Math.min(100, Math.max(0, Math.round(pct)));
+  const [ready, setReady] = useState(false);
+  const replay = useCallback(() => replayMatrixEnter(setReady), []);
+
+  useEffect(() => {
+    replay();
+  }, [pct, appearanceMode, replay]);
+
   return (
     <div className="metrics-hero__field">
       <div
-        className="metrics-hero__matrix"
+        className={`metrics-hero__matrix${ready ? " is-ready" : ""}`}
         role="progressbar"
         aria-valuenow={filled}
         aria-valuemin={0}
@@ -171,9 +191,11 @@ const RATING_KEY: ReadonlyArray<{ readonly tier: RatingTier; readonly label: str
 
 export function InsightsScreen({
   studyContextId,
+  appearanceMode,
   onReviewNow,
 }: {
   readonly studyContextId: string;
+  readonly appearanceMode: ResolvedAppearanceMode;
   readonly onReviewNow?: () => void;
 }) {
   const [insights, setInsights] = useState<InsightsView | null>(null);
@@ -323,7 +345,7 @@ export function InsightsScreen({
                 </div>
               </div>
               <div className="metrics-hero__viz">
-                <HeroMatrix pct={overallMastery} />
+                <HeroMatrix pct={overallMastery} appearanceMode={appearanceMode} />
               </div>
               <div className="metrics-hero__footer">
                 <p className="metrics-hero__hint num">

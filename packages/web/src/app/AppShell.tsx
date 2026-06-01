@@ -470,7 +470,16 @@ export function AppShell(props: AppShellProps) {
           onExit={() => setScreen("home")}
         />
       )}
-      {dashboard && activeContext && screen === "insights" && <InsightsScreen studyContextId={activeContext.id} />}
+      {dashboard && activeContext && screen === "insights" && (
+        <InsightsScreen
+          studyContextId={activeContext.id}
+          appearanceMode={props.resolvedMode}
+          onReviewNow={() => {
+            setReviewContextId(activeContext.id);
+            setScreen("review");
+          }}
+        />
+      )}
       {dashboard && activeContext && screen === "chat" && (
         <ChatScreen
           studyContextId={activeContext.id}

@@ -1,9 +1,9 @@
 # Home mock — WRITER handoff (session launcher pass)
 
 **Artifact:** `samples/home-mock.html`  
-**Version:** `0.3.0-hero-launcher`  
+**Version:** `0.3.2-secondary-trim`  
 **Writer pass date:** 2026-06-01  
-**Prior:** `0.2.0-session-launcher` · `0.1.0-study-desk`  
+**Prior:** `0.3.1-secondary-everywhere` · `0.3.0-hero-launcher`  
 **Pipeline role:** WRITER → REVIEWER → VALIDATOR → ORCHESTRATOR
 
 **References:** Things 3 Today, Duolingo session start, Linear open layout, `samples/insights-mock.html`, `samples/decks-mock.html`.
@@ -22,6 +22,19 @@
 | No blur crossfade | **blur(3px) → 0** on hero text enter (state swap) |
 
 Session launcher IA unchanged; craft and presence restored.
+
+## Secondary paths (0.3.1)
+
+All three preview states share the same footer secondary band:
+
+| Action | Production route |
+|--------|------------------|
+| Add material | Authoring / source entry |
+| View progress in Insights → | Insights tab |
+
+**Due states:** Study now remains the lamp; secondary sits below Enter hint, separated by hairline.  
+**Caught up:** No Study now; secondary band is the primary action row.  
+**Decks browse:** `All decks →` in Due elsewhere only — no duplicate in hero foot.
 
 | v0.1 study desk | v0.2 session launcher |
 |-----------------|----------------------|

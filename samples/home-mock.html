@@ -1,6 +1,6 @@
 <!--
   Synapse Home mock — hero session launcher
-  Version: 0.3.0-hero-launcher
+  Version: 0.3.2-secondary-trim
   Date: 2026-06-01
 
   Session launcher IA (0.2) + strong hero banner, generous spacing rhythm,
@@ -328,6 +328,11 @@
         clamp(var(--s5), 3.5vw, var(--s6));
       display: grid;
       gap: var(--s4);
+    }
+
+    .hero__foot .btn-study ~ .hero__secondary {
+      padding-top: var(--s1);
+      border-top: 1px solid var(--syn-hairline);
     }
 
     .btn-study {
@@ -688,6 +693,13 @@
         <p class="hero__hint hero-enter" style="--enter-i: 6">
           Press <kbd>Enter</kbd> to start · or choose another deck below
         </p>
+        <div class="hero__secondary hero-enter" style="--enter-i: 7">
+          <button type="button" class="btn-secondary">
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M9 2H4a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V6L9 2z"/><path d="M9 2v4h4"/></svg>
+            Add material
+          </button>
+          <button type="button" class="btn-secondary btn-secondary--link">View progress in Insights →</button>
+        </div>
       </div>
     </article>
 
@@ -730,6 +742,13 @@
         <p class="hero__hint hero-enter" style="--enter-i: 6">
           Press <kbd>Enter</kbd> to start with Histoire suisse
         </p>
+        <div class="hero__secondary hero-enter" style="--enter-i: 7">
+          <button type="button" class="btn-secondary">
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M9 2H4a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V6L9 2z"/><path d="M9 2v4h4"/></svg>
+            Add material
+          </button>
+          <button type="button" class="btn-secondary btn-secondary--link">View progress in Insights →</button>
+        </div>
       </div>
     </article>
 
@@ -769,9 +788,6 @@
           </button>
           <button type="button" class="btn-secondary btn-secondary--link">View progress in Insights →</button>
         </div>
-        <p class="hero__hint hero-enter" style="--enter-i: 6">
-          Or browse cards in <button type="button" class="due-zone__link" style="font-size: inherit;">Decks</button>
-        </p>
       </div>
     </article>
 
@@ -816,7 +832,7 @@
   </main>
 
   <footer class="mock-footnote" aria-label="Mock controls">
-    <span>Home 0.3.0</span>
+    <span>Home 0.3.2</span>
     <span class="seg" role="group" aria-label="Preview state">
       <button type="button" data-state="single" aria-pressed="true">Single due</button>
       <button type="button" data-state="multi" aria-pressed="false">Multi due</button>
@@ -905,6 +921,7 @@
           document.querySelectorAll(".seg button[data-mode]").forEach(function (b) {
             b.setAttribute("aria-pressed", b === btn ? "true" : "false");
           });
+          playHeroEnter(document.querySelector(".hero:not([hidden])"));
         });
       });
 
