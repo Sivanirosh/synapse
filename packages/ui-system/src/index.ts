@@ -3,6 +3,8 @@ export const uiSystemPackage = {
   owns: "Learning experience primitives"
 } as const;
 
+export * from "./locale";
+
 export type AppearanceMode = "light" | "night" | "system";
 export type ResolvedAppearanceMode = "light" | "night";
 
@@ -51,36 +53,12 @@ export type AppearancePreferenceStorage = {
   readonly setItem: (key: string, value: string) => void;
 };
 
-export type InterfaceLocale = "en" | "fr";
-
-export type InterfaceLocalePreference = {
-  readonly interfaceLocale: InterfaceLocale;
-};
-
-export type TranslationKey =
-  | "emptyStudyContext"
-  | "localFirstWorkspace"
-  | "navHome"
-  | "navAuthoring"
-  | "navReview"
-  | "navInsights"
-  | "navChat"
-  | "navLibrary"
-  | "navDecks"
-  | "settings"
-  | "studyNow"
-  | "dueNow"
-  | "appearance"
-  | "interfaceLanguage";
-
 const APPEARANCE_STORAGE_KEY = "synapse.appearance";
-const INTERFACE_LOCALE_STORAGE_KEY = "synapse.interfaceLocale";
 
-// Palette (DESIGN.md, 2026 refresh): one disciplined indigo lamp, hairline depth,
-// high contrast, near-neutral surfaces. Light reads like Notion / Stripe —
-// clean, calm, professional for non-technical users. Night reads like
-// Vercel / Linear — cool near-black graphite, crisp, technical. The accent is
-// reserved for the primary action, the current selection, and focus only.
+// Appearance palette (2026 refresh): paired OKLCH light/night surfaces share
+// the same graphite hue so mode changes read as a lighting shift, not an
+// inversion. The accent is reserved for the primary action, current selection,
+// and focus only.
 const FONT_STACK =
   "Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif";
 
@@ -88,21 +66,21 @@ const tokenSets: Record<ResolvedAppearanceMode, AppearanceTokens> = {
   light: {
     mode: "light",
     color: {
-      surfaceCanvas: "#f7f7f8",
-      surfacePanel: "#ffffff",
-      surfaceRaised: "#ffffff",
-      surfaceSunken: "#eeeef1",
-      textPrimary: "#1a1b1f",
-      textMuted: "#5b5d67",
-      textFaint: "#8a8c97",
-      accent: "#5b5bd6",
-      accentPress: "#4b49c4",
-      accentSoft: "rgba(91, 91, 214, 0.10)",
-      onAccent: "#ffffff",
-      borderSubtle: "#e7e7ec",
-      borderStrong: "#d6d7de",
-      danger: "#d92d20",
-      focus: "#5b5bd6"
+      surfaceCanvas: "oklch(0.972 0.0025 264)",
+      surfacePanel: "oklch(0.995 0.0012 264)",
+      surfaceRaised: "oklch(0.999 0.0008 264)",
+      surfaceSunken: "oklch(0.955 0.0035 264)",
+      textPrimary: "oklch(0.215 0.012 264)",
+      textMuted: "oklch(0.505 0.012 264)",
+      textFaint: "oklch(0.635 0.010 264)",
+      accent: "oklch(0.235 0.013 264)",
+      accentPress: "oklch(0.165 0.011 264)",
+      accentSoft: "oklch(0.55 0.165 264 / 0.10)",
+      onAccent: "oklch(0.985 0.0015 264)",
+      borderSubtle: "oklch(0.916 0.004 264)",
+      borderStrong: "oklch(0.868 0.006 264)",
+      danger: "oklch(0.575 0.205 27)",
+      focus: "oklch(0.55 0.165 264)"
     },
     spacing: { page: "32px", stack: "16px" },
     radius: { control: "10px", panel: "14px" },
@@ -111,21 +89,21 @@ const tokenSets: Record<ResolvedAppearanceMode, AppearanceTokens> = {
   night: {
     mode: "night",
     color: {
-      surfaceCanvas: "#0b0b0e",
-      surfacePanel: "#131318",
-      surfaceRaised: "#1a1a20",
-      surfaceSunken: "#08080a",
-      textPrimary: "#f4f4f7",
-      textMuted: "#9e9fab",
-      textFaint: "#6b6c78",
-      accent: "#6e66e0",
-      accentPress: "#5d55d4",
-      accentSoft: "rgba(124, 119, 232, 0.18)",
-      onAccent: "#ffffff",
-      borderSubtle: "#23232a",
-      borderStrong: "#313139",
-      danger: "#f26b5e",
-      focus: "#7c77e8"
+      surfaceCanvas: "oklch(0.155 0.008 264)",
+      surfacePanel: "oklch(0.205 0.009 264)",
+      surfaceRaised: "oklch(0.235 0.010 264)",
+      surfaceSunken: "oklch(0.165 0.008 264)",
+      textPrimary: "oklch(0.955 0.004 264)",
+      textMuted: "oklch(0.715 0.012 264)",
+      textFaint: "oklch(0.565 0.012 264)",
+      accent: "oklch(0.965 0.003 264)",
+      accentPress: "oklch(0.88 0.005 264)",
+      accentSoft: "oklch(0.55 0.165 264 / 0.16)",
+      onAccent: "oklch(0.185 0.009 264)",
+      borderSubtle: "oklch(0.305 0.010 264)",
+      borderStrong: "oklch(0.385 0.012 264)",
+      danger: "oklch(0.685 0.18 27)",
+      focus: "oklch(0.55 0.165 264)"
     },
     spacing: { page: "32px", stack: "16px" },
     radius: { control: "10px", panel: "14px" },
@@ -169,81 +147,8 @@ export function createAppearancePreferenceStore(storage: AppearancePreferenceSto
   };
 }
 
-export function createInterfaceLocalePreferenceStore(storage: AppearancePreferenceStorage) {
-  return {
-    get(): InterfaceLocalePreference {
-      const raw = storage.getItem(INTERFACE_LOCALE_STORAGE_KEY);
-
-      if (raw === "en" || raw === "fr") {
-        return { interfaceLocale: raw };
-      }
-
-      return { interfaceLocale: "en" };
-    },
-    set(preference: InterfaceLocalePreference) {
-      assertInterfaceLocale(preference.interfaceLocale);
-      storage.setItem(INTERFACE_LOCALE_STORAGE_KEY, preference.interfaceLocale);
-    }
-  };
-}
-
-export function formatInterfaceDate(value: string | Date, interfaceLocale: InterfaceLocale): string {
-  assertInterfaceLocale(interfaceLocale);
-
-  return new Intl.DateTimeFormat(interfaceLocale, {
-    dateStyle: "medium",
-    timeZone: "UTC"
-  }).format(new Date(value));
-}
-
-export function translate(key: TranslationKey, interfaceLocale: InterfaceLocale): string {
-  assertInterfaceLocale(interfaceLocale);
-  return translations[interfaceLocale][key];
-}
-
 function assertAppearanceMode(mode: string): asserts mode is AppearanceMode {
   if (mode !== "light" && mode !== "night" && mode !== "system") {
     throw new Error("Unsupported Appearance mode");
   }
 }
-
-function assertInterfaceLocale(locale: string): asserts locale is InterfaceLocale {
-  if (locale !== "en" && locale !== "fr") {
-    throw new Error("Unsupported Interface locale");
-  }
-}
-
-const translations: Record<InterfaceLocale, Record<TranslationKey, string>> = {
-  en: {
-    emptyStudyContext: "No Study Context selected.",
-    localFirstWorkspace: "Local-first learning workspace",
-    navHome: "Home",
-    navAuthoring: "Authoring",
-    navReview: "Review",
-    navInsights: "Insights",
-    navChat: "Chat",
-    navLibrary: "Library",
-    navDecks: "Decks",
-    settings: "Settings",
-    studyNow: "Study now",
-    dueNow: "due now",
-    appearance: "Appearance",
-    interfaceLanguage: "Interface language"
-  },
-  fr: {
-    emptyStudyContext: "Aucun contexte d'etude selectionne.",
-    localFirstWorkspace: "Espace d'apprentissage local",
-    navHome: "Accueil",
-    navAuthoring: "Creation",
-    navReview: "Reviser",
-    navInsights: "Analyses",
-    navChat: "Discuter",
-    navLibrary: "Bibliotheque",
-    navDecks: "Decks",
-    settings: "Parametres",
-    studyNow: "Etudier",
-    dueNow: "a reviser",
-    appearance: "Apparence",
-    interfaceLanguage: "Langue de l'interface"
-  }
-};

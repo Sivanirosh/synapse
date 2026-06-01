@@ -1,86 +1,77 @@
-import { useEffect, useState, type ReactNode } from "react";
-import { translate, type InterfaceLocale } from "@synapse/ui-system";
+import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
+import type { InterfaceLocale, ResolvedAppearanceMode } from "@synapse/ui-system";
 import { toast } from "sonner";
-import { Icon } from "../components/Icon";
+import { useInterfaceText } from "../app/locale";
 import type { Dashboard, StudyContextSummary } from "../data/model";
+import { duePressurePct } from "./decksUtils";
 import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle
-} from "@/components/ui/alert-dialog";
-import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogClose,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle
-} from "@/components/ui/dialog";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger
-} from "@/components/ui/dropdown-menu";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+  deriveHomeView,
+  shouldStartOnEnter,
+} from "./homeUtils";
+import { pickCurve, rasterizeCurve } from "./heroCurves";
 
-// The study desk leads with one thing: the queue to pick up next. The lead
-// block is the only raised surface and the only ochre lamp (Study now). Other
-// queues and the evidence trail sit open on the canvas. Metrics live in
-// Insights, not here. (DESIGN.md: Public Reading Room, One Lamp Rule.)
+// Home is the Session Launcher (DESIGN.md: One Lamp Rule). It leads with a
+// single verdict — how many cards are ready and roughly how long — one ochre
+// Study-now lamp, and a rasterized curve glyph. Other due decks sit in a quiet
+// review bar; metrics live in Insights, deck management in Decks.
 //
-// Deck management (create / rename / archive) uses shadcn Dialog + AlertDialog +
-// DropdownMenu so the flows are focus-trapped, keyboard-navigable, and themed.
+// Layout/copy/animation are a 1:1 port of samples/home-mock.html (0.7.0). All
+// state derives from the existing Dashboard via the pure homeUtils module.
 export function HomeScreen({
   dashboard,
   locale,
+  appearanceMode,
   onStartReview,
-  onOpenDeck,
   onCreateDeck,
-  onRenameDeck,
-  onArchiveDeck,
-  onAddMaterial
+  onAddMaterial,
+  onOpenInsights,
+  onOpenDecks
 }: {
   readonly dashboard: Dashboard;
   readonly locale: InterfaceLocale;
+  readonly appearanceMode: ResolvedAppearanceMode;
   readonly onStartReview: (contextId: string) => void;
-  readonly onOpenDeck: (contextId: string) => void;
   readonly onCreateDeck: (input: { readonly name: string; readonly studyLanguage?: string }) => Promise<StudyContextSummary>;
-  readonly onRenameDeck: (contextId: string, name: string) => Promise<StudyContextSummary>;
-  readonly onArchiveDeck: (contextId: string) => Promise<StudyContextSummary>;
   readonly onAddMaterial: (contextId?: string) => void;
+  readonly onOpenInsights: () => void;
+  readonly onOpenDecks: () => void;
 }) {
-  const primary = dashboard.contexts.find((context) => context.id === dashboard.primaryContextId);
-  const leadQueue = primary && primary.due > 0 ? primary : dashboard.contexts.find((context) => context.due > 0);
-  const queues = leadQueue ? dashboard.contexts.filter((context) => context.id !== leadQueue.id) : dashboard.contexts;
-  const [deckName, setDeckName] = useState("");
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [createOpen, setCreateOpen] = useState(false);
-  const [renamingDeckId, setRenamingDeckId] = useState<string | null>(null);
-  const [renameName, setRenameName] = useState("");
-  const [archivingDeck, setArchivingDeck] = useState<StudyContextSummary | null>(null);
-  const renamingDeck = renamingDeckId ? dashboard.contexts.find((context) => context.id === renamingDeckId) : undefined;
+  const text = useInterfaceText();
+  const view = useMemo(() => deriveHomeView(dashboard), [dashboard]);
+  const greeting = useMemo(() => greetingForLocale(text), [text]);
+  const { state, leadQueue, dueDecks, reviewDecks } = view;
+  const addMaterialTarget = leadQueue?.id ?? dueDecks[0]?.id ?? dashboard.contexts[0]?.id;
+  const reviewDeckLabel = state === "single" ? text.message("home.studyDesk") : text.message("home.dueElsewhere");
 
-  // Power-user accelerator: Enter starts the lead queue. Skip it whenever a
-  // control or field owns focus (the element handles Enter itself, so we would
-  // double-fire) and whenever a modifier is held.
+  // Replay the staggered hero entrance on mount and whenever appearance flips
+  // (parity with Insights SYN-049): toggle is-ready off, then on after a frame.
+  const [ready, setReady] = useState(false);
+  const replay = useCallback(() => {
+    setReady(false);
+    requestAnimationFrame(() => requestAnimationFrame(() => setReady(true)));
+  }, []);
+  useEffect(() => {
+    replay();
+  }, [appearanceMode, state, replay]);
+
+  // Power-user accelerator: bare Enter starts the lead queue. The guard skips it
+  // when a field/control owns focus or a modifier is held (homeUtils).
   useEffect(() => {
     if (!leadQueue) return;
     const contextId = leadQueue.id;
     function onKeyDown(event: KeyboardEvent) {
-      if (event.key !== "Enter" || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
       const active = document.activeElement as HTMLElement | null;
-      const tag = active?.tagName;
-      if (active && (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || tag === "BUTTON" || tag === "A" || active.isContentEditable)) {
+      if (
+        !shouldStartOnEnter({
+          key: event.key,
+          metaKey: event.metaKey,
+          ctrlKey: event.ctrlKey,
+          altKey: event.altKey,
+          shiftKey: event.shiftKey,
+          activeTag: active?.tagName ?? null,
+          isContentEditable: active?.isContentEditable ?? false
+        })
+      ) {
         return;
       }
       event.preventDefault();
@@ -90,359 +81,253 @@ export function HomeScreen({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [leadQueue, onStartReview]);
 
-  async function createDeck() {
-    setPending(true);
-    setError(null);
-    try {
-      const name = deckName;
-      await onCreateDeck({ name, studyLanguage: "en" });
-      setDeckName("");
-      setCreateOpen(false);
-      toast.success(`Deck "${name}" created`);
-    } catch (caught) {
-      const message = caught instanceof Error ? caught.message : "Deck could not be created";
-      setError(message);
-      toast.error(message);
-    } finally {
-      setPending(false);
-    }
-  }
-
-  async function saveRename() {
-    if (!renamingDeckId) return;
-    setPending(true);
-    setError(null);
-    try {
-      await onRenameDeck(renamingDeckId, renameName);
-      setRenamingDeckId(null);
-      setRenameName("");
-      toast.success("Deck renamed");
-    } catch (caught) {
-      const message = caught instanceof Error ? caught.message : "Deck could not be renamed";
-      setError(message);
-      toast.error(message);
-    } finally {
-      setPending(false);
-    }
-  }
-
-  async function confirmArchive() {
-    if (!archivingDeck) return;
-    const context = archivingDeck;
-    setPending(true);
-    setError(null);
-    try {
-      await onArchiveDeck(context.id);
-      toast.success(`Deck "${context.name}" archived`);
-    } catch (caught) {
-      const message = caught instanceof Error ? caught.message : "Deck could not be archived";
-      setError(message);
-      toast.error(message);
-    } finally {
-      setArchivingDeck(null);
-      setPending(false);
-    }
-  }
-
   return (
-    <div className="desk">
-      <section className="desk-lead" aria-labelledby="desk-lead-title">
-        {leadQueue ? (
-          <>
-            <p className="t-label desk-lead__eyebrow">Pick up where you left off</p>
-            <h2 id="desk-lead-title" className="t-headline desk-lead__title">{leadQueue.name}</h2>
-            <p className="muted desk-lead__sub">
-              <span className="num">{leadQueue.due}</span> {leadQueue.due === 1 ? "card" : "cards"} due
-            </p>
-            <div className="desk-lead__action">
-              <button type="button" className="btn btn--accent desk-study" onClick={() => onStartReview(leadQueue.id)}>
-                <Icon name="review" size={18} />
-                {translate("studyNow", locale)}
-              </button>
-              <span className="desk-enter-hint faint" aria-hidden="true">
-                or press <kbd>Enter</kbd>
-              </span>
+    <div className={`home${ready ? " is-ready" : ""}`}>
+      <article className="hero" aria-labelledby="home-verdict">
+        <div className="hero__body">
+          <div className="hero__grid">
+            <div className="hero__copy">
+              <TickMark active={leadQueue !== null} />
+              <p className="hero__greeting hero-enter" style={enterStyle(1)}>{greeting}</p>
+              {state === "single" || state === "multi" ? (
+                <>
+                  <h1 className="hero__verdict num hero-enter" id="home-verdict" style={enterStyle(2)}>
+                    {text.message("home.cardsReady", { count: view.totalDue })}
+                    <span className="hero__verdict-sep" aria-hidden="true">·</span>~{view.sessionMinutes} min
+                  </h1>
+                  <p className="hero__subtitle hero-enter" style={enterStyle(3)}>
+                    {state === "multi" && <>{text.message("home.deckCount", { count: dueDecks.length })} · </>}
+                    {state === "multi" ? `${text.message("home.startingWithInline")} ` : `${text.message("home.startingWith")} `}
+                    <strong>{leadQueue?.name}</strong>
+                  </p>
+                  <div className="hero__meta-row hero-enter" style={enterStyle(4)}>
+                    <SessionStrip pct={leadQueue ? duePressurePct(leadQueue.due, leadQueue.cardCount) : 0} />
+                    <p className="hero__meta-whisper num">
+                      {state === "multi"
+                        ? `${dueDecks.map((d) => d.due).join(" + ")} ${text.message("decks.due").toLowerCase()} · ${text.message("home.primaryDeckFirst")}`
+                        : text.message("home.secondsPerCard")}
+                    </p>
+                  </div>
+                </>
+              ) : state === "caught" ? (
+                <>
+                  <h1 className="hero__verdict hero-enter" id="home-verdict" style={enterStyle(2)}>{text.message("home.upToDate")}</h1>
+                  <p className="hero__subtitle hero-enter" style={enterStyle(3)}>
+                    {text.message("home.upToDateBody")}
+                  </p>
+                  <p className="hero__meta-whisper hero-enter" style={enterStyle(4)}>
+                    {text.message("home.firstDeckBody")}
+                  </p>
+                </>
+              ) : (
+                <>
+                  <h1 className="hero__verdict hero-enter" id="home-verdict" style={enterStyle(2)}>{text.message("home.startFirstDeck")}</h1>
+                  <p className="hero__subtitle hero-enter" style={enterStyle(3)}>
+                    {text.message("home.firstDeckBody")}
+                  </p>
+                </>
+              )}
             </div>
-          </>
-        ) : dashboard.contexts.length > 0 ? (
-          <>
-            <p className="t-label desk-lead__eyebrow">Study desk</p>
-            <h2 id="desk-lead-title" className="t-headline desk-lead__title">You're caught up</h2>
-            <p className="muted desk-lead__sub measure">
-              Nothing is due right now. Add new material to keep building, or come back when the next review opens.
-            </p>
-            <div className="desk-lead__action">
-              <button type="button" className="btn btn--accent desk-study" onClick={() => onAddMaterial(primary?.id ?? dashboard.contexts[0]?.id)}>
-                <Icon name="source" size={18} />
-                Add material
-              </button>
+            <div className="hero__viz hero-enter" style={enterStyle(2)} aria-hidden="true">
+              <HeroMark ready={ready} />
             </div>
-          </>
-        ) : (
-          <>
-            <p className="t-label desk-lead__eyebrow">Welcome</p>
-            <h2 id="desk-lead-title" className="t-headline desk-lead__title">Start your first Deck</h2>
-            <p className="muted desk-lead__sub measure">
-              Create a Deck, then add source material when you are ready to build review cards.
-            </p>
-            <form
-              className="deck-create"
-              onSubmit={(event) => {
-                event.preventDefault();
-                void createDeck();
-              }}
-            >
-              <label htmlFor="deck-name">Deck name</label>
-              <div className="deck-create__row">
-                <input
-                  id="deck-name"
-                  value={deckName}
-                  onChange={(event) => setDeckName(event.target.value)}
-                  placeholder="Bayes revision"
-                />
-                <button type="submit" className="btn btn--accent" disabled={pending}>
-                  <Icon name="source" size={18} />
-                  Create Deck
-                </button>
-              </div>
-            </form>
-          </>
-        )}
-        {error && !createOpen && renamingDeckId === null && <p className="authoring-error" role="alert">{error}</p>}
-      </section>
-
-      {queues.length > 0 && (
-        <section className="desk-queues" aria-labelledby="desk-queues-title">
-          <div className="desk-queues__head">
-            <p className="t-label" id="desk-queues-title">{leadQueue ? "Other Decks" : "Your Decks"}</p>
-            <button
-              type="button"
-              className="btn btn--sm"
-              onClick={() => {
-                setDeckName("");
-                setError(null);
-                setCreateOpen(true);
-              }}
-            >
-              <Icon name="source" size={16} />
-              New Deck
-            </button>
           </div>
-          <ul className="desk-queue-list">
-            {queues.map((context) => (
-              <QueueRow
-                key={context.id}
-                context={context}
-                onStartReview={onStartReview}
-                onOpenDeck={onOpenDeck}
-                onStartRename={(deck) => {
-                  setRenamingDeckId(deck.id);
-                  setRenameName(deck.name);
-                  setError(null);
-                }}
-                onArchive={(deck) => setArchivingDeck(deck)}
-              />
-            ))}
-          </ul>
-        </section>
-      )}
+        </div>
+        <hr className="hero__divider" />
+        <div className="hero__foot">
+          {(state === "single" || state === "multi") && leadQueue && (
+            <>
+              <button type="button" className="btn-study hero-enter" style={enterStyle(5)} onClick={() => onStartReview(leadQueue.id)}>
+                <PlayIcon />
+                {text.message("common.studyNow")}
+              </button>
+              <p className="hero__hint hero-enter" style={enterStyle(6)}>
+                {state === "multi"
+                  ? text.message("home.pressEnterStartWith", { name: leadQueue.name })
+                  : text.message("home.pressEnterStart")}
+              </p>
+            </>
+          )}
+          {state === "first-run" ? (
+            <FirstRunCreate onCreateDeck={onCreateDeck} />
+          ) : (
+            <div className="hero__secondary hero-enter" style={enterStyle(state === "caught" ? 5 : 7)}>
+              <button type="button" className="btn-secondary" onClick={() => onAddMaterial(addMaterialTarget)}>
+                <FileIcon />
+                {text.message("common.addMaterial")}
+              </button>
+              <button type="button" className="btn-secondary btn-secondary--link" onClick={onOpenInsights}>
+                {text.message("home.viewInsights")} →
+              </button>
+            </div>
+          )}
+        </div>
+      </article>
 
-      {dashboard.recent.length > 0 && (
-        <section className="desk-recent" aria-labelledby="desk-recent-title">
-          <p className="t-label" id="desk-recent-title">Recent learning activity</p>
-          <ul className="desk-recent-list">
-            {dashboard.recent.map((line) => (
-              <li key={line}>
-                <span className="desk-dot" aria-hidden="true" />
-                <p>{formatRecentActivity(line)}</p>
+      {reviewDecks.length > 0 && (
+        <section className="due-zone" aria-labelledby="due-label">
+          <div className="due-zone__head">
+            <h2 className="due-zone__label" id="due-label">{reviewDeckLabel}</h2>
+            <button type="button" className="due-zone__link" onClick={onOpenDecks}>{text.message("home.allDecks")} →</button>
+          </div>
+          <ol className="due-list">
+            {reviewDecks.map((deck) => (
+              <li key={deck.id}>
+                <div className="due-row">
+                  <div className="due-row__main">
+                    <span className="due-mark" aria-hidden="true" />
+                    <p className="due-row__name">{deck.name}</p>
+                  </div>
+                  <span className="due-row__count num">{text.message("home.cardDue", { count: deck.due })}</span>
+                  <button type="button" className="btn-row" onClick={() => onStartReview(deck.id)}>{text.message("decks.study")}</button>
+                </div>
               </li>
             ))}
-          </ul>
+          </ol>
         </section>
       )}
-
-      <Dialog
-        open={createOpen}
-        onOpenChange={(open) => {
-          setCreateOpen(open);
-          if (!open) {
-            setDeckName("");
-            setError(null);
-          }
-        }}
-      >
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>New Deck</DialogTitle>
-            <DialogDescription>Name your Deck, then add source material when you're ready to build review cards.</DialogDescription>
-          </DialogHeader>
-          <form
-            className="flex flex-col gap-2"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void createDeck();
-            }}
-          >
-            <Label htmlFor="new-deck-name">Deck name</Label>
-            <Input
-              id="new-deck-name"
-              value={deckName}
-              onChange={(event) => setDeckName(event.target.value)}
-              placeholder="New Deck"
-              autoFocus
-            />
-            {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
-            <DialogFooter className="mt-2">
-              <DialogClose asChild>
-                <Button type="button" variant="outline">Cancel</Button>
-              </DialogClose>
-              <Button type="submit" disabled={pending || deckName.trim().length === 0}>Create Deck</Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
-
-      <Dialog
-        open={renamingDeckId !== null}
-        onOpenChange={(open) => {
-          if (!open) {
-            setRenamingDeckId(null);
-            setRenameName("");
-            setError(null);
-          }
-        }}
-      >
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{renamingDeck ? `Rename "${renamingDeck.name}"` : "Rename your Deck"}</DialogTitle>
-            <DialogDescription>Give this Deck a new name. Its sources and cards are unaffected.</DialogDescription>
-          </DialogHeader>
-          <form
-            className="flex flex-col gap-2"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void saveRename();
-            }}
-          >
-            <Label htmlFor="rename-deck-input" className="sr-only">Rename Deck</Label>
-            <Input
-              id="rename-deck-input"
-              value={renameName}
-              onChange={(event) => setRenameName(event.target.value)}
-              autoFocus
-            />
-            {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
-            <DialogFooter className="mt-2">
-              <DialogClose asChild>
-                <Button type="button" variant="outline">Cancel</Button>
-              </DialogClose>
-              <Button type="submit" disabled={pending || renameName.trim().length === 0}>Save Deck name</Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
-
-      <AlertDialog open={archivingDeck !== null} onOpenChange={(open) => { if (!open) setArchivingDeck(null); }}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Archive {archivingDeck?.name}?</AlertDialogTitle>
-            <AlertDialogDescription>
-              The Deck and its cards leave your study desk. You can restore it later from a backup.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction variant="destructive" onClick={() => void confirmArchive()}>Archive</AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
     </div>
   );
 }
 
-function formatRecentActivity(line: string): string {
-  return line
-    .replace(/\bRetrieval Facet\b/g, "Review Card")
-    .replace(/\bRetrieval Facets\b/g, "Review Cards")
-    .replace(/\bfacet\b/gi, "card")
-    .replace(/\bratified\b/gi, "approved")
-    .replace(/\bcalibrated\b/gi, "flagged")
-    .replace("Learning truth is served by the local API", "Your learning progress is saved locally");
+function enterStyle(index: number): CSSProperties {
+  return { "--enter-i": index } as CSSProperties;
 }
 
-function QueueRow({
-  context,
-  onStartReview,
-  onOpenDeck,
-  onStartRename,
-  onArchive
-}: {
-  readonly context: StudyContextSummary;
-  readonly onStartReview: (contextId: string) => void;
-  readonly onOpenDeck: (contextId: string) => void;
-  readonly onStartRename: (context: StudyContextSummary) => void;
-  readonly onArchive: (context: StudyContextSummary) => void;
-}) {
+function TickMark({ active }: { readonly active: boolean }) {
+  // Six-cell tick: lit + two armed when there is a queue to pick up; a single
+  // armed cell when caught up. Decorative (mirrors the mock's geo-mark--tick).
+  const cells = active ? ["is-on", "is-arm", "is-arm", "", "", "is-arm"] : ["is-arm", "", "", "", "", ""];
   return (
-    <li>
-      <DeckRowShell context={context} onStartRename={onStartRename} onArchive={onArchive}>
-        {context.due > 0 ? (
-          <button type="button" className="btn btn--sm" onClick={() => onStartReview(context.id)}>
-            <Icon name="review" size={16} />
-            Study now
-          </button>
-        ) : (
-          <button type="button" className="btn btn--sm" aria-label={`Open ${context.name}`} onClick={() => onOpenDeck(context.id)}>
-            <Icon name="source" size={16} />
-            Open
-          </button>
-        )}
-      </DeckRowShell>
-    </li>
+    <div className="geo-mark geo-mark--tick hero-enter" style={enterStyle(0)} aria-hidden="true">
+      {cells.map((cls, i) => (
+        <span key={i} className={`geo-mark__cell${cls ? ` ${cls}` : ""}`} />
+      ))}
+    </div>
   );
 }
 
-function DeckRowShell({
-  context,
-  children,
-  onStartRename,
-  onArchive
-}: {
-  readonly context: StudyContextSummary;
-  readonly children: ReactNode;
-  readonly onStartRename: (context: StudyContextSummary) => void;
-  readonly onArchive: (context: StudyContextSummary) => void;
-}) {
+function SessionStrip({ pct, cells = 5 }: { readonly pct: number; readonly cells?: number }) {
+  const filled = Math.round((Math.min(100, Math.max(0, pct)) / 100) * cells);
   return (
-    <div className="desk-queue desk-queue--deck">
-      <div className="desk-queue__main">
-        <span className="desk-queue__name">{context.name}</span>
-        <span className="desk-queue__meta" aria-label={`${context.name} summary`}>
-          <span>{context.sourceCount} {context.sourceCount === 1 ? "source" : "sources"}</span>
-          <span>{context.cardCount} {context.cardCount === 1 ? "card" : "cards"}</span>
-          <span>{context.dueCount} due</span>
-        </span>
-      </div>
-      <div className="deck-actions">
-        {children}
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <button
-              type="button"
-              className="btn btn--ghost btn--sm"
-              aria-label={`Deck actions for ${context.name}`}
-            >
-              <Icon name="more" size={18} />
-            </button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            {/* Defer one tick: lets the menu finish closing before the dialog
-                grabs focus, dodging the Radix menu→dialog focus/pointer race. */}
-            <DropdownMenuItem onSelect={() => setTimeout(() => onStartRename(context), 0)}>Rename</DropdownMenuItem>
-            <DropdownMenuItem variant="destructive" onSelect={() => setTimeout(() => onArchive(context), 0)}>Archive</DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-      </div>
+    <span className="session-strip" aria-hidden="true">
+      {Array.from({ length: cells }, (_, i) => (
+        <span key={i} className={`session-strip__cell${i < filled ? " is-filled" : ""}`} style={{ "--cell-i": i } as CSSProperties} />
+      ))}
+    </span>
+  );
+}
+
+function HeroMark({ ready }: { readonly ready: boolean }) {
+  // One random curve per mount, rasterized to the pixel grid. `order` drives the
+  // staggered trace-on entrance via --cell-i (heroCurves, SYN-052).
+  const { curve, raster } = useMemo(() => {
+    const picked = pickCurve();
+    return { curve: picked, raster: rasterizeCurve(picked, { size: 21 }) };
+  }, []);
+  const orderIndex = useMemo(() => {
+    const map = new Map<string, number>();
+    raster.order.forEach((key, i) => map.set(key, i));
+    return map;
+  }, [raster]);
+  return (
+    <div
+      className={`hero-mark${ready ? " is-ready" : ""}`}
+      role="img"
+      aria-label={curve.name}
+      style={{ "--mark-cols": raster.size, "--mark-rows": raster.size } as CSSProperties}
+    >
+      {raster.pixels.map((px) => {
+        const key = `${px.c},${px.r}`;
+        return (
+          <span
+            key={key}
+            className="hero-mark__pixel"
+            style={{ gridColumn: px.c + 1, gridRow: px.r + 1, "--cell-i": orderIndex.get(key) ?? 0 } as CSSProperties}
+          />
+        );
+      })}
     </div>
+  );
+}
+
+function FirstRunCreate({
+  onCreateDeck
+}: {
+  readonly onCreateDeck: (input: { readonly name: string; readonly studyLanguage?: string }) => Promise<StudyContextSummary>;
+}) {
+  const text = useInterfaceText();
+  const [deckName, setDeckName] = useState("");
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function createDeck() {
+    const name = deckName.trim();
+    if (name.length === 0) return;
+    setPending(true);
+    setError(null);
+    try {
+      await onCreateDeck({ name, studyLanguage: "en" });
+      setDeckName("");
+      toast.success(text.message("home.createDeckSuccess", { name }));
+    } catch (caught) {
+      const message = caught instanceof Error ? caught.message : text.message("home.createDeckError");
+      setError(message);
+      toast.error(message);
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <form
+      className="home-create hero-enter"
+      style={enterStyle(5)}
+      onSubmit={(event) => {
+        event.preventDefault();
+        void createDeck();
+      }}
+    >
+      <label htmlFor="home-deck-name" className="home-create__label">{text.message("home.deckName")}</label>
+      <div className="home-create__row">
+        <input
+          id="home-deck-name"
+          className="home-create__input"
+          value={deckName}
+          onChange={(event) => setDeckName(event.target.value)}
+          placeholder={text.message("home.deckNamePlaceholder")}
+          autoFocus
+        />
+        <button type="submit" className="btn-study home-create__submit" disabled={pending || deckName.trim().length === 0}>
+          <FileIcon />
+          {text.message("home.createDeck")}
+        </button>
+      </div>
+      {error && <p className="authoring-error" role="alert">{error}</p>}
+    </form>
+  );
+}
+
+function greetingForLocale(text: ReturnType<typeof useInterfaceText>): string {
+  const hour = new Date().getHours();
+  if (hour < 12) return text.message("home.goodMorning");
+  if (hour < 18) return text.message("home.goodAfternoon");
+  return text.message("home.goodEvening");
+}
+
+function PlayIcon() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+      <path d="M4 2.5v11l9-5.5z" />
+    </svg>
+  );
+}
+
+function FileIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+      <path d="M9 2H4a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V6L9 2z" />
+      <path d="M9 2v4h4" />
+    </svg>
   );
 }

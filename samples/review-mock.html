@@ -1,0 +1,1351 @@
+<!--
+  Synapse Review mock — conversational study desk
+  Version: 0.2.0-burst-from-mark
+  Date: 2026-06-01
+
+  Chat-first review: the tutor conversation is the surface; scheduling and
+  source read as quiet margin notes. Flashcard mechanics stay implicit.
+  Geometry accents aligned with home / insights / decks mocks.
+-->
+<!DOCTYPE html>
+<html lang="en" data-appearance-mode="light" data-review-state="answering">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Review — Histoire suisse · Synapse mock</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@420;500;560;650;680;700;720;760&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 32px; --s7: 48px; --s8: 64px;
+
+      --syn-canvas: oklch(0.972 0.0025 264);
+      --syn-panel: oklch(0.995 0.0012 264);
+      --syn-raised: oklch(0.999 0.0008 264);
+      --syn-sunken: oklch(0.955 0.0035 264);
+
+      --syn-ink: oklch(0.215 0.012 264);
+      --syn-muted: oklch(0.505 0.012 264);
+      --syn-faint: oklch(0.635 0.010 264);
+
+      --syn-border: oklch(0.916 0.004 264);
+      --syn-border-strong: oklch(0.868 0.006 264);
+      --syn-hairline: color-mix(in oklab, var(--syn-border) 65%, transparent);
+
+      --syn-primary: oklch(0.235 0.013 264);
+      --syn-primary-press: oklch(0.165 0.011 264);
+      --syn-on-primary: oklch(0.985 0.0015 264);
+      --syn-focus: oklch(0.55 0.165 264);
+
+      --syn-positive: oklch(0.605 0.118 156);
+      --syn-danger: oklch(0.575 0.205 27);
+      --syn-accent-soft: oklch(0.55 0.165 264 / 0.10);
+
+      --syn-font: Inter, system-ui, sans-serif;
+      --syn-r-panel: 16px;
+      --syn-r-control: 11px;
+
+      --pixel-empty: oklch(0.93 0.004 264);
+      --pixel-empty-border: oklch(0.885 0.006 264);
+      --pixel-filled: var(--syn-ink);
+      --pixel-hatch-line: oklch(1 0 0 / 0.38);
+      --pixel-hatch: repeating-linear-gradient(
+        -45deg, transparent 0, transparent 2px,
+        var(--pixel-hatch-line) 2px, var(--pixel-hatch-line) 3px
+      );
+
+      --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+      --syn-shadow:
+        0 1px 1px oklch(0.2 0.02 264 / 0.04),
+        0 4px 10px oklch(0.2 0.02 264 / 0.05),
+        0 16px 40px oklch(0.2 0.02 264 / 0.06);
+    }
+
+    [data-appearance-mode="night"] {
+      --syn-canvas: oklch(0.155 0.008 264);
+      --syn-panel: oklch(0.205 0.009 264);
+      --syn-raised: oklch(0.235 0.010 264);
+      --syn-sunken: oklch(0.165 0.008 264);
+      --syn-ink: oklch(0.955 0.004 264);
+      --syn-muted: oklch(0.715 0.012 264);
+      --syn-faint: oklch(0.565 0.012 264);
+      --syn-border: oklch(0.305 0.010 264);
+      --syn-border-strong: oklch(0.385 0.012 264);
+      --syn-hairline: color-mix(in oklab, var(--syn-border) 50%, transparent);
+      --syn-primary: oklch(0.965 0.003 264);
+      --syn-primary-press: oklch(0.88 0.005 264);
+      --syn-on-primary: oklch(0.185 0.009 264);
+      --syn-positive: oklch(0.72 0.13 156);
+      --syn-danger: oklch(0.685 0.18 27);
+      --pixel-empty: oklch(0.225 0.008 264);
+      --pixel-empty-border: oklch(0.305 0.010 264);
+      --pixel-filled: oklch(0.92 0.004 264);
+      --pixel-hatch-line: oklch(0.155 0.008 264 / 0.4);
+      --syn-shadow:
+        0 1px 1px oklch(0 0 0 / 0.3),
+        0 8px 24px oklch(0 0 0 / 0.36),
+        0 24px 60px oklch(0 0 0 / 0.42);
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+
+    html {
+      color-scheme: light;
+      font-family: var(--syn-font);
+      -webkit-font-smoothing: antialiased;
+      text-rendering: optimizeLegibility;
+    }
+
+    [data-appearance-mode="night"] { color-scheme: dark; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: var(--syn-canvas);
+      color: var(--syn-ink);
+      font-size: 16px;
+      line-height: 1.5;
+    }
+
+    .num { font-variant-numeric: tabular-nums lining-nums; }
+
+    /* Session progress — top hairline */
+    .session-progress {
+      position: fixed;
+      top: 0;
+      left: 0;
+      height: 3px;
+      background: var(--pixel-hatch), var(--pixel-filled);
+      border-radius: 0 2px 2px 0;
+      transition: width 480ms var(--ease-out);
+      z-index: 6;
+    }
+
+    .review-page {
+      min-height: 100vh;
+      padding: var(--s5) 18px calc(var(--s8) + 48px);
+    }
+
+    .review-session-bar {
+      max-width: 1280px;
+      margin: 0 auto var(--s5);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--s4);
+      flex-wrap: wrap;
+    }
+
+    .btn-ghost {
+      font: inherit;
+      font-size: 0.84rem;
+      font-weight: 560;
+      color: var(--syn-muted);
+      background: transparent;
+      border: none;
+      border-radius: var(--syn-r-control);
+      padding: 6px 10px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: color 160ms var(--ease-out), background 160ms var(--ease-out);
+    }
+
+    .btn-ghost:hover { color: var(--syn-ink); background: var(--syn-sunken); }
+
+    .review-session-bar__meta {
+      display: flex;
+      align-items: center;
+      gap: var(--s3);
+      flex-wrap: wrap;
+      justify-content: flex-end;
+    }
+
+    .phase-chip {
+      font-size: 0.72rem;
+      font-weight: 650;
+      letter-spacing: 0.02em;
+      color: var(--syn-ink);
+      background: var(--syn-panel);
+      border: 1px solid var(--syn-border-strong);
+      border-radius: 999px;
+      padding: 4px 10px;
+    }
+
+    .session-meta {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 0.84rem;
+      color: var(--syn-faint);
+    }
+
+    /* Geometry primitives */
+    .geo-mark {
+      position: absolute;
+      left: 0;
+      display: grid;
+      gap: 2px;
+      pointer-events: none;
+    }
+
+    .geo-mark--tick {
+      top: 0.35em;
+      grid-template-columns: repeat(2, 6px);
+      grid-template-rows: repeat(3, 6px);
+    }
+
+    .geo-mark--corner {
+      top: 0.35em;
+      grid-template-columns: repeat(2, 7px);
+      grid-template-rows: repeat(2, 7px);
+    }
+
+    .geo-mark--rail {
+      top: var(--s4);
+      grid-template-columns: repeat(4, 5px);
+      grid-template-rows: repeat(2, 5px);
+    }
+
+    .geo-mark__cell { border-radius: 1px; background: transparent; }
+    .geo-mark__cell.is-arm { background: color-mix(in oklab, var(--syn-ink) 14%, transparent); }
+    .geo-mark__cell.is-on { background: var(--pixel-hatch), var(--pixel-filled); }
+
+    .pixel-strip {
+      display: inline-grid;
+      gap: 2px;
+      flex: none;
+    }
+
+    .pixel-strip--session {
+      grid-template-columns: repeat(5, 5px);
+      height: 8px;
+    }
+
+    .pixel-strip__cell {
+      border-radius: 1px;
+      background: var(--pixel-empty);
+      box-shadow: inset 0 0 0 1px var(--pixel-empty-border);
+    }
+
+    .pixel-strip__cell.is-filled {
+      background: var(--pixel-hatch), var(--pixel-filled);
+      box-shadow: none;
+    }
+
+    /* Desk layout */
+    .review-desk {
+      --d: 1.3;
+      max-width: 1280px;
+      margin: 0 auto;
+      display: grid;
+      gap: calc(var(--d) * 22px);
+    }
+
+    .review-ask {
+      position: relative;
+      padding-left: calc(var(--s5) + 4px);
+      padding-bottom: calc(var(--d) * 16px);
+      border-bottom: 1px solid var(--syn-hairline);
+      display: grid;
+      gap: 10px;
+    }
+
+    .review-eyebrow {
+      margin: 0;
+      font-size: 0.68rem;
+      font-weight: 650;
+      letter-spacing: 0.07em;
+      text-transform: uppercase;
+      color: var(--syn-faint);
+    }
+
+    .review-question {
+      margin: 0;
+      font-size: clamp(1.55rem, 1rem + 2vw, 2.25rem);
+      line-height: 1.13;
+      letter-spacing: -0.016em;
+      font-weight: 720;
+      text-wrap: pretty;
+    }
+
+    .review-body {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      gap: calc(var(--d) * 28px);
+      align-items: start;
+    }
+
+    .review-conv { display: grid; gap: calc(var(--d) * 18px); min-width: 0; }
+
+    /* Answer composer — conversational, not "flashcard" */
+    .review-answer { display: grid; gap: var(--s4); max-width: min(100%, 920px); }
+
+    .answer-input { display: grid; gap: var(--s2); }
+
+    .answer-input label {
+      font-size: 0.62rem;
+      font-weight: 680;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--syn-faint);
+    }
+
+    .answer-input textarea {
+      width: 100%;
+      min-height: 132px;
+      resize: vertical;
+      border: 1px solid var(--syn-border-strong);
+      border-radius: var(--syn-r-control);
+      padding: 14px 15px;
+      background: var(--syn-raised);
+      color: var(--syn-ink);
+      font: inherit;
+      line-height: 1.5;
+      box-shadow: var(--syn-shadow);
+    }
+
+    .review-action-row {
+      display: flex;
+      align-items: center;
+      gap: var(--s4);
+      flex-wrap: wrap;
+    }
+
+    .btn-primary {
+      font: inherit;
+      font-size: 0.92rem;
+      font-weight: 680;
+      line-height: 1;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      border: none;
+      border-radius: var(--syn-r-control);
+      padding: 12px 18px;
+      background: var(--syn-primary);
+      color: var(--syn-on-primary);
+      cursor: pointer;
+      transition: background 160ms var(--ease-out), transform 160ms var(--ease-out);
+    }
+
+    .btn-primary:hover { background: var(--syn-primary-press); }
+    .btn-primary:active { transform: scale(0.98); }
+
+    /* Conversation thread */
+    .review-thread { display: grid; gap: calc(var(--d) * 16px); max-width: min(100%, 920px); }
+
+    .review-msg { display: flex; gap: 11px; max-width: min(100%, 860px); }
+    .review-msg--me { margin-left: auto; flex-direction: row-reverse; max-width: min(86%, 520px); }
+
+    .review-avatar {
+      width: 28px;
+      height: 28px;
+      border-radius: 999px;
+      flex: none;
+      display: grid;
+      place-items: center;
+      background: var(--syn-sunken);
+      border: 1px solid var(--syn-border);
+      color: var(--syn-muted);
+      font-size: 0.68rem;
+      font-weight: 740;
+      margin-top: 2px;
+    }
+
+    .review-bubble {
+      padding: calc(var(--d) * 12px) calc(var(--d) * 15px);
+      border-radius: 16px;
+      background: var(--syn-sunken);
+      border: 1px solid var(--syn-border-strong);
+      font-size: 0.95rem;
+      line-height: 1.55;
+    }
+
+    .review-bubble p { margin: 0; }
+    .review-bubble p + p { margin-top: 7px; }
+
+    .review-bubble--sy {
+      background: var(--syn-panel);
+      border-color: var(--syn-border);
+      display: grid;
+      gap: 9px;
+      box-shadow: var(--syn-shadow);
+    }
+
+    .chat-meta {
+      margin: 0;
+      color: var(--syn-faint);
+      font-size: 0.68rem;
+      font-weight: 680;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+    }
+
+    /* Waiting — discrete pixel scan (source read metaphor) */
+    .review-waiting { display: grid; gap: 12px; }
+    .review-waiting__text { font-size: 0.95rem; color: var(--syn-muted); line-height: 1.5; margin: 0; }
+
+    .review-read-strip {
+      display: grid;
+      grid-template-columns: repeat(14, 5px);
+      gap: 2px;
+      width: fit-content;
+      max-width: 100%;
+    }
+
+    .review-read-strip__cell {
+      height: 8px;
+      border-radius: 1px;
+      background: var(--pixel-empty);
+      box-shadow: inset 0 0 0 1px var(--pixel-empty-border);
+      animation: review-pixel-scan 2s var(--ease-out) infinite;
+      animation-delay: calc(var(--scan-i, 0) * 110ms);
+    }
+
+    .review-msg--waiting .review-avatar {
+      border-radius: 4px;
+      color: var(--syn-muted);
+      animation: review-avatar-pixel 2s var(--ease-out) infinite;
+    }
+
+    @keyframes review-pixel-scan {
+      0%, 72%, 100% {
+        background: var(--pixel-empty);
+        box-shadow: inset 0 0 0 1px var(--pixel-empty-border);
+        opacity: 0.5;
+      }
+      8% {
+        background: color-mix(in oklab, var(--syn-ink) 16%, transparent);
+        box-shadow: none;
+        opacity: 1;
+      }
+      18%, 28% {
+        background: var(--pixel-hatch), var(--pixel-filled);
+        box-shadow: none;
+        opacity: 1;
+      }
+      38% {
+        background: color-mix(in oklab, var(--syn-ink) 10%, var(--pixel-empty));
+        box-shadow: inset 0 0 0 1px var(--pixel-empty-border);
+        opacity: 0.72;
+      }
+    }
+
+    @keyframes review-avatar-pixel {
+      0%, 100% {
+        background: var(--pixel-empty);
+        color: var(--syn-muted);
+        box-shadow: inset 0 0 0 1px var(--pixel-empty-border);
+      }
+      42%, 58% {
+        background: var(--pixel-hatch), var(--pixel-filled);
+        color: var(--syn-on-primary);
+        box-shadow: none;
+      }
+    }
+
+    /* Verdict body */
+    .review-verdict-body { display: grid; gap: 11px; }
+    .review-sublabel {
+      margin: 0;
+      font-size: 0.64rem;
+      font-weight: 700;
+      letter-spacing: 0.07em;
+      text-transform: uppercase;
+      color: var(--syn-faint);
+    }
+    .review-missing {
+      margin: 0;
+      padding-left: 18px;
+      display: grid;
+      gap: 4px;
+      color: var(--syn-muted);
+      font-size: 0.9rem;
+    }
+
+    .tag {
+      display: inline-flex;
+      font-size: 0.72rem;
+      font-weight: 560;
+      padding: 3px 8px;
+      border-radius: 999px;
+      border: 1px solid var(--syn-border-strong);
+      color: var(--syn-muted);
+      background: var(--syn-panel);
+    }
+
+    .tag--saved { background: var(--syn-sunken); border-color: var(--syn-border); }
+
+    /* Follow-up */
+    .review-followup { display: grid; gap: 10px; max-width: min(100%, 920px); }
+    .review-suggest { display: flex; flex-wrap: wrap; gap: 8px; padding-left: 39px; }
+    .review-suggestion {
+      font: inherit;
+      font-size: 0.82rem;
+      color: var(--syn-muted);
+      background: var(--syn-panel);
+      border: 1px solid var(--syn-border-strong);
+      border-radius: 999px;
+      padding: 6px 12px;
+      cursor: pointer;
+      transition: color 160ms, border-color 160ms, background 160ms;
+    }
+    .review-suggestion:hover { color: var(--syn-ink); border-color: var(--syn-faint); background: var(--syn-sunken); }
+
+    .review-composer {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 8px;
+      align-items: end;
+      padding: 8px 8px 8px 16px;
+      border-radius: 16px;
+      border: 1px solid var(--syn-border-strong);
+      background: var(--syn-raised);
+      box-shadow: var(--syn-shadow);
+    }
+
+    .review-composer textarea {
+      border: 0;
+      background: transparent;
+      resize: none;
+      min-height: 24px;
+      width: 100%;
+      font: inherit;
+      color: var(--syn-ink);
+      padding: 6px 0;
+      line-height: 1.5;
+      outline: none;
+    }
+
+    .review-send {
+      width: 40px;
+      height: 40px;
+      border-radius: 13px;
+      border: 0;
+      background: var(--syn-primary);
+      color: var(--syn-on-primary);
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      transition: background 160ms, transform 160ms;
+    }
+    .review-send:hover { background: var(--syn-primary-press); }
+    .review-send:active { transform: translateY(1px); }
+
+    /* Memory outcome — softened language */
+    .review-outcome {
+      position: relative;
+      display: grid;
+      gap: var(--s4);
+      max-width: min(100%, 920px);
+      border: 1px solid var(--syn-border-strong);
+      border-radius: var(--syn-r-panel);
+      background: var(--syn-raised);
+      padding: var(--s4);
+      box-shadow: var(--syn-shadow);
+    }
+
+    .review-outcome__head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--s3); flex-wrap: wrap; }
+    .review-note-k {
+      font-size: 0.62rem;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--syn-faint);
+    }
+    .review-outcome__call { margin: 5px 0 0; font-size: 0.95rem; color: var(--syn-ink); }
+    .review-outcome__call b { font-weight: 700; }
+
+    .review-rate-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: var(--s2);
+    }
+
+    .review-rate {
+      display: grid;
+      gap: 4px;
+      text-align: left;
+      padding: 11px 13px 12px;
+      border: 1px solid var(--syn-border-strong);
+      background: var(--syn-panel);
+      border-radius: var(--syn-r-control);
+      cursor: pointer;
+      font: inherit;
+      transition: border-color 160ms, background 160ms, transform 160ms;
+    }
+
+    .review-rate:hover { background: var(--syn-sunken); transform: translateY(-1px); }
+    .review-rate b { display: flex; justify-content: space-between; font-size: 0.82rem; font-weight: 700; }
+    .review-rate__iv { font-size: 1.05rem; font-weight: 620; color: var(--syn-muted); }
+    .review-rate--on {
+      border-color: var(--syn-ink);
+      background: color-mix(in oklab, var(--syn-ink) 6%, var(--syn-panel));
+      box-shadow: inset 0 0 0 1px var(--syn-ink);
+    }
+    .review-rate--on .review-rate__iv { color: var(--syn-ink); }
+
+    .review-outcome__submit {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--s3);
+      flex-wrap: wrap;
+      padding-top: var(--s4);
+      border-top: 1px solid var(--syn-hairline);
+    }
+
+    .review-outcome__submit .whisper { font-size: 0.82rem; color: var(--syn-faint); margin: 0; }
+
+    /* Margin notes */
+    .review-margin { display: grid; gap: calc(var(--d) * 18px); }
+
+    .review-note {
+      position: relative;
+      padding-left: calc(var(--s4) + 6px);
+      display: grid;
+      gap: 6px;
+    }
+
+    .review-note-sub { margin: 0; font-size: 0.82rem; color: var(--syn-muted); line-height: 1.45; }
+
+    .review-verdict {
+      font-size: 0.84rem;
+      font-weight: 700;
+      color: var(--syn-positive);
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+    }
+
+    .review-verdict::before {
+      content: "";
+      width: 6px;
+      height: 6px;
+      border-radius: 1px;
+      background: var(--pixel-hatch), var(--pixel-filled);
+    }
+
+    .source-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 0.78rem;
+      font-weight: 560;
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--syn-border-strong);
+      background: var(--syn-sunken);
+      color: var(--syn-muted);
+      width: fit-content;
+    }
+
+    .btn-outline {
+      font: inherit;
+      font-size: 0.82rem;
+      font-weight: 560;
+      border: 1px solid var(--syn-border-strong);
+      background: var(--syn-panel);
+      color: var(--syn-ink);
+      border-radius: var(--syn-r-control);
+      padding: 8px 12px;
+      cursor: pointer;
+      width: 100%;
+    }
+
+    /* Complete — centered stage + burst from ✓ */
+    .review-complete-stage {
+      min-height: calc(100dvh - 80px);
+      display: grid;
+      place-items: center;
+      padding: var(--s5) var(--s4);
+    }
+
+    .review-complete-wrap {
+      position: relative;
+      width: 100%;
+      max-width: 480px;
+      margin: 0 auto;
+      padding: var(--s4);
+      overflow: visible;
+    }
+
+    .review-complete__mark-wrap {
+      position: relative;
+      display: inline-grid;
+      justify-self: center;
+      margin: 0 auto var(--s2);
+      --burst-base-delay: 640ms;
+      overflow: visible;
+    }
+
+    .review-geo-burst {
+      position: absolute;
+      inset: -88px -112px;
+      pointer-events: none;
+      z-index: 2;
+      overflow: visible;
+    }
+
+    .review-geo-burst__cluster {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      display: grid;
+      gap: 1px;
+      grid-template-columns: repeat(var(--cols, 2), 4px);
+      grid-template-rows: repeat(var(--rows, 2), 4px);
+      opacity: 0;
+      animation: review-geo-burst var(--dur, 1.4s) cubic-bezier(0.22, 1, 0.36, 1) forwards;
+      animation-delay: calc(var(--burst-base-delay, 0ms) + var(--delay, 0ms));
+    }
+
+    .review-geo-burst__cell { border-radius: 1px; background: transparent; }
+    .review-geo-burst__cell.is-arm { background: color-mix(in oklab, var(--syn-ink) 16%, transparent); }
+    .review-geo-burst__cell.is-on { background: var(--pixel-hatch), var(--pixel-filled); }
+
+    @keyframes review-geo-burst {
+      0% {
+        opacity: 0;
+        transform: translate(-50%, -50%) translate(0, 0) rotate(0deg) scale(0.35);
+      }
+      14% { opacity: 1; }
+      72% { opacity: 0.9; }
+      100% {
+        opacity: 0;
+        transform: translate(-50%, -50%) translate(var(--tx), var(--ty)) rotate(var(--rot)) scale(1);
+      }
+    }
+
+    .review-complete-glow {
+      position: absolute;
+      inset: -18% -8%;
+      pointer-events: none;
+      z-index: 0;
+      background:
+        radial-gradient(ellipse 80% 70% at 50% 42%, oklch(0.55 0.1 264 / 0.14), transparent 68%),
+        radial-gradient(ellipse 55% 45% at 50% 38%, oklch(0.72 0.06 264 / 0.08), transparent 72%);
+      opacity: 0;
+      transform: scale(0.88);
+      animation: review-complete-glow 1.35s var(--ease-out) both;
+    }
+
+    [data-appearance-mode="night"] .review-complete-glow {
+      background:
+        radial-gradient(ellipse 80% 70% at 50% 42%, oklch(0.88 0.04 264 / 0.12), transparent 68%),
+        radial-gradient(ellipse 55% 45% at 50% 38%, oklch(0.72 0.06 264 / 0.06), transparent 72%);
+    }
+
+    .review-complete {
+      position: relative;
+      z-index: 1;
+      max-width: none;
+      margin: 0;
+      padding: var(--s6);
+      text-align: center;
+      background: var(--syn-panel);
+      border: 1px solid var(--syn-border);
+      border-radius: var(--syn-r-panel);
+      box-shadow: var(--syn-shadow);
+      display: grid;
+      gap: var(--s3);
+      justify-items: center;
+      opacity: 0;
+      transform: translateY(14px) scale(0.985);
+      animation: review-complete-lift 560ms var(--ease-out) forwards;
+      animation-delay: 180ms;
+    }
+
+    .review-complete__mark {
+      position: relative;
+      z-index: 1;
+      display: grid;
+      grid-template-columns: repeat(13, 8px);
+      grid-template-rows: repeat(10, 8px);
+      gap: 2px;
+      filter: drop-shadow(0 4px 14px oklch(0.2 0.02 264 / 0.1));
+    }
+
+    [data-appearance-mode="night"] .review-complete__mark {
+      filter: drop-shadow(0 6px 18px oklch(0 0 0 / 0.35));
+    }
+
+    .review-complete__mark-cell {
+      border-radius: 1px;
+      opacity: 0;
+      transform: scale(0.68);
+    }
+
+    .review-complete__mark-cell.is-on {
+      animation: review-complete-pop 380ms var(--ease-out) forwards;
+      animation-delay: calc(var(--stroke-i, 0) * 48ms + 100ms);
+    }
+
+    .review-complete-enter {
+      opacity: 0;
+      transform: translateY(10px);
+      filter: blur(3px);
+      animation: review-complete-enter 500ms var(--ease-out) forwards;
+      animation-delay: calc(var(--enter-i, 0) * 72ms + 520ms);
+    }
+
+    .review-complete h2 {
+      margin: 0;
+      font-size: clamp(1.55rem, 4vw, 1.85rem);
+      font-weight: 720;
+      letter-spacing: -0.025em;
+      line-height: 1.12;
+    }
+
+    .review-complete p { margin: 0; color: var(--syn-muted); max-width: 32ch; line-height: 1.5; }
+
+    @keyframes review-complete-glow {
+      0% { opacity: 0; transform: scale(0.88); }
+      35% { opacity: 1; transform: scale(1); }
+      100% { opacity: 0.72; transform: scale(1.06); }
+    }
+
+    @keyframes review-complete-lift {
+      to { opacity: 1; transform: none; }
+    }
+
+    @keyframes review-complete-pop {
+      to {
+        opacity: 1;
+        transform: scale(1);
+        background: var(--pixel-hatch), var(--pixel-filled);
+        box-shadow: none;
+      }
+    }
+
+    @keyframes review-complete-enter {
+      to { opacity: 1; transform: none; filter: blur(0); }
+    }
+
+    .state-panel { display: none; }
+    [data-review-state="answering"] .state-answering,
+    [data-review-state="reading"] .state-reading,
+    [data-review-state="feedback"] .state-feedback,
+    [data-review-state="complete"] .state-complete { display: block; }
+
+    [data-review-state="complete"] .review-desk-shell { display: none; }
+
+    .mock-footnote {
+      position: fixed;
+      left: 0; right: 0; bottom: 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--s3);
+      flex-wrap: wrap;
+      padding: 10px 16px;
+      background: color-mix(in oklab, var(--syn-panel) 92%, transparent);
+      border-top: 1px solid var(--syn-hairline);
+      backdrop-filter: blur(8px);
+      font-size: 0.78rem;
+      color: var(--syn-muted);
+    }
+
+    .seg { display: inline-flex; gap: 2px; padding: 2px; border-radius: 999px; background: var(--syn-sunken); border: 1px solid var(--syn-hairline); }
+    .seg button {
+      font: inherit;
+      font-size: 0.64rem;
+      font-weight: 560;
+      border: 0;
+      background: transparent;
+      color: var(--syn-muted);
+      padding: 4px 8px;
+      border-radius: 999px;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .seg button[aria-pressed="true"] { background: var(--syn-primary); color: var(--syn-on-primary); }
+
+    :where(button):focus-visible {
+      outline: 2px solid var(--syn-focus);
+      outline-offset: 2px;
+    }
+
+    @media (min-width: 560px) {
+      .review-rate-grid { grid-template-columns: repeat(4, 1fr); }
+    }
+
+    @media (min-width: 1040px) {
+      .review-page { padding: var(--s6) clamp(28px, 3.5vw, 64px) calc(var(--s8) + 48px); }
+      .review-body {
+        grid-template-columns: minmax(720px, 1fr) minmax(250px, 280px);
+        gap: clamp(36px, 4vw, 72px);
+      }
+      .review-margin {
+        position: sticky;
+        top: 28px;
+        padding-left: calc(var(--d) * 20px);
+        border-left: 1px solid var(--syn-hairline);
+      }
+    }
+
+    @media (max-width: 560px) {
+      .review-suggest { padding-left: 0; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .review-read-strip__cell,
+      .review-msg--waiting .review-avatar,
+      .session-progress { animation: none; transition: none; }
+      .review-read-strip__cell:nth-child(4),
+      .review-read-strip__cell:nth-child(5),
+      .review-read-strip__cell:nth-child(6) {
+        background: var(--pixel-hatch), var(--pixel-filled);
+        box-shadow: none;
+        opacity: 1;
+      }
+      .review-complete-glow { display: none; }
+      .review-geo-burst__cluster {
+        animation: none;
+        opacity: 0.88;
+        transform: translate(-50%, -50%) translate(var(--tx), var(--ty)) rotate(var(--rot));
+      }
+      .review-complete,
+      .review-complete__mark-cell,
+      .review-complete-enter { animation: none; opacity: 1; transform: none; filter: none; }
+      .review-complete__mark-cell.is-on {
+        background: var(--pixel-hatch), var(--pixel-filled);
+        box-shadow: none;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="session-progress" id="session-progress" style="width: 33%" aria-hidden="true"></div>
+
+  <div class="review-page">
+    <div class="review-desk-shell">
+      <header class="review-session-bar">
+        <button type="button" class="btn-ghost">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+          Exit session
+        </button>
+        <div class="review-session-bar__meta">
+          <span class="phase-chip" id="phase-label">Answer first</span>
+          <span class="session-meta num">
+            <span class="pixel-strip pixel-strip--session" data-pct="33" aria-hidden="true"></span>
+            1 / 3 · Histoire suisse
+          </span>
+        </div>
+      </header>
+
+      <div class="review-desk">
+        <header class="review-ask">
+          <div class="geo-mark geo-mark--tick" aria-hidden="true">
+            <span class="geo-mark__cell is-on"></span>
+            <span class="geo-mark__cell is-arm"></span>
+            <span class="geo-mark__cell is-arm"></span>
+            <span class="geo-mark__cell"></span>
+            <span class="geo-mark__cell"></span>
+            <span class="geo-mark__cell is-arm"></span>
+          </div>
+          <p class="review-eyebrow">Réforme de Zwingli à Zurich</p>
+          <h1 class="review-question">Which reform movement and Swiss city are linked in the early 16th century?</h1>
+        </header>
+
+        <div class="review-body">
+          <section class="review-conv" aria-label="Study conversation">
+            <!-- Answering -->
+            <div class="state-panel state-answering">
+              <form class="review-answer">
+                <label class="answer-input">
+                  <span>Your answer</span>
+                  <textarea placeholder="Write what you remember — the tutor will read it against the source.">Zwingli and Zurich — Protestant reform in the canton</textarea>
+                </label>
+                <div class="review-action-row">
+                  <button type="button" class="btn-primary">
+                    Submit answer
+                    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4"/></svg>
+                  </button>
+                </div>
+              </form>
+            </div>
+
+            <!-- Reading -->
+            <div class="state-panel state-reading">
+              <div class="review-thread">
+                <article class="review-msg review-msg--me">
+                  <div class="review-bubble">Zwingli and Zurich — Protestant reform in the canton</div>
+                </article>
+                <article class="review-msg review-msg--sy review-msg--waiting">
+                  <span class="review-avatar" aria-hidden="true">Sy</span>
+                  <div class="review-bubble review-bubble--sy">
+                    <p class="chat-meta">Grounded tutor</p>
+                    <div class="review-waiting">
+                      <p class="review-waiting__text">Reading your answer against the source</p>
+                      <div class="review-read-strip" aria-hidden="true">
+                        <span class="review-read-strip__cell" style="--scan-i: 0"></span>
+                        <span class="review-read-strip__cell" style="--scan-i: 1"></span>
+                        <span class="review-read-strip__cell" style="--scan-i: 2"></span>
+                        <span class="review-read-strip__cell" style="--scan-i: 3"></span>
+                        <span class="review-read-strip__cell" style="--scan-i: 4"></span>
+                        <span class="review-read-strip__cell" style="--scan-i: 5"></span>
+                        <span class="review-read-strip__cell" style="--scan-i: 6"></span>
+                        <span class="review-read-strip__cell" style="--scan-i: 7"></span>
+                        <span class="review-read-strip__cell" style="--scan-i: 8"></span>
+                        <span class="review-read-strip__cell" style="--scan-i: 9"></span>
+                        <span class="review-read-strip__cell" style="--scan-i: 10"></span>
+                        <span class="review-read-strip__cell" style="--scan-i: 11"></span>
+                        <span class="review-read-strip__cell" style="--scan-i: 12"></span>
+                        <span class="review-read-strip__cell" style="--scan-i: 13"></span>
+                      </div>
+                    </div>
+                  </div>
+                </article>
+              </div>
+            </div>
+
+            <!-- Feedback -->
+            <div class="state-panel state-feedback">
+              <div class="review-thread">
+                <article class="review-msg review-msg--me">
+                  <div class="review-bubble">Zwingli and Zurich — Protestant reform in the canton</div>
+                </article>
+                <article class="review-msg review-msg--sy">
+                  <span class="review-avatar" aria-hidden="true">Sy</span>
+                  <div class="review-bubble review-bubble--sy">
+                    <p class="chat-meta">Grounded tutor</p>
+                    <div class="review-verdict-body">
+                      <p>Right city and reformer. You could add that Zwingli&apos;s model tied church reform to civic authority — iconoclasm and a state church.</p>
+                      <div>
+                        <p class="review-sublabel">Still missing</p>
+                        <ul class="review-missing">
+                          <li>Iconoclasm as part of the Zurich movement</li>
+                          <li>State church model vs other reform paths</li>
+                        </ul>
+                      </div>
+                      <div style="display:flex;gap:8px;flex-wrap:wrap;padding-top:4px">
+                        <span class="tag tag--saved">Feedback saved</span>
+                      </div>
+                    </div>
+                  </div>
+                </article>
+                <article class="review-msg review-msg--sy">
+                  <span class="review-avatar" aria-hidden="true">Sy</span>
+                  <div class="review-bubble review-bubble--sy">
+                    <p class="chat-meta">Grounded tutor</p>
+                    <p>I work from your answer, the verdict, and the source context. Ask for a cue, a plain explanation, or a Draft Card idea you can approve later.</p>
+                  </div>
+                </article>
+              </div>
+
+              <div class="review-followup">
+                <div class="review-suggest" aria-label="Suggested follow-up questions">
+                  <button type="button" class="review-suggestion">Why was this missing?</button>
+                  <button type="button" class="review-suggestion">Give me a better memory cue</button>
+                  <button type="button" class="review-suggestion">Explain the gap simply</button>
+                </div>
+                <form class="review-composer">
+                  <textarea rows="2" placeholder="Ask the tutor a follow-up…"></textarea>
+                  <button type="button" class="review-send" aria-label="Send">
+                    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4"/></svg>
+                  </button>
+                </form>
+              </div>
+
+              <div class="review-outcome" aria-label="How well you remembered">
+                <div class="review-outcome__head">
+                  <div>
+                    <span class="review-note-k">How well did you remember?</span>
+                    <p class="review-outcome__call">Suggested: <b>Good</b> · next in 9d</p>
+                  </div>
+                  <button type="button" class="btn-outline" style="width:auto;padding:6px 12px;font-size:0.78rem">Override</button>
+                </div>
+                <div class="review-rate-grid" role="group" aria-label="Rate from memory">
+                  <button type="button" class="review-rate"><b>Again</b><span class="review-rate__iv num">&lt;10m</span></button>
+                  <button type="button" class="review-rate"><b>Hard</b><span class="review-rate__iv num">3d</span></button>
+                  <button type="button" class="review-rate review-rate--on"><b>Good</b><span class="review-rate__iv num">9d</span></button>
+                  <button type="button" class="review-rate"><b>Easy</b><span class="review-rate__iv num">21d</span></button>
+                </div>
+                <div class="review-outcome__submit">
+                  <p class="whisper num">Good · next in 9d</p>
+                  <button type="button" class="btn-primary">
+                    Accept Good
+                    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4"/></svg>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <aside class="review-margin" aria-label="Study context">
+            <div class="review-note review-tutor">
+              <div class="geo-mark geo-mark--corner" aria-hidden="true">
+                <span class="geo-mark__cell is-on"></span>
+                <span class="geo-mark__cell is-arm"></span>
+                <span class="geo-mark__cell"></span>
+                <span class="geo-mark__cell is-arm"></span>
+              </div>
+              <span class="review-note-k">Tutor</span>
+              <p class="review-note-sub">Try to recall first. Hints scaffold the path without changing how you rate your memory.</p>
+              <button type="button" class="btn-outline">Get a hint</button>
+            </div>
+
+            <div class="review-note state-feedback state-reading">
+              <span class="review-note-k">Verdict</span>
+              <span class="review-verdict">Correct</span>
+            </div>
+
+            <div class="review-note">
+              <div class="geo-mark geo-mark--corner" aria-hidden="true">
+                <span class="geo-mark__cell is-arm"></span>
+                <span class="geo-mark__cell is-on"></span>
+                <span class="geo-mark__cell"></span>
+                <span class="geo-mark__cell"></span>
+              </div>
+              <span class="review-note-k">Source</span>
+              <span class="source-chip">Authority Set · src-histoire-reforme</span>
+              <p class="review-note-sub">Chroniques de la Réforme — Zurich canton, early 16th century</p>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </div>
+
+    <!-- Complete -->
+    <div class="state-panel state-complete">
+      <div class="review-complete-stage">
+      <div class="review-complete-wrap">
+        <div class="review-complete-glow" aria-hidden="true"></div>
+        <article class="review-complete is-ready" id="review-complete-card">
+          <div class="review-complete__mark-wrap">
+            <div class="review-geo-burst" id="review-geo-burst" aria-hidden="true"></div>
+            <div class="review-complete__mark" id="review-complete-mark" aria-hidden="true"></div>
+          </div>
+          <span class="tag tag--saved review-complete-enter" style="--enter-i: 0">Session complete</span>
+          <h2 class="num review-complete-enter" style="--enter-i: 1">3 cards reviewed</h2>
+          <p class="review-complete-enter" style="--enter-i: 2">Your schedule updates after each rating. Insights refresh on the next sync.</p>
+          <button type="button" class="btn-primary review-complete-enter" style="--enter-i: 3; justify-content:center; margin-top:8px">Back to Home</button>
+        </article>
+      </div>
+      </div>
+    </div>
+  </div>
+
+  <footer class="mock-footnote">
+    <span><strong>0.2.0-burst-from-mark</strong></span>
+    <div class="seg" role="group" aria-label="Preview state">
+      <button type="button" data-state="answering" aria-pressed="true">Answering</button>
+      <button type="button" data-state="reading" aria-pressed="false">Reading</button>
+      <button type="button" data-state="feedback" aria-pressed="false">Feedback</button>
+      <button type="button" data-state="complete" aria-pressed="false">Complete</button>
+    </div>
+    <div class="seg" role="group" aria-label="Appearance">
+      <button type="button" id="mode-light" aria-pressed="true">Light</button>
+      <button type="button" id="mode-night" aria-pressed="false">Night</button>
+    </div>
+  </footer>
+
+  <script>
+    (function () {
+      var root = document.documentElement;
+      var progress = document.getElementById("session-progress");
+      var phase = document.getElementById("phase-label");
+
+      var stateMeta = {
+        answering: { pct: 0, phase: "Answer first", bar: 0 },
+        reading: { pct: 33, phase: "Checking answer", bar: 33 },
+        feedback: { pct: 33, phase: "Feedback ready", bar: 33 },
+        complete: { pct: 100, phase: "Session complete", bar: 100 }
+      };
+
+      function fillStrip(container, pct, count) {
+        if (!container) return;
+        container.innerHTML = "";
+        var cellPct = 100 / count;
+        var k = Math.floor(pct / cellPct);
+        var rem = pct - k * cellPct;
+        for (var i = 0; i < count; i++) {
+          var cell = document.createElement("span");
+          cell.className = "pixel-strip__cell";
+          var index = i + 1;
+          if (index <= k) cell.classList.add("is-filled");
+          else if (rem > 0 && index === k + 1) {
+            cell.classList.add("is-filled");
+            cell.style.opacity = String(rem / cellPct);
+          }
+          container.appendChild(cell);
+        }
+      }
+
+      var CHECK_SPINE = [
+        { r: 4, c: 0, order: 0 },
+        { r: 5, c: 1, order: 1 },
+        { r: 6, c: 2, order: 2 },
+        { r: 7, c: 3, order: 3 },
+        { r: 8, c: 4, order: 4 },
+        { r: 7, c: 5, order: 5 },
+        { r: 6, c: 6, order: 6 },
+        { r: 5, c: 7, order: 7 },
+        { r: 4, c: 8, order: 8 },
+        { r: 3, c: 9, order: 9 },
+        { r: 2, c: 10, order: 10 },
+        { r: 1, c: 11, order: 11 },
+        { r: 0, c: 12, order: 12 }
+      ];
+
+      function boldenSpine(spine, dr, dc) {
+        var byKey = {};
+        spine.forEach(function (cell) {
+          [cell, { r: cell.r + dr, c: cell.c + dc, order: cell.order }].forEach(function (candidate) {
+            byKey[candidate.r + "-" + candidate.c] = candidate;
+          });
+        });
+        return Object.keys(byKey).map(function (key) { return byKey[key]; });
+      }
+
+      var CHECK_GLYPH = boldenSpine(CHECK_SPINE, 1, 0);
+
+      function buildCompleteMark(container) {
+        if (!container) return;
+        container.innerHTML = "";
+        CHECK_GLYPH.forEach(function (cell) {
+          var el = document.createElement("span");
+          el.className = "review-complete__mark-cell is-on";
+          el.style.gridRow = String(cell.r + 1);
+          el.style.gridColumn = String(cell.c + 1);
+          el.style.setProperty("--stroke-i", String(cell.order));
+          container.appendChild(el);
+        });
+      }
+
+      function pseudoRandom(index, salt) {
+        var x = Math.sin(index * 12.9898 + salt * 78.233) * 43758.5453;
+        return x - Math.floor(x);
+      }
+
+
+      var PATTERNS_2X2 = [
+        ["on", "arm", "empty", "arm"],
+        ["on", "empty", "empty", "on"],
+        ["arm", "on", "on", "arm"],
+        ["on", "on", "empty", "empty"],
+        ["empty", "on", "on", "empty"],
+        ["on", "arm", "arm", "empty"],
+        ["empty", "arm", "on", "on"]
+      ];
+
+      var PATTERNS_2X3 = [
+        ["on", "arm", "arm", "empty", "empty", "arm"],
+        ["arm", "on", "arm", "arm", "empty", "on"],
+        ["empty", "on", "arm", "on", "arm", "empty"],
+        ["on", "empty", "arm", "arm", "on", "empty"],
+        ["arm", "arm", "on", "empty", "on", "arm"]
+      ];
+
+      function pickPattern(index, sessionSalt) {
+        var useTick = pseudoRandom(index, sessionSalt + 1.3) > 0.42;
+        if (useTick) {
+          var t3 = PATTERNS_2X3[Math.floor(pseudoRandom(index, sessionSalt + 5.7) * PATTERNS_2X3.length)];
+          return { cols: 2, rows: 3, cells: t3 };
+        }
+        var t2 = PATTERNS_2X2[Math.floor(pseudoRandom(index, sessionSalt + 9.1) * PATTERNS_2X2.length)];
+        return { cols: 2, rows: 2, cells: t2 };
+      }
+
+      function buildGeometricBurst(container, sessionSalt) {
+        if (!container) return;
+        container.innerHTML = "";
+        sessionSalt = sessionSalt || 3;
+        for (var i = 0; i < 22; i++) {
+          var wave = i % 2;
+          var lane = Math.floor(i / 2);
+          var r1 = pseudoRandom(lane, wave + sessionSalt + 1.7);
+          var r2 = pseudoRandom(lane, wave + sessionSalt + 4.2);
+          var r3 = pseudoRandom(lane, wave + sessionSalt + 9.4);
+          var angle = -Math.PI + r1 * Math.PI;
+          var dist = 56 + r2 * (wave === 0 ? 152 : 124);
+          var tx = Math.round(Math.cos(angle) * dist * (0.92 + r3 * 0.22));
+          var ty = Math.round(Math.sin(angle) * dist - (10 + r2 * 18));
+          var pattern = pickPattern(lane + wave * 13, sessionSalt);
+          var rot = Math.floor(pseudoRandom(lane, wave + sessionSalt + 6.1) * 4) * 90;
+          var cluster = document.createElement("span");
+          cluster.className = "review-geo-burst__cluster";
+          cluster.style.setProperty("--tx", tx + "px");
+          cluster.style.setProperty("--ty", ty + "px");
+          cluster.style.setProperty("--rot", rot + "deg");
+          cluster.style.setProperty("--cols", String(pattern.cols));
+          cluster.style.setProperty("--rows", String(pattern.rows));
+          cluster.style.setProperty("--delay", (wave * 150 + Math.floor(r3 * 95)) + "ms");
+          cluster.style.setProperty("--dur", (1240 + Math.floor(r1 * 560)) + "ms");
+          pattern.cells.forEach(function (state) {
+            var cell = document.createElement("span");
+            cell.className = "review-geo-burst__cell" + (state === "on" ? " is-on" : state === "arm" ? " is-arm" : "");
+            cluster.appendChild(cell);
+          });
+          container.appendChild(cluster);
+        }
+      }
+
+      function replayCompleteCelebration() {
+        var wrap = document.querySelector(".review-complete-wrap");
+        if (!wrap) return;
+        var glow = wrap.querySelector(".review-complete-glow");
+        var card = wrap.querySelector(".review-complete");
+        var mark = document.getElementById("review-complete-mark");
+        var burst = document.getElementById("review-geo-burst");
+        var enters = wrap.querySelectorAll(".review-complete-enter");
+        var markCells = wrap.querySelectorAll(".review-complete__mark-cell");
+
+        [glow, card].concat(Array.from(enters), Array.from(markCells)).forEach(function (el) {
+          if (!el) return;
+          el.style.animation = "none";
+          void el.offsetHeight;
+          el.style.animation = "";
+        });
+
+        buildCompleteMark(mark);
+        buildGeometricBurst(burst, 3);
+      }
+
+      buildCompleteMark(document.getElementById("review-complete-mark"));
+      buildGeometricBurst(document.getElementById("review-geo-burst"), 3);
+
+      function setState(state) {
+        root.dataset.reviewState = state;
+        var meta = stateMeta[state] || stateMeta.answering;
+        if (progress) progress.style.width = meta.bar + "%";
+        if (phase) phase.textContent = meta.phase;
+        document.querySelectorAll(".pixel-strip[data-pct]").forEach(function (strip) {
+          strip.setAttribute("data-pct", String(meta.pct));
+          fillStrip(strip, meta.pct, 5);
+        });
+        document.querySelectorAll(".seg button[data-state]").forEach(function (btn) {
+          btn.setAttribute("aria-pressed", btn.getAttribute("data-state") === state ? "true" : "false");
+        });
+        document.querySelectorAll(".review-margin .state-feedback, .review-margin .state-reading").forEach(function (el) {
+          el.style.display = state === "feedback" ? "" : "none";
+        });
+        if (state === "complete") replayCompleteCelebration();
+      }
+
+      document.querySelectorAll(".seg button[data-state]").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          setState(btn.getAttribute("data-state"));
+        });
+      });
+
+      document.getElementById("mode-light").addEventListener("click", function () {
+        root.dataset.appearanceMode = "light";
+        this.setAttribute("aria-pressed", "true");
+        document.getElementById("mode-night").setAttribute("aria-pressed", "false");
+      });
+      document.getElementById("mode-night").addEventListener("click", function () {
+        root.dataset.appearanceMode = "night";
+        this.setAttribute("aria-pressed", "true");
+        document.getElementById("mode-light").setAttribute("aria-pressed", "false");
+      });
+
+      setState("answering");
+    })();
+  </script>
+</body>
+</html>

@@ -4,7 +4,7 @@
      still on bespoke CSS (svg{display:block} icon shifts, button/list resets).
      We pull only theme + utilities; shadcn components style themselves.
    - shadcn's semantic tokens are BRIDGED to --syn-* (set by app/theme.ts), so
-     every shadcn component inherits the warm-graphite/ochre palette and flips
+     every shadcn component inherits the OKLCH Appearance palette and flips
      light/night automatically — no generic shadcn look, no second theme. */
 @layer theme, base, components, utilities;
 @import "tailwindcss/theme.css" layer(theme);

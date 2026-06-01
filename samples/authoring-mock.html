@@ -1,0 +1,1780 @@
+<!--
+  Synapse Authoring mock — card studio workflow
+  Version: 0.1.1-motion-pass
+  Date: 2026-06-02
+
+  Rework of the authoring panel: three-column studio instead of four competing
+  blocks. Sources rail · draft-card canvas · generation inspector.
+
+  Design references (web research):
+    · RemNote — configure → generate → per-card preview with accept/reject
+    · Cursor Composer — preview-then-approve diff review, not edit-first
+    · WordPress Suggest Mode — compact sidebar summary, inline accept/reject
+    · Notion — progressive disclosure; complexity on demand, calm canvas
+
+  Domain preserved: source-backed cards, approval gate before Review, Recall /
+  Cloze / Choice formats, evidence trace, local model only.
+-->
+<!DOCTYPE html>
+<html lang="en" data-appearance-mode="light" data-authoring-state="review">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Authoring — Histoire suisse · Synapse mock</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@420;500;560;650;680;700;720;760&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 32px; --s7: 48px;
+
+      --syn-canvas: oklch(0.972 0.0025 264);
+      --syn-panel: oklch(0.995 0.0012 264);
+      --syn-raised: oklch(0.999 0.0008 264);
+      --syn-sunken: oklch(0.955 0.0035 264);
+
+      --syn-ink: oklch(0.215 0.012 264);
+      --syn-muted: oklch(0.505 0.012 264);
+      --syn-faint: oklch(0.635 0.010 264);
+
+      --syn-border: oklch(0.916 0.004 264);
+      --syn-border-strong: oklch(0.868 0.006 264);
+      --syn-hairline: color-mix(in oklab, var(--syn-border) 65%, transparent);
+
+      --syn-primary: oklch(0.235 0.013 264);
+      --syn-primary-press: oklch(0.165 0.011 264);
+      --syn-on-primary: oklch(0.985 0.0015 264);
+      --syn-focus: oklch(0.55 0.165 264);
+      --syn-accent: oklch(0.55 0.165 264);
+      --syn-accent-soft: oklch(0.55 0.165 264 / 0.10);
+      --syn-on-accent: oklch(0.985 0.0015 264);
+
+      --syn-positive: oklch(0.605 0.118 156);
+      --syn-positive-soft: oklch(0.605 0.118 156 / 0.12);
+      --syn-danger: oklch(0.575 0.205 27);
+      --syn-danger-soft: oklch(0.575 0.205 27 / 0.10);
+      --syn-warn: oklch(0.72 0.14 78);
+      --syn-warn-soft: oklch(0.72 0.14 78 / 0.12);
+
+      --syn-font: Inter, system-ui, sans-serif;
+      --syn-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+      --syn-r-panel: 16px;
+      --syn-r-control: 10px;
+      --syn-r-card: 14px;
+
+      --pixel-empty: oklch(0.93 0.004 264);
+      --pixel-empty-border: oklch(0.885 0.006 264);
+      --pixel-filled: var(--syn-ink);
+      --pixel-hatch-line: oklch(1 0 0 / 0.38);
+      --pixel-hatch: repeating-linear-gradient(
+        -45deg, transparent 0, transparent 2px,
+        var(--pixel-hatch-line) 2px, var(--pixel-hatch-line) 3px
+      );
+
+      --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+      --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+      --dur-press: 120ms;
+      --dur-ui: 220ms;
+      --dur-enter: 280ms;
+      --syn-shadow:
+        0 1px 1px oklch(0.2 0.02 264 / 0.04),
+        0 8px 24px oklch(0.2 0.02 264 / 0.06);
+
+      --rail-w: 248px;
+      --inspector-w: 292px;
+      --pad: var(--s4);
+    }
+
+    [data-appearance-mode="night"] {
+      --syn-canvas: oklch(0.155 0.008 264);
+      --syn-panel: oklch(0.205 0.009 264);
+      --syn-raised: oklch(0.235 0.010 264);
+      --syn-sunken: oklch(0.165 0.008 264);
+      --syn-ink: oklch(0.955 0.004 264);
+      --syn-muted: oklch(0.715 0.012 264);
+      --syn-faint: oklch(0.565 0.012 264);
+      --syn-border: oklch(0.305 0.010 264);
+      --syn-border-strong: oklch(0.385 0.012 264);
+      --syn-hairline: color-mix(in oklab, var(--syn-border) 50%, transparent);
+      --syn-primary: oklch(0.965 0.003 264);
+      --syn-primary-press: oklch(0.88 0.005 264);
+      --syn-on-primary: oklch(0.185 0.009 264);
+      --syn-positive: oklch(0.72 0.13 156);
+      --syn-positive-soft: oklch(0.72 0.13 156 / 0.14);
+      --syn-danger: oklch(0.685 0.18 27);
+      --syn-danger-soft: oklch(0.685 0.18 27 / 0.12);
+      --syn-warn: oklch(0.78 0.12 78);
+      --syn-warn-soft: oklch(0.78 0.12 78 / 0.14);
+      --pixel-empty: oklch(0.225 0.008 264);
+      --pixel-empty-border: oklch(0.305 0.010 264);
+      --pixel-filled: oklch(0.92 0.004 264);
+      --pixel-hatch-line: oklch(0.155 0.008 264 / 0.4);
+      --syn-shadow:
+        0 1px 1px oklch(0 0 0 / 0.28),
+        0 12px 36px oklch(0 0 0 / 0.34);
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+
+    html {
+      color-scheme: light;
+      font-family: var(--syn-font);
+      -webkit-font-smoothing: antialiased;
+      text-rendering: optimizeLegibility;
+    }
+
+    [data-appearance-mode="night"] { color-scheme: dark; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: var(--syn-canvas);
+      color: var(--syn-ink);
+      font-size: 14px;
+      line-height: 1.45;
+    }
+
+    .num { font-variant-numeric: tabular-nums lining-nums; }
+
+    /* —— Demo chrome (not shipped) —— */
+    .demo-bar {
+      position: fixed;
+      bottom: var(--s4);
+      right: var(--s4);
+      z-index: 100;
+      display: flex;
+      flex-wrap: wrap;
+      gap: var(--s2);
+      padding: var(--s2);
+      background: var(--syn-panel);
+      border: 1px solid var(--syn-border);
+      border-radius: var(--syn-r-control);
+      box-shadow: var(--syn-shadow);
+    }
+
+    .demo-bar button {
+      border: 1px solid var(--syn-border);
+      border-radius: 8px;
+      background: var(--syn-sunken);
+      color: var(--syn-ink);
+      font: inherit;
+      font-size: 0.78rem;
+      font-weight: 650;
+      padding: 6px 10px;
+      cursor: pointer;
+      transition: transform var(--dur-press) var(--ease-out), background var(--dur-ui) var(--ease-out), border-color var(--dur-ui) var(--ease-out);
+    }
+
+    .demo-bar button:active {
+      transform: scale(0.97);
+    }
+
+    .demo-bar button[aria-pressed="true"] {
+      border-color: var(--syn-accent);
+      background: var(--syn-accent-soft);
+    }
+
+    /* —— App shell —— */
+    .authoring-app {
+      min-height: 100vh;
+      max-height: 100vh;
+      padding: var(--s4);
+      overflow: hidden;
+    }
+
+    .authoring-surface {
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      background: var(--syn-panel);
+      border-radius: var(--syn-r-panel);
+      box-shadow: var(--syn-shadow);
+      overflow: hidden;
+      opacity: 0;
+      transform: translateY(10px);
+      animation: surface-enter 460ms var(--ease-out) 40ms forwards;
+    }
+
+    @keyframes surface-enter {
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    /* —— Header —— */
+    .authoring-header {
+      flex: none;
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: var(--s5);
+      padding: var(--s5) var(--pad) var(--s4);
+      border-bottom: 1px solid var(--syn-hairline);
+    }
+
+    .authoring-header__copy {
+      position: relative;
+      min-width: 0;
+      display: grid;
+      gap: var(--s2);
+    }
+
+    /* Authoring tick — one filled cell, three empty, stair on 2×3 grid */
+    .authoring-mark {
+      display: grid;
+      grid-template-columns: repeat(2, 7px);
+      grid-template-rows: repeat(3, 7px);
+      gap: 3px;
+      flex: none;
+      pointer-events: none;
+    }
+
+    .authoring-mark__cell {
+      width: 7px;
+      height: 7px;
+      border-radius: 2px;
+      border: 1px solid var(--pixel-empty-border);
+      background: var(--pixel-empty);
+    }
+
+    .authoring-mark__cell.is-spacer {
+      visibility: hidden;
+      border-color: transparent;
+      background: transparent;
+    }
+
+    .authoring-mark__cell.is-on {
+      background: var(--pixel-hatch), var(--pixel-filled);
+      border-color: transparent;
+    }
+
+    .authoring-mark__cell:not(.is-spacer) {
+      opacity: 0;
+      transform: scale(0.92);
+      animation: mark-cell-in 340ms var(--ease-out) forwards;
+    }
+
+    .authoring-mark__cell:nth-child(1) { animation-delay: 90ms; }
+    .authoring-mark__cell:nth-child(2) { animation-delay: 130ms; }
+    .authoring-mark__cell:nth-child(3) { animation-delay: 170ms; }
+    .authoring-mark__cell:nth-child(6) { animation-delay: 210ms; }
+
+    @keyframes mark-cell-in {
+      to { opacity: 1; transform: scale(1); }
+    }
+
+    [data-authoring-state="generating"] .authoring-mark__cell.is-on {
+      animation:
+        mark-cell-in 340ms var(--ease-out) 90ms forwards,
+        mark-tick-pulse 2s var(--ease-in-out) 480ms infinite;
+    }
+
+    @keyframes mark-tick-pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.72; transform: scale(0.94); }
+    }
+
+    .t-label {
+      display: flex;
+      align-items: center;
+      gap: var(--s2);
+    }
+
+    .authoring-header__copy .t-label,
+    .authoring-header__copy .t-headline,
+    .authoring-header__copy .muted {
+      opacity: 0;
+      transform: translateY(6px);
+      animation: copy-rise 380ms var(--ease-out) forwards;
+    }
+
+    .authoring-header__copy .t-label { animation-delay: 80ms; }
+    .authoring-header__copy .t-headline { animation-delay: 130ms; }
+    .authoring-header__copy .muted { animation-delay: 180ms; }
+
+    @keyframes copy-rise {
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    .authoring-header__meta .chip {
+      opacity: 0;
+      transform: translateY(4px);
+      animation: copy-rise 340ms var(--ease-out) forwards;
+    }
+
+    .authoring-header__meta .chip:nth-child(1) { animation-delay: 220ms; }
+    .authoring-header__meta .chip:nth-child(2) { animation-delay: 260ms; }
+    .authoring-header__meta .chip:nth-child(3) { animation-delay: 300ms; }
+
+    .t-label {
+      margin: 0;
+      font-size: 0.72rem;
+      font-weight: 680;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--syn-faint);
+    }
+
+    .t-headline {
+      margin: 0;
+      font-size: clamp(1.35rem, 2.2vw, 1.65rem);
+      font-weight: 720;
+      letter-spacing: -0.025em;
+      line-height: 1.15;
+    }
+
+    .t-title {
+      margin: 0;
+      font-size: 0.98rem;
+      font-weight: 680;
+      letter-spacing: -0.012em;
+      line-height: 1.3;
+    }
+
+    .t-body {
+      margin: 0;
+      font-size: 0.92rem;
+      font-weight: 520;
+      line-height: 1.45;
+    }
+
+    .muted { color: var(--syn-muted); }
+    .faint { color: var(--syn-faint); font-size: 0.82rem; }
+
+    .authoring-header__meta {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: var(--s2);
+    }
+
+    .chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 9px;
+      border-radius: 999px;
+      border: 1px solid var(--syn-border);
+      background: var(--syn-sunken);
+      font-size: 0.78rem;
+      font-weight: 650;
+      color: var(--syn-muted);
+      white-space: nowrap;
+    }
+
+    .chip--accent {
+      border-color: color-mix(in oklab, var(--syn-accent) 35%, transparent);
+      background: var(--syn-accent-soft);
+      color: var(--syn-ink);
+    }
+
+    .chip--positive {
+      border-color: color-mix(in oklab, var(--syn-positive) 35%, transparent);
+      background: var(--syn-positive-soft);
+      color: var(--syn-ink);
+    }
+
+    /* Pipeline stepper — connected, not four boxes */
+    .pipeline {
+      flex: none;
+      display: flex;
+      align-items: center;
+      gap: 0;
+      padding: 0 var(--pad) var(--s4);
+      border-bottom: 1px solid var(--syn-hairline);
+      overflow-x: auto;
+    }
+
+    .pipeline__step {
+      display: flex;
+      align-items: center;
+      gap: var(--s2);
+      padding: var(--s2) var(--s3);
+      border: none;
+      background: transparent;
+      color: var(--syn-faint);
+      font: inherit;
+      font-size: 0.82rem;
+      font-weight: 650;
+      cursor: default;
+      white-space: nowrap;
+      transition: color var(--dur-ui) var(--ease-out);
+    }
+
+    .pipeline__step .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 999px;
+      border: 1.5px solid var(--syn-border-strong);
+      background: var(--syn-sunken);
+      flex: none;
+      transition:
+        background var(--dur-ui) var(--ease-out),
+        border-color var(--dur-ui) var(--ease-out),
+        box-shadow var(--dur-ui) var(--ease-out),
+        transform var(--dur-press) var(--ease-out);
+    }
+
+    .pipeline__step[data-state="done"] { color: var(--syn-muted); }
+    .pipeline__step[data-state="done"] .dot {
+      background: var(--syn-accent);
+      border-color: var(--syn-accent);
+      transform: scale(1);
+    }
+
+    .pipeline__step[data-state="active"] { color: var(--syn-ink); }
+    .pipeline__step[data-state="active"] .dot {
+      background: var(--syn-accent-soft);
+      border-color: var(--syn-accent);
+      box-shadow: 0 0 0 3px var(--syn-accent-soft);
+      animation: pipeline-pulse 2.2s var(--ease-in-out) infinite;
+    }
+
+    @keyframes pipeline-pulse {
+      0%, 100% { box-shadow: 0 0 0 3px var(--syn-accent-soft); }
+      50% { box-shadow: 0 0 0 5px color-mix(in oklab, var(--syn-accent-soft) 55%, transparent); }
+    }
+
+    .pipeline__connector {
+      width: 28px;
+      height: 1px;
+      background: var(--syn-border);
+      flex: none;
+      transform: scaleX(0.25);
+      transform-origin: left center;
+      transition:
+        transform 320ms var(--ease-out),
+        background 320ms var(--ease-out);
+    }
+
+    .pipeline__connector[data-state="done"] {
+      background: var(--syn-accent);
+      transform: scaleX(1);
+    }
+
+    /* —— Three-column body —— */
+    .authoring-body {
+      flex: 1;
+      min-height: 0;
+      display: grid;
+      grid-template-columns: var(--rail-w) minmax(0, 1fr) var(--inspector-w);
+    }
+
+    .authoring-body > section {
+      min-height: 0;
+      overflow: auto;
+    }
+
+    .authoring-body > section + section {
+      border-left: 1px solid var(--syn-hairline);
+    }
+
+    /* —— Source rail —— */
+    .source-rail {
+      display: flex;
+      flex-direction: column;
+      background: var(--syn-sunken);
+    }
+
+    .source-rail__head {
+      flex: none;
+      padding: var(--s4) var(--pad) var(--s3);
+      display: grid;
+      gap: var(--s1);
+    }
+
+    .source-rail__list {
+      flex: 1;
+      padding: 0 var(--pad);
+      display: grid;
+      gap: var(--s2);
+      align-content: start;
+    }
+
+    .source-item {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr) auto;
+      gap: var(--s2);
+      align-items: center;
+      width: 100%;
+      padding: 10px 11px;
+      border: 1px solid var(--syn-border);
+      border-radius: var(--syn-r-control);
+      background: var(--syn-panel);
+      color: inherit;
+      font: inherit;
+      text-align: left;
+      cursor: pointer;
+      transition:
+        transform var(--dur-press) var(--ease-out),
+        border-color var(--dur-ui) var(--ease-out),
+        background var(--dur-ui) var(--ease-out);
+    }
+
+    @media (hover: hover) and (pointer: fine) {
+      .source-item:hover { background: var(--syn-raised); }
+    }
+
+    .source-item:active {
+      transform: scale(0.985);
+    }
+
+    .source-item[aria-pressed="true"] {
+      border-color: var(--syn-accent);
+      background: var(--syn-accent-soft);
+    }
+
+    .source-item__mark {
+      width: 22px;
+      height: 22px;
+      display: grid;
+      place-items: center;
+      border-radius: 6px;
+      border: 1px solid var(--syn-border);
+      background: var(--syn-sunken);
+      font-size: 0.65rem;
+      font-weight: 760;
+      color: var(--syn-faint);
+      transition:
+        background var(--dur-ui) var(--ease-out),
+        border-color var(--dur-ui) var(--ease-out),
+        color var(--dur-ui) var(--ease-out),
+        transform var(--dur-press) var(--ease-out);
+    }
+
+    .source-item[aria-pressed="true"] .source-item__mark {
+      background: var(--syn-accent);
+      border-color: var(--syn-accent);
+      color: var(--syn-on-accent);
+      transform: scale(1.06);
+    }
+
+    .source-item__copy { min-width: 0; display: grid; gap: 1px; }
+    .source-item__title {
+      font-size: 0.88rem;
+      font-weight: 640;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .source-rail__ingest {
+      flex: none;
+      padding: var(--s4) var(--pad);
+      border-top: 1px solid var(--syn-hairline);
+    }
+
+    .ingest-toggle {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--s2);
+      padding: 10px 11px;
+      border: 1px dashed var(--syn-border-strong);
+      border-radius: var(--syn-r-control);
+      background: transparent;
+      color: var(--syn-muted);
+      font: inherit;
+      font-size: 0.84rem;
+      font-weight: 650;
+      cursor: pointer;
+      transition:
+        transform var(--dur-press) var(--ease-out),
+        background var(--dur-ui) var(--ease-out),
+        color var(--dur-ui) var(--ease-out);
+    }
+
+    @media (hover: hover) and (pointer: fine) {
+      .ingest-toggle:hover {
+        background: var(--syn-panel);
+        color: var(--syn-ink);
+      }
+    }
+
+    .ingest-toggle:active {
+      transform: scale(0.985);
+    }
+
+    .ingest-form {
+      display: grid;
+      grid-template-rows: 0fr;
+      opacity: 0;
+      overflow: hidden;
+      transition:
+        grid-template-rows 280ms var(--ease-out),
+        opacity 200ms var(--ease-out),
+        margin-top 280ms var(--ease-out);
+      margin-top: 0;
+    }
+
+    .ingest-form__inner {
+      min-height: 0;
+      display: grid;
+      gap: var(--s3);
+      overflow: hidden;
+    }
+
+    .source-rail[data-ingest-open="true"] .ingest-form {
+      grid-template-rows: 1fr;
+      opacity: 1;
+      margin-top: var(--s3);
+    }
+
+    .ingest-form label {
+      display: grid;
+      gap: 5px;
+      font-size: 0.76rem;
+      font-weight: 650;
+      color: var(--syn-muted);
+    }
+
+    .ingest-form input,
+    .ingest-form textarea {
+      width: 100%;
+      border: 1px solid var(--syn-border-strong);
+      border-radius: var(--syn-r-control);
+      background: var(--syn-panel);
+      color: var(--syn-ink);
+      font: inherit;
+      padding: 9px 10px;
+    }
+
+    .ingest-form textarea {
+      min-height: 88px;
+      resize: vertical;
+      line-height: 1.4;
+    }
+
+    /* —— Draft canvas —— */
+    .draft-canvas {
+      display: flex;
+      flex-direction: column;
+      background: var(--syn-panel);
+    }
+
+    .draft-canvas__head {
+      flex: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--s3);
+      padding: var(--s4) var(--pad) var(--s3);
+      position: sticky;
+      top: 0;
+      z-index: 2;
+      background: color-mix(in oklab, var(--syn-panel) 92%, transparent);
+      backdrop-filter: blur(8px);
+      border-bottom: 1px solid var(--syn-hairline);
+    }
+
+    .draft-canvas__stats {
+      display: flex;
+      flex-wrap: wrap;
+      gap: var(--s2);
+    }
+
+    .draft-canvas__list {
+      flex: 1;
+      padding: var(--s4) var(--pad) var(--s6);
+      display: grid;
+      gap: var(--s4);
+      align-content: start;
+    }
+
+    /* Empty / generating overlays */
+    .canvas-placeholder {
+      display: none;
+      padding: var(--s7) var(--s5);
+      text-align: center;
+      max-width: 420px;
+      margin: 0 auto;
+    }
+
+    [data-authoring-state="configure"] .canvas-placeholder--configure,
+    [data-authoring-state="generating"] .canvas-placeholder--generating {
+      display: grid;
+      gap: var(--s3);
+      animation: fade-rise var(--dur-enter) var(--ease-out) both;
+    }
+
+    @keyframes fade-rise {
+      from { opacity: 0; transform: translateY(8px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    [data-authoring-state="generating"] .placeholder-glyph span.is-on {
+      animation: glyph-breathe 1.8s var(--ease-in-out) infinite;
+    }
+
+    [data-authoring-state="generating"] .placeholder-glyph span.is-on:nth-child(1) { animation-delay: 0ms; }
+    [data-authoring-state="generating"] .placeholder-glyph span.is-on:nth-child(2) { animation-delay: 120ms; }
+    [data-authoring-state="generating"] .placeholder-glyph span.is-on:nth-child(4) { animation-delay: 240ms; }
+    [data-authoring-state="generating"] .placeholder-glyph span.is-on:nth-child(6) { animation-delay: 360ms; }
+    [data-authoring-state="generating"] .placeholder-glyph span.is-on:nth-child(8) { animation-delay: 480ms; }
+    [data-authoring-state="generating"] .placeholder-glyph span.is-on:nth-child(9) { animation-delay: 600ms; }
+
+    @keyframes glyph-breathe {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.38; }
+    }
+
+    [data-authoring-state="configure"] .draft-canvas__list,
+    [data-authoring-state="generating"] .draft-canvas__list {
+      display: none;
+    }
+
+    [data-authoring-state="configure"] .draft-canvas__head,
+    [data-authoring-state="generating"] .draft-canvas__head {
+      display: none;
+    }
+
+    .placeholder-glyph {
+      width: 48px;
+      height: 48px;
+      margin: 0 auto;
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 3px;
+    }
+
+    .placeholder-glyph span {
+      border: 1px solid var(--pixel-empty-border);
+      background: var(--pixel-empty);
+      border-radius: 2px;
+    }
+
+    .placeholder-glyph span.is-on {
+      background: var(--pixel-hatch), var(--pixel-filled);
+      border-color: transparent;
+    }
+
+    .draft-canvas__list.is-entering .draft-card,
+    [data-authoring-state="review"] .draft-canvas__list:not(.is-entering) .draft-card {
+      opacity: 0;
+      transform: translateY(8px);
+      animation: card-enter var(--dur-enter) var(--ease-out) forwards;
+    }
+
+    .draft-canvas__list.is-entering .draft-card:nth-child(1),
+    [data-authoring-state="review"] .draft-canvas__list:not(.is-entering) .draft-card:nth-child(1) { animation-delay: 0ms; }
+    .draft-canvas__list.is-entering .draft-card:nth-child(2),
+    [data-authoring-state="review"] .draft-canvas__list:not(.is-entering) .draft-card:nth-child(2) { animation-delay: 55ms; }
+    .draft-canvas__list.is-entering .draft-card:nth-child(3),
+    [data-authoring-state="review"] .draft-canvas__list:not(.is-entering) .draft-card:nth-child(3) { animation-delay: 110ms; }
+    .draft-canvas__list.is-entering .draft-card:nth-child(4),
+    [data-authoring-state="review"] .draft-canvas__list:not(.is-entering) .draft-card:nth-child(4) { animation-delay: 165ms; }
+    .draft-canvas__list.is-entering .draft-card:nth-child(5),
+    [data-authoring-state="review"] .draft-canvas__list:not(.is-entering) .draft-card:nth-child(5) { animation-delay: 220ms; }
+
+    @keyframes card-enter {
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    [data-authoring-state="review"] .draft-canvas__head {
+      animation: fade-rise var(--dur-enter) var(--ease-out) both;
+    }
+
+    /* Draft card — review-first, not form-first */
+    .draft-card {
+      position: relative;
+      display: grid;
+      grid-template-columns: 3px minmax(0, 1fr);
+      border: 1px solid var(--syn-border);
+      border-radius: var(--syn-r-card);
+      background: var(--syn-raised);
+      overflow: hidden;
+      transition:
+        border-color var(--dur-ui) var(--ease-out),
+        box-shadow var(--dur-ui) var(--ease-out),
+        transform var(--dur-press) var(--ease-out);
+    }
+
+    @media (hover: hover) and (pointer: fine) {
+      .draft-card:hover {
+        border-color: var(--syn-border-strong);
+        box-shadow: 0 2px 8px oklch(0.2 0.02 264 / 0.05);
+      }
+    }
+
+    .draft-card__accent {
+      background: var(--syn-border);
+      transition: background 320ms var(--ease-out);
+    }
+
+    .draft-card[data-status="valid"] .draft-card__accent { background: var(--syn-accent); }
+    .draft-card[data-status="rejected"] .draft-card__accent { background: var(--syn-danger); }
+    .draft-card[data-status="ratified"] .draft-card__accent { background: var(--syn-positive); }
+    .draft-card[data-status="queued"] .draft-card__accent { background: var(--syn-warn); }
+
+    .draft-card[data-status="rejected"] {
+      border-style: dashed;
+      opacity: 0.92;
+    }
+
+    .draft-card[data-status="ratified"] {
+      background: var(--syn-positive-soft);
+      border-color: color-mix(in oklab, var(--syn-positive) 30%, transparent);
+    }
+
+    .draft-card__body {
+      padding: var(--s4);
+      display: grid;
+      gap: var(--s3);
+    }
+
+    .draft-card__top {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: var(--s3);
+    }
+
+    .draft-card__meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: var(--s2);
+      align-items: center;
+    }
+
+    .format-glyph {
+      width: 28px;
+      height: 28px;
+      display: grid;
+      place-items: center;
+      border-radius: 7px;
+      border: 1px solid var(--syn-border);
+      background: var(--syn-sunken);
+      font-size: 0.62rem;
+      font-weight: 760;
+      letter-spacing: 0.02em;
+      color: var(--syn-muted);
+    }
+
+    .draft-card__question {
+      font-size: 1.05rem;
+      font-weight: 680;
+      letter-spacing: -0.018em;
+      line-height: 1.35;
+      max-width: 56ch;
+    }
+
+    .draft-card__answer {
+      padding: var(--s3);
+      border-radius: var(--syn-r-control);
+      background: var(--syn-sunken);
+      border: 1px solid var(--syn-hairline);
+    }
+
+    .draft-card__answer-label {
+      font-size: 0.72rem;
+      font-weight: 680;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--syn-faint);
+      margin-bottom: 4px;
+    }
+
+    .draft-card__answer-text {
+      font-size: 0.9rem;
+      color: var(--syn-muted);
+      line-height: 1.45;
+    }
+
+    /* Choice options preview */
+    .choice-options {
+      display: grid;
+      gap: var(--s2);
+    }
+
+    .choice-option {
+      display: flex;
+      align-items: flex-start;
+      gap: var(--s2);
+      padding: 8px 10px;
+      border-radius: var(--syn-r-control);
+      border: 1px solid var(--syn-border);
+      background: var(--syn-panel);
+      font-size: 0.88rem;
+    }
+
+    .choice-option.is-correct {
+      border-color: color-mix(in oklab, var(--syn-positive) 40%, transparent);
+      background: var(--syn-positive-soft);
+    }
+
+    .choice-option__mark {
+      width: 18px;
+      height: 18px;
+      flex: none;
+      border-radius: 999px;
+      border: 1.5px solid var(--syn-border-strong);
+      margin-top: 1px;
+    }
+
+    .choice-option.is-correct .choice-option__mark {
+      border-color: var(--syn-positive);
+      background: var(--syn-positive);
+      box-shadow: inset 0 0 0 3px var(--syn-panel);
+    }
+
+    /* Source evidence — margin whisper, not buried details */
+    .draft-card__evidence {
+      display: flex;
+      align-items: flex-start;
+      gap: var(--s2);
+      padding-top: var(--s2);
+      border-top: 1px solid var(--syn-hairline);
+    }
+
+    .evidence-quote {
+      flex: 1;
+      min-width: 0;
+      font-size: 0.82rem;
+      color: var(--syn-faint);
+      line-height: 1.4;
+      font-style: italic;
+    }
+
+    .evidence-quote::before { content: "\201C"; }
+    .evidence-quote::after { content: "\201D"; }
+
+    .evidence-loc {
+      flex: none;
+      font-family: var(--syn-mono);
+      font-size: 0.68rem;
+      color: var(--syn-faint);
+      padding: 3px 6px;
+      border-radius: 5px;
+      background: var(--syn-sunken);
+      border: 1px solid var(--syn-hairline);
+    }
+
+    /* Validation issues */
+    .draft-card__issues {
+      display: grid;
+      gap: var(--s1);
+      padding: var(--s3);
+      border-radius: var(--syn-r-control);
+      background: var(--syn-danger-soft);
+      border: 1px solid color-mix(in oklab, var(--syn-danger) 35%, transparent);
+      font-size: 0.82rem;
+      color: var(--syn-danger);
+    }
+
+    .draft-card__issues p { margin: 0; }
+
+    /* Action bar — three actions max visible */
+    .draft-card__actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: var(--s2);
+      padding-top: var(--s2);
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 8px 14px;
+      border-radius: var(--syn-r-control);
+      border: 1px solid transparent;
+      font: inherit;
+      font-size: 0.84rem;
+      font-weight: 650;
+      cursor: pointer;
+      transition:
+        transform var(--dur-press) var(--ease-out),
+        background var(--dur-ui) var(--ease-out),
+        border-color var(--dur-ui) var(--ease-out);
+    }
+
+    .btn:active:not(:disabled) {
+      transform: scale(0.97);
+    }
+
+    .btn--primary {
+      background: var(--syn-primary);
+      color: var(--syn-on-primary);
+    }
+
+    .btn--outline {
+      background: transparent;
+      border-color: var(--syn-border-strong);
+      color: var(--syn-ink);
+    }
+
+    .btn--ghost {
+      background: transparent;
+      border-color: transparent;
+      color: var(--syn-muted);
+    }
+
+    @media (hover: hover) and (pointer: fine) {
+      .btn--primary:hover { background: var(--syn-primary-press); }
+      .btn--outline:hover { background: var(--syn-sunken); }
+      .btn--ghost:hover {
+        background: var(--syn-sunken);
+        color: var(--syn-ink);
+      }
+    }
+
+    .btn--sm { padding: 6px 11px; font-size: 0.8rem; }
+
+    .btn:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    .draft-card[data-status="ratified"] .draft-card__actions .btn--primary {
+      background: var(--syn-positive);
+    }
+
+    /* Edit mode (inline, not separate panel) */
+    .draft-card[data-editing="true"] .draft-card__display { display: none; }
+    .draft-card[data-editing="true"] .draft-card__edit { display: grid; }
+    .draft-card__edit { display: none; gap: var(--s3); }
+    .draft-card__edit label {
+      display: grid;
+      gap: 5px;
+      font-size: 0.76rem;
+      font-weight: 650;
+      color: var(--syn-muted);
+    }
+    .draft-card__edit input,
+    .draft-card__edit textarea {
+      width: 100%;
+      border: 1px solid var(--syn-border-strong);
+      border-radius: var(--syn-r-control);
+      background: var(--syn-panel);
+      color: var(--syn-ink);
+      font: inherit;
+      padding: 9px 10px;
+    }
+    .draft-card__edit textarea { min-height: 72px; resize: vertical; }
+
+    /* —— Generation inspector —— */
+    .gen-inspector {
+      display: flex;
+      flex-direction: column;
+      background: var(--syn-sunken);
+    }
+
+    .gen-inspector__head {
+      flex: none;
+      padding: var(--s4) var(--pad) var(--s3);
+      display: grid;
+      gap: var(--s1);
+    }
+
+    .gen-inspector__body {
+      flex: 1;
+      padding: 0 var(--pad) var(--s4);
+      display: grid;
+      gap: var(--s4);
+      align-content: start;
+    }
+
+    .gen-inspector__foot {
+      flex: none;
+      padding: var(--s4) var(--pad);
+      border-top: 1px solid var(--syn-hairline);
+      display: grid;
+      gap: var(--s3);
+      background: var(--syn-panel);
+    }
+
+    .inspector-block {
+      display: grid;
+      gap: var(--s3);
+    }
+
+    .inspector-block__label {
+      font-size: 0.72rem;
+      font-weight: 680;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      color: var(--syn-faint);
+    }
+
+    /* Card type toggles — compact chips, not tall recipe cards */
+    .type-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: var(--s2);
+    }
+
+    .type-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 7px 11px;
+      border-radius: 999px;
+      border: 1px solid var(--syn-border);
+      background: var(--syn-panel);
+      color: var(--syn-muted);
+      font: inherit;
+      font-size: 0.82rem;
+      font-weight: 650;
+      cursor: pointer;
+      transition:
+        transform var(--dur-press) var(--ease-out),
+        border-color var(--dur-ui) var(--ease-out),
+        background var(--dur-ui) var(--ease-out),
+        color var(--dur-ui) var(--ease-out);
+    }
+
+    .type-chip:active {
+      transform: scale(0.97);
+    }
+
+    @media (hover: hover) and (pointer: fine) {
+      .type-chip:hover { background: var(--syn-raised); color: var(--syn-ink); }
+    }
+
+    .type-chip[aria-pressed="true"] {
+      border-color: var(--syn-accent);
+      background: var(--syn-accent-soft);
+      color: var(--syn-ink);
+    }
+
+    .type-chip__dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 999px;
+      background: var(--syn-border-strong);
+      transition: background var(--dur-ui) var(--ease-out), transform var(--dur-press) var(--ease-out);
+    }
+
+    .type-chip[aria-pressed="true"] .type-chip__dot {
+      background: var(--syn-accent);
+      transform: scale(1.25);
+    }
+
+    /* Preview strip */
+    .preview-summary {
+      display: grid;
+      gap: var(--s2);
+      padding: var(--s3);
+      border-radius: var(--syn-r-control);
+      border: 1px solid var(--syn-border);
+      background: var(--syn-panel);
+    }
+
+    .preview-summary__row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--s2);
+      font-size: 0.84rem;
+      color: var(--syn-muted);
+    }
+
+    .preview-summary__row strong {
+      color: var(--syn-ink);
+      font-weight: 680;
+    }
+
+    /* Language row */
+    .lang-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: var(--s2);
+    }
+
+    .lang-row label {
+      display: grid;
+      gap: 5px;
+      font-size: 0.76rem;
+      font-weight: 650;
+      color: var(--syn-muted);
+    }
+
+    .lang-row select {
+      width: 100%;
+      border: 1px solid var(--syn-border-strong);
+      border-radius: var(--syn-r-control);
+      background: var(--syn-panel);
+      color: var(--syn-ink);
+      font: inherit;
+      padding: 8px 9px;
+    }
+
+    /* Generation progress */
+    .gen-progress {
+      display: none;
+      gap: var(--s3);
+      padding: var(--s3);
+      border-radius: var(--syn-r-control);
+      border: 1px solid var(--syn-border-strong);
+      background: var(--syn-panel);
+    }
+
+    [data-authoring-state="generating"] .gen-progress {
+      display: grid;
+      animation: fade-rise var(--dur-enter) var(--ease-out) both;
+    }
+    [data-authoring-state="generating"] .gen-inspector__foot .btn--primary { opacity: 0.5; pointer-events: none; }
+
+    .gen-progress__track {
+      height: 3px;
+      border-radius: 999px;
+      background: var(--syn-sunken);
+      overflow: hidden;
+    }
+
+    .gen-progress__track span {
+      display: block;
+      height: 100%;
+      width: 42%;
+      border-radius: inherit;
+      background: linear-gradient(90deg, transparent, var(--syn-accent), transparent);
+      animation: gen-wait 1.4s linear infinite;
+    }
+
+    @keyframes gen-wait {
+      from { transform: translateX(-120%); }
+      to { transform: translateX(320%); }
+    }
+
+    /* Diagnostics — collapsed by default */
+    .diag {
+      border: 1px solid var(--syn-border);
+      border-radius: var(--syn-r-control);
+      background: var(--syn-panel);
+      color: var(--syn-muted);
+    }
+
+    .diag summary {
+      cursor: pointer;
+      list-style: none;
+      padding: 9px 11px;
+      font-size: 0.8rem;
+      font-weight: 650;
+      color: var(--syn-muted);
+    }
+
+    .diag summary::-webkit-details-marker { display: none; }
+
+    .diag__body {
+      padding: 0 11px 11px;
+      font-family: var(--syn-mono);
+      font-size: 0.72rem;
+      line-height: 1.5;
+      color: var(--syn-faint);
+    }
+
+    /* Approve flash — brief confirmation on primary action */
+    .draft-card.is-approved-flash {
+      animation: approve-flash 520ms var(--ease-out);
+    }
+
+    @keyframes approve-flash {
+      0% { box-shadow: 0 0 0 0 color-mix(in oklab, var(--syn-positive) 0%, transparent); }
+      35% { box-shadow: 0 0 0 4px color-mix(in oklab, var(--syn-positive) 28%, transparent); }
+      100% { box-shadow: 0 2px 8px oklch(0.2 0.02 264 / 0.05); }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .authoring-surface,
+      .authoring-header__copy .t-label,
+      .authoring-header__copy .t-headline,
+      .authoring-header__copy .muted,
+      .authoring-header__meta .chip,
+      .authoring-mark__cell:not(.is-spacer),
+      .draft-canvas__list .draft-card,
+      .draft-canvas__head,
+      .canvas-placeholder,
+      .gen-progress,
+      .pipeline__step[data-state="active"] .dot {
+        animation: none !important;
+        opacity: 1 !important;
+        transform: none !important;
+      }
+
+      .pipeline__connector {
+        transform: scaleX(1);
+      }
+
+      .pipeline__step[data-state="active"] .dot {
+        box-shadow: 0 0 0 3px var(--syn-accent-soft);
+      }
+
+      .gen-progress__track span,
+      [data-authoring-state="generating"] .authoring-mark__cell.is-on,
+      [data-authoring-state="generating"] .placeholder-glyph span.is-on {
+        animation: none !important;
+      }
+
+      .btn:active:not(:disabled),
+      .source-item:active,
+      .type-chip:active,
+      .ingest-toggle:active,
+      .demo-bar button:active {
+        transform: none;
+      }
+    }
+
+    /* Responsive */
+    @media (max-width: 1080px) {
+      .authoring-body {
+        grid-template-columns: 220px minmax(0, 1fr);
+      }
+      .gen-inspector {
+        position: fixed;
+        right: var(--s4);
+        bottom: calc(var(--s4) + 52px);
+        width: min(320px, calc(100vw - 32px));
+        max-height: 60vh;
+        border-radius: var(--syn-r-panel);
+        border: 1px solid var(--syn-border);
+        box-shadow: var(--syn-shadow);
+        z-index: 50;
+      }
+    }
+
+    @media (max-width: 720px) {
+      .authoring-body { grid-template-columns: 1fr; }
+      .source-rail { display: none; }
+      .authoring-header { flex-direction: column; }
+    }
+  </style>
+</head>
+<body>
+  <div class="authoring-app">
+    <div class="authoring-surface">
+      <header class="authoring-header">
+        <div class="authoring-header__copy">
+          <p class="t-label">
+            <span class="authoring-mark" aria-hidden="true">
+              <span class="authoring-mark__cell is-on"></span>
+              <span class="authoring-mark__cell"></span>
+              <span class="authoring-mark__cell"></span>
+              <span class="authoring-mark__cell is-spacer"></span>
+              <span class="authoring-mark__cell is-spacer"></span>
+              <span class="authoring-mark__cell"></span>
+            </span>
+            Authoring · Histoire suisse
+          </p>
+          <h1 class="t-headline">Build review cards from source</h1>
+          <p class="muted">Generated outside Review · approval required before study</p>
+        </div>
+        <div class="authoring-header__meta">
+          <span class="chip chip--accent">Source-backed</span>
+          <span class="chip">Approval required</span>
+          <span class="chip num">12 sections · FR → FR</span>
+        </div>
+      </header>
+
+      <nav class="pipeline" aria-label="Authoring progress">
+        <span class="pipeline__step" data-state="done"><span class="dot"></span> Material</span>
+        <span class="pipeline__connector" data-state="done"></span>
+        <span class="pipeline__step" data-state="done"><span class="dot"></span> Card types</span>
+        <span class="pipeline__connector" data-state="done"></span>
+        <span class="pipeline__step" data-state="done"><span class="dot"></span> Generate</span>
+        <span class="pipeline__connector" data-state="done"></span>
+        <span class="pipeline__step" data-state="active"><span class="dot"></span> Approve</span>
+      </nav>
+
+      <div class="authoring-body">
+        <!-- Left: sources -->
+        <section class="source-rail" data-ingest-open="false">
+          <div class="source-rail__head">
+            <p class="t-label">Material</p>
+            <h2 class="t-title">Sources</h2>
+            <p class="faint"><span class="num">1</span> selected · <span class="num">12</span> sections</p>
+          </div>
+          <div class="source-rail__list" role="list">
+            <button type="button" class="source-item" aria-pressed="true" role="listitem">
+              <span class="source-item__mark">✓</span>
+              <span class="source-item__copy">
+                <span class="source-item__title">Histoire de la Suisse</span>
+                <span class="faint">Ready · FR</span>
+              </span>
+              <span class="chip num">12</span>
+            </button>
+            <button type="button" class="source-item" aria-pressed="false" role="listitem">
+              <span class="source-item__mark">·</span>
+              <span class="source-item__copy">
+                <span class="source-item__title">Confédération — notes</span>
+                <span class="faint">Ready · FR</span>
+              </span>
+              <span class="chip num">4</span>
+            </button>
+          </div>
+          <div class="source-rail__ingest">
+            <button type="button" class="ingest-toggle" id="ingest-toggle">
+              <span>Add material</span>
+              <span class="faint">Markdown</span>
+            </button>
+            <div class="ingest-form">
+              <div class="ingest-form__inner">
+              <label>
+                Title
+                <input type="text" placeholder="Lecture notes…">
+              </label>
+              <label>
+                Content
+                <textarea placeholder="Paste source text…"></textarea>
+              </label>
+              <button type="button" class="btn btn--outline btn--sm">Add source</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Center: draft cards -->
+        <section class="draft-canvas">
+          <div class="canvas-placeholder canvas-placeholder--configure">
+            <div class="placeholder-glyph" aria-hidden="true">
+              <span class="is-on"></span><span></span><span class="is-on"></span>
+              <span></span><span class="is-on"></span><span></span>
+              <span class="is-on"></span><span></span><span class="is-on"></span>
+            </div>
+            <h2 class="t-title">Select material and card types</h2>
+            <p class="muted">Preview your run in the inspector, then generate draft cards here for approval.</p>
+          </div>
+
+          <div class="canvas-placeholder canvas-placeholder--generating">
+            <div class="placeholder-glyph" aria-hidden="true">
+              <span class="is-on"></span><span class="is-on"></span><span></span>
+              <span class="is-on"></span><span></span><span class="is-on"></span>
+              <span></span><span class="is-on"></span><span class="is-on"></span>
+            </div>
+            <h2 class="t-title">Generating draft cards…</h2>
+            <p class="muted">Local model is working through <span class="num">3</span> card types across <span class="num">12</span> source sections.</p>
+          </div>
+
+          <div class="draft-canvas__head">
+            <div>
+              <p class="t-label">Draft cards</p>
+              <h2 class="t-title"><span class="num">6</span> generated · approve to add to Review</h2>
+            </div>
+            <div class="draft-canvas__stats">
+              <span class="chip chip--positive num">3 ready</span>
+              <span class="chip num">1 rejected</span>
+              <span class="chip num">1 in review</span>
+              <span class="chip num">1 approved</span>
+            </div>
+          </div>
+
+          <div class="draft-canvas__list is-entering">
+            <!-- Recall card — ready -->
+            <article class="draft-card" data-status="valid" data-editing="false">
+              <div class="draft-card__accent"></div>
+              <div class="draft-card__body">
+                <div class="draft-card__top">
+                  <div class="draft-card__meta">
+                    <span class="format-glyph">RCL</span>
+                    <span class="chip">Recall</span>
+                    <span class="chip">Ready</span>
+                  </div>
+                </div>
+                <div class="draft-card__display">
+                  <p class="draft-card__question">Quelle date marque le mythe fondateur de la Confédération suisse ?</p>
+                  <div class="draft-card__answer">
+                    <div class="draft-card__answer-label">Expected recall</div>
+                    <p class="draft-card__answer-text">1er août 1291 — pacte entre Uri, Schwyz et Unterwalden sur le Grütli.</p>
+                  </div>
+                  <div class="draft-card__evidence">
+                    <p class="evidence-quote">Le mythe fondateur date du 1er août 1291 : un pacte entre Uri, Schwyz et Unterwalden sur le Grütli.</p>
+                    <span class="evidence-loc">§2 · 184-268</span>
+                  </div>
+                </div>
+                <div class="draft-card__edit">
+                  <label>Learner prompt<input type="text" value="Quelle date marque le mythe fondateur de la Confédération suisse ?"></label>
+                  <label>Expected answer<textarea>1er août 1291 — pacte entre Uri, Schwyz et Unterwalden sur le Grütli.</textarea></label>
+                </div>
+                <div class="draft-card__actions">
+                  <button type="button" class="btn btn--primary btn--sm">Approve for Review</button>
+                  <button type="button" class="btn btn--outline btn--sm" data-edit-toggle>Edit</button>
+                  <button type="button" class="btn btn--ghost btn--sm">Discard</button>
+                </div>
+              </div>
+            </article>
+
+            <!-- Cloze card — ready -->
+            <article class="draft-card" data-status="valid" data-editing="false">
+              <div class="draft-card__accent"></div>
+              <div class="draft-card__body">
+                <div class="draft-card__top">
+                  <div class="draft-card__meta">
+                    <span class="format-glyph">CLZ</span>
+                    <span class="chip">Cloze</span>
+                    <span class="chip">Ready</span>
+                  </div>
+                </div>
+                <div class="draft-card__display">
+                  <p class="draft-card__question">La Constitution fédérale de <strong>[…]</strong> fonde la Confédération suisse moderne.</p>
+                  <div class="draft-card__answer">
+                    <div class="draft-card__answer-label">Hidden term</div>
+                    <p class="draft-card__answer-text">1848</p>
+                  </div>
+                  <div class="draft-card__evidence">
+                    <p class="evidence-quote">La Constitution fédérale de 1848 fonde la Confédération suisse moderne.</p>
+                    <span class="evidence-loc">§5 · 92-156</span>
+                  </div>
+                </div>
+                <div class="draft-card__actions">
+                  <button type="button" class="btn btn--primary btn--sm">Approve for Review</button>
+                  <button type="button" class="btn btn--outline btn--sm">Edit</button>
+                  <button type="button" class="btn btn--ghost btn--sm">Discard</button>
+                </div>
+              </div>
+            </article>
+
+            <!-- Choice card — rejected -->
+            <article class="draft-card" data-status="rejected" data-editing="false">
+              <div class="draft-card__accent"></div>
+              <div class="draft-card__body">
+                <div class="draft-card__top">
+                  <div class="draft-card__meta">
+                    <span class="format-glyph">CHC</span>
+                    <span class="chip">Choice</span>
+                    <span class="chip">Rejected</span>
+                  </div>
+                </div>
+                <div class="draft-card__display">
+                  <p class="draft-card__question">Quelle bataille a renforcé l'expansion confédérale en 1386 ?</p>
+                  <div class="choice-options">
+                    <div class="choice-option"><span class="choice-option__mark"></span> Morgarten</div>
+                    <div class="choice-option is-correct"><span class="choice-option__mark"></span> Sempach</div>
+                    <div class="choice-option"><span class="choice-option__mark"></span> Marignan</div>
+                  </div>
+                  <div class="draft-card__issues">
+                    <p>Correct option lacks rationale — required for contrastive choice cards.</p>
+                  </div>
+                  <div class="draft-card__evidence">
+                    <p class="evidence-quote">1386 : victoire de Sempach, qui renforce l'expansion confédérale.</p>
+                    <span class="evidence-loc">§2 · 310-368</span>
+                  </div>
+                </div>
+                <div class="draft-card__actions">
+                  <button type="button" class="btn btn--outline btn--sm">Repair draft</button>
+                  <button type="button" class="btn btn--outline btn--sm">Edit</button>
+                  <button type="button" class="btn btn--ghost btn--sm">Discard</button>
+                </div>
+              </div>
+            </article>
+
+            <!-- Queued for ratification -->
+            <article class="draft-card" data-status="queued" data-editing="false">
+              <div class="draft-card__accent"></div>
+              <div class="draft-card__body">
+                <div class="draft-card__top">
+                  <div class="draft-card__meta">
+                    <span class="format-glyph">RCL</span>
+                    <span class="chip">Recall</span>
+                    <span class="chip">Awaiting approval</span>
+                  </div>
+                </div>
+                <div class="draft-card__display">
+                  <p class="draft-card__question">Combien de cantons compte la Confédération suisse aujourd'hui ?</p>
+                  <div class="draft-card__answer">
+                    <div class="draft-card__answer-label">Expected recall</div>
+                    <p class="draft-card__answer-text">26 cantons</p>
+                  </div>
+                  <div class="draft-card__evidence">
+                    <p class="evidence-quote">La Confédération compte 26 cantons et quatre langues nationales.</p>
+                    <span class="evidence-loc">§6 · 44-98</span>
+                  </div>
+                </div>
+                <div class="draft-card__actions">
+                  <button type="button" class="btn btn--primary btn--sm">Add to Review</button>
+                  <button type="button" class="btn btn--ghost btn--sm">Discard</button>
+                </div>
+              </div>
+            </article>
+
+            <!-- Ratified -->
+            <article class="draft-card" data-status="ratified" data-editing="false">
+              <div class="draft-card__accent"></div>
+              <div class="draft-card__body">
+                <div class="draft-card__top">
+                  <div class="draft-card__meta">
+                    <span class="format-glyph">RCL</span>
+                    <span class="chip chip--positive">Review card</span>
+                  </div>
+                </div>
+                <div class="draft-card__display">
+                  <p class="draft-card__question">Quel traité de 1648 confirme l'indépendance de facto de la Confédération ?</p>
+                  <div class="draft-card__answer">
+                    <div class="draft-card__answer-label">Expected recall</div>
+                    <p class="draft-card__answer-text">Traité de Westphalie</p>
+                  </div>
+                </div>
+                <div class="draft-card__actions">
+                  <button type="button" class="btn btn--primary btn--sm" disabled>In Review queue</button>
+                </div>
+              </div>
+            </article>
+          </div>
+        </section>
+
+        <!-- Right: generation inspector -->
+        <aside class="gen-inspector">
+          <div class="gen-inspector__head">
+            <p class="t-label">Generate</p>
+            <h2 class="t-title">Run settings</h2>
+          </div>
+          <div class="gen-inspector__body">
+            <div class="inspector-block">
+              <span class="inspector-block__label">Card types</span>
+              <div class="type-chips" role="group" aria-label="Card types">
+                <button type="button" class="type-chip" aria-pressed="true"><span class="type-chip__dot"></span> Recall</button>
+                <button type="button" class="type-chip" aria-pressed="true"><span class="type-chip__dot"></span> Cloze</button>
+                <button type="button" class="type-chip" aria-pressed="true"><span class="type-chip__dot"></span> Choice</button>
+              </div>
+            </div>
+
+            <div class="inspector-block">
+              <span class="inspector-block__label">Preview</span>
+              <div class="preview-summary">
+                <div class="preview-summary__row"><span>Source sections</span><strong class="num">12</strong></div>
+                <div class="preview-summary__row"><span>Card types</span><strong class="num">3</strong></div>
+                <div class="preview-summary__row"><span>Language</span><strong>FR → FR</strong></div>
+                <div class="preview-summary__row"><span>Est. draft cards</span><strong class="num">~18</strong></div>
+              </div>
+            </div>
+
+            <div class="inspector-block">
+              <span class="inspector-block__label">Language policy</span>
+              <div class="lang-row">
+                <label>Source
+                  <select><option selected>FR</option><option>EN</option><option>DE</option></select>
+                </label>
+                <label>Output
+                  <select><option selected>FR</option><option>EN</option><option>DE</option></select>
+                </label>
+              </div>
+            </div>
+
+            <div class="gen-progress" role="status" aria-live="polite">
+              <p class="t-body">Model generating…</p>
+              <p class="faint">Mapping source chunks to Recall prompts</p>
+              <div class="gen-progress__track"><span></span></div>
+            </div>
+
+            <details class="diag">
+              <summary>Developer diagnostics</summary>
+              <div class="diag__body">
+                provider: local-authoring<br>
+                execution: on-device<br>
+                status: available<br>
+                trace: gen-7f3a2b
+              </div>
+            </details>
+          </div>
+          <div class="gen-inspector__foot">
+            <button type="button" class="btn btn--outline">Preview run</button>
+            <button type="button" class="btn btn--primary">Generate draft cards</button>
+          </div>
+        </aside>
+      </div>
+    </div>
+  </div>
+
+  <!-- Demo controls — not shipped -->
+  <div class="demo-bar" aria-label="Mock state controls">
+    <button type="button" data-state="configure" aria-pressed="false">Configure</button>
+    <button type="button" data-state="generating" aria-pressed="false">Generating</button>
+    <button type="button" data-state="review" aria-pressed="true">Review</button>
+    <button type="button" id="theme-toggle">Night</button>
+  </div>
+
+  <script>
+    (function () {
+      var root = document.documentElement;
+      var demoButtons = document.querySelectorAll(".demo-bar button[data-state]");
+      var cardList = document.querySelector(".draft-canvas__list");
+
+      demoButtons.forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          var state = btn.getAttribute("data-state");
+          root.setAttribute("data-authoring-state", state);
+          demoButtons.forEach(function (b) {
+            b.setAttribute("aria-pressed", b === btn ? "true" : "false");
+          });
+          updatePipeline(state);
+          if (state === "review") replayCardEnter();
+        });
+      });
+
+      function replayCardEnter() {
+        if (!cardList) return;
+        cardList.classList.remove("is-entering");
+        void cardList.offsetWidth;
+        cardList.classList.add("is-entering");
+      }
+
+      function updatePipeline(state) {
+        var steps = document.querySelectorAll(".pipeline__step");
+        var connectors = document.querySelectorAll(".pipeline__connector");
+        var map = {
+          configure: [0, 1, 0, 0],
+          generating: [2, 2, 1, 0],
+          review: [2, 2, 2, 1]
+        };
+        var states = map[state] || map.review;
+        steps.forEach(function (step, i) {
+          var s = states[i] === 2 ? "done" : states[i] === 1 ? "active" : "todo";
+          step.setAttribute("data-state", s === "todo" ? "" : s);
+        });
+        connectors.forEach(function (conn, i) {
+          conn.setAttribute("data-state", states[i + 1] >= 1 ? "done" : "");
+        });
+      }
+
+      document.getElementById("ingest-toggle").addEventListener("click", function () {
+        var rail = document.querySelector(".source-rail");
+        var open = rail.getAttribute("data-ingest-open") === "true";
+        rail.setAttribute("data-ingest-open", open ? "false" : "true");
+      });
+
+      document.getElementById("theme-toggle").addEventListener("click", function () {
+        var night = root.getAttribute("data-appearance-mode") === "night";
+        root.setAttribute("data-appearance-mode", night ? "light" : "night");
+        this.textContent = night ? "Night" : "Light";
+      });
+
+      document.querySelectorAll(".type-chip").forEach(function (chip) {
+        chip.addEventListener("click", function () {
+          var pressed = chip.getAttribute("aria-pressed") === "true";
+          chip.setAttribute("aria-pressed", pressed ? "false" : "true");
+        });
+      });
+
+      document.querySelectorAll("[data-edit-toggle]").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          var card = btn.closest(".draft-card");
+          var editing = card.getAttribute("data-editing") === "true";
+          card.setAttribute("data-editing", editing ? "false" : "true");
+          btn.textContent = editing ? "Edit" : "Save";
+        });
+      });
+
+      document.querySelectorAll(".source-item").forEach(function (item) {
+        item.addEventListener("click", function () {
+          var pressed = item.getAttribute("aria-pressed") === "true";
+          item.setAttribute("aria-pressed", pressed ? "false" : "true");
+          item.querySelector(".source-item__mark").textContent = pressed ? "·" : "✓";
+        });
+      });
+
+      document.querySelectorAll(".draft-card .btn--primary").forEach(function (btn) {
+        if (btn.disabled) return;
+        btn.addEventListener("click", function () {
+          var card = btn.closest(".draft-card");
+          if (!card || card.dataset.status === "ratified") return;
+          card.classList.remove("is-approved-flash");
+          void card.offsetWidth;
+          card.classList.add("is-approved-flash");
+          window.setTimeout(function () {
+            card.classList.remove("is-approved-flash");
+          }, 520);
+        });
+      });
+    })();
+  </script>
+</body>
+</html>

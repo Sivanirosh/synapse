@@ -21,7 +21,7 @@ import { LoadingState, RecoveryNotice } from "../components/UxState";
 import { dataClient } from "../data/client";
 import { classifyRecovery } from "../data/recovery";
 import type { Dashboard, StudyContextSummary } from "../data/model";
-import { AuthoringScreen } from "../screens/AuthoringScreen";
+import { AuthoringDeckStartScreen, AuthoringScreen } from "../screens/AuthoringScreen";
 import { DeckLibraryScreen } from "../screens/DeckLibraryScreen";
 import { HomeScreen } from "../screens/HomeScreen";
 import { ChatScreen } from "../screens/ChatScreen";
@@ -33,6 +33,7 @@ import { loadModelConnectionSnapshot } from "./modelConnectionStatus";
 import { toast } from "sonner";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { useInterfaceText } from "./locale";
 
 export type AppShellProps = {
   readonly resolvedMode: ResolvedAppearanceMode;
@@ -43,6 +44,7 @@ export type AppShellProps = {
 };
 
 export function AppShell(props: AppShellProps) {
+  const text = useInterfaceText();
   const [dashboard, setDashboard] = useState<Dashboard | null>(null);
   const [dashboardError, setDashboardError] = useState<string | null>(null);
   const [screen, setScreen] = useState<Screen>("home");
@@ -133,7 +135,7 @@ export function AppShell(props: AppShellProps) {
       setLocalModelChecking(true);
       const nextModel = await dataClient.checkLocalModel();
       setLocalModel(nextModel);
-      toast.success("Model connection saved");
+      toast.success(text.message("toast.modelConnectionSaved"));
     } catch (error) {
       const message = error instanceof Error ? error.message : "Model connection update failed";
       setModelConnectionError(message);
@@ -180,7 +182,7 @@ export function AppShell(props: AppShellProps) {
       setLocalModelChecking(true);
       const nextModel = await dataClient.checkLocalModel();
       setLocalModel(nextModel);
-      toast.success("Model imported");
+      toast.success(text.message("toast.modelImported"));
       return result;
     } catch (error) {
       const message = error instanceof Error ? error.message : "Local model import failed";
@@ -203,7 +205,7 @@ export function AppShell(props: AppShellProps) {
       setLocalModelChecking(true);
       const nextModel = await dataClient.checkLocalModel();
       setLocalModel(nextModel);
-      toast.success("Model selected");
+      toast.success(text.message("toast.modelSelected"));
       return result;
     } catch (error) {
       const message = error instanceof Error ? error.message : "Local model selection failed";
@@ -226,7 +228,7 @@ export function AppShell(props: AppShellProps) {
       setLocalModelChecking(true);
       const nextModel = await dataClient.checkLocalModel();
       setLocalModel(nextModel);
-      toast.success(`Scanned model folder · ${result.localModels.models.length} found`);
+      toast.success(text.message("toast.modelScan", { count: result.localModels.models.length }));
       return result;
     } catch (error) {
       const message = error instanceof Error ? error.message : "Local model scan failed";
@@ -249,7 +251,7 @@ export function AppShell(props: AppShellProps) {
       setLocalModelChecking(true);
       const nextModel = await dataClient.checkLocalModel();
       setLocalModel(nextModel);
-      toast.success(input.deleteFile ? "Model file deleted" : "Model removed");
+      toast.success(input.deleteFile ? text.message("toast.modelFileDeleted") : text.message("toast.modelRemoved"));
       return result;
     } catch (error) {
       const message = error instanceof Error ? error.message : "Local model removal failed";
@@ -284,7 +286,7 @@ export function AppShell(props: AppShellProps) {
       ]);
       setModelConnection(connection);
       setLocalModel(nextModel);
-      toast.success(`llama.cpp runtime started${runtime.port ? ` · port ${runtime.port}` : ""}`);
+      toast.success(text.message("toast.runtimeStarted", { port: runtime.port }));
     } catch (error) {
       const message = error instanceof Error ? error.message : "llama.cpp could not be started";
       setLocalModelRuntimeError(message);
@@ -300,7 +302,7 @@ export function AppShell(props: AppShellProps) {
     setLocalModelRuntimeError(null);
     try {
       setLocalModelRuntime(await dataClient.stopLocalModelRuntime());
-      toast.success("llama.cpp runtime stopped");
+      toast.success(text.message("toast.runtimeStopped"));
     } catch (error) {
       const message = error instanceof Error ? error.message : "llama.cpp could not be stopped";
       setLocalModelRuntimeError(message);
@@ -316,7 +318,7 @@ export function AppShell(props: AppShellProps) {
     try {
       setLocalModelRuntime(await dataClient.checkLocalModelRuntime());
       await refreshModelHealth();
-      toast.success("Runtime check complete");
+      toast.success(text.message("toast.runtimeCheckComplete"));
     } catch (error) {
       const message = error instanceof Error ? error.message : "llama.cpp runtime check failed";
       setLocalModelRuntimeError(message);
@@ -333,7 +335,7 @@ export function AppShell(props: AppShellProps) {
       const backup = await dataClient.createStorageBackup();
       setLastBackup(backup);
       await refreshStorageInfo();
-      toast.success("Backup created");
+      toast.success(text.message("toast.backupCreated"));
     } catch (error) {
       const message = error instanceof Error ? error.message : "Backup failed";
       setStorageError(message);
@@ -351,7 +353,7 @@ export function AppShell(props: AppShellProps) {
       setLastBackup(backup);
       await refreshStorageInfo();
       await refreshDashboard();
-      toast.success("Backup restored");
+      toast.success(text.message("toast.backupRestored"));
     } catch (error) {
       const message = error instanceof Error ? error.message : "Restore failed";
       setStorageError(message);
@@ -369,7 +371,7 @@ export function AppShell(props: AppShellProps) {
       setLastBackup(null);
       await refreshStorageInfo();
       await refreshDashboard();
-      toast.success(input.mode === "demo" ? "Demo data reset" : "All local data reset");
+      toast.success(input.mode === "demo" ? text.message("toast.demoDataReset") : text.message("toast.localDataReset"));
     } catch (error) {
       const message = error instanceof Error ? error.message : "Reset failed";
       setStorageError(message);
@@ -417,14 +419,14 @@ export function AppShell(props: AppShellProps) {
       locale={props.locale}
       resolvedMode={props.resolvedMode}
       onToggleMode={() => props.onSetMode(props.resolvedMode === "night" ? "light" : "night")}
-      contextName={activeContext?.name ?? (dashboard ? "No Deck selected" : "Loading Decks")}
+      contextName={activeContext?.name ?? (dashboard ? text.message("common.noDeckSelected") : text.message("common.loadingDecks"))}
       due={dashboard?.dueTotal ?? 0}
       localModel={localModel}
       localModelChecking={localModelChecking}
     >
       {!dashboard && !dashboardError && screen === "home" && <HomeSkeleton />}
       {!dashboard && !dashboardError && screen !== "home" && screen !== "settings" && (
-        <LoadingState title="Loading your Decks" body="Synapse is checking the local app runtime before opening this screen." />
+        <LoadingState title={text.message("common.loadingDecks")} body={text.message("common.loadingRuntimeBody")} />
       )}
       {dashboardError && (
         <RecoveryNotice
@@ -438,19 +440,28 @@ export function AppShell(props: AppShellProps) {
         <HomeScreen
           dashboard={dashboard}
           locale={props.locale}
+          appearanceMode={props.resolvedMode}
           onStartReview={startReview}
-          onOpenDeck={openDeck}
           onCreateDeck={createDeck}
-          onRenameDeck={renameDeck}
-          onArchiveDeck={archiveDeck}
           onAddMaterial={(contextId) => {
             if (contextId) setReviewContextId(contextId);
             setScreen("authoring");
           }}
+          onOpenInsights={() => setScreen("insights")}
+          onOpenDecks={() => setScreen("decks")}
         />
       )}
-      {dashboard && activeContext && screen === "authoring" && (
-        <AuthoringScreen studyContextId={activeContext.id} onLearningStateChanged={refreshDashboard} />
+      {dashboard && screen === "authoring" && (
+        activeContext ? (
+          <AuthoringScreen
+            studyContextId={activeContext.id}
+            currentDeckName={activeContext.name}
+            onCreateDeck={createDeck}
+            onLearningStateChanged={refreshDashboard}
+          />
+        ) : (
+          <AuthoringDeckStartScreen onCreateDeck={createDeck} />
+        )
       )}
       {dashboard && screen === "decks" && (
         <DeckLibraryScreen
@@ -458,6 +469,7 @@ export function AppShell(props: AppShellProps) {
           selectedDeckId={reviewContextId}
           onSelectDeck={setReviewContextId}
           onStartReview={startReview}
+          onCreateDeck={createDeck}
           onAddMaterial={(contextId) => {
             if (contextId) setReviewContextId(contextId);
             setScreen("authoring");

@@ -44,9 +44,7 @@ test("persistent fixture-disabled runtime survives reload and restart through ra
   await page.getByLabel("Deck name").fill("Production Gate Deck");
   await page.getByRole("button", { name: "Create Deck" }).click();
   await expect(page.getByText("Production Gate Deck").first()).toBeVisible();
-  await expect(page.getByLabel("Production Gate Deck summary")).toContainText("0 sources");
-  await expect(page.getByLabel("Production Gate Deck summary")).toContainText("0 cards");
-  await page.getByRole("button", { name: "Open Production Gate Deck" }).click();
+  await page.getByRole("button", { name: "Add material" }).click();
 
   await expect(page.getByRole("heading", { name: /Build (prompts|cards) from (source|Sources)/ })).toBeVisible();
   await page.getByLabel("Title").fill("Retrieval practice source");
@@ -59,7 +57,7 @@ test("persistent fixture-disabled runtime survives reload and restart through ra
   await page.getByRole("button", { name: /^Cloze / }).click();
   await page.getByRole("button", { name: /^Choice / }).click();
   await page.getByRole("button", { name: "Preview" }).click();
-  await expect(page.getByLabel("Authoring preview")).toContainText(/eligible chunks|Source sections/);
+  await expect(page.getByLabel("Authoring preview")).toContainText(/eligible chunks|Source section/);
   const authoringRunResponse = page.waitForResponse((response) =>
     response.url().includes("/authoring/runs") && response.request().method() === "POST"
   );
@@ -84,11 +82,10 @@ test("persistent fixture-disabled runtime survives reload and restart through ra
 
   await page.getByRole("button", { name: "Home" }).click();
   await expect(page.getByText("Production Gate Deck").first()).toBeVisible();
-  await expect(page.getByText("1 card due")).toBeVisible();
+  await expect(page.getByText("1 card ready")).toBeVisible();
   await page.getByRole("button", { name: "Study now" }).click();
 
   await expect(page.getByRole("heading", { name: "What does effortful recall strengthen after retrieval practice?" })).toBeVisible();
-  await expect(page.getByText("Retrieval effort · Recall")).toBeVisible();
   await page.getByLabel("Write your answer").fill("Effortful recall before checking notes strengthens later access.");
   runtime.modelMode = "slow-feedback";
   await page.getByRole("button", { name: "Submit answer" }).click();
@@ -103,10 +100,9 @@ test("persistent fixture-disabled runtime survives reload and restart through ra
   await page.goto(webBaseUrl);
 
   await expectPersistentRuntime();
+  await page.getByRole("button", { name: "Decks", exact: true }).click();
   await expect(page.getByText("Production Gate Deck").first()).toBeVisible();
-  await expect(page.getByLabel("Production Gate Deck summary")).toContainText("1 source");
-  await expect(page.getByLabel("Production Gate Deck summary")).toContainText("1 card");
-  await expect(page.getByLabel("Production Gate Deck summary")).toContainText("0 due");
+  await expect(page.getByRole("button", { name: /Production Gate Deck/ })).toContainText("1 cards - 0 due");
   await expectNoForbiddenContent(page);
 
   await page.getByRole("button", { name: "Review", exact: true }).click();
@@ -116,7 +112,6 @@ test("persistent fixture-disabled runtime survives reload and restart through ra
   await expect(page.getByLabel("Deck Insights")).toBeVisible();
   await expect(page.getByLabel("Deck Insights")).toContainText("Reviews");
   await expect(page.getByLabel("Deck Insights")).toContainText("1");
-  await expect(page.getByText("Review history: 1 memory ratings, 0 prompt flags.")).toBeVisible();
 
   await page.getByRole("button", { name: "Authoring" }).click();
   await expect(page.getByText("Retrieval practice source")).toBeVisible();

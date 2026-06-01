@@ -149,15 +149,15 @@ published as GitHub issues #65 through #68.
 Interface locale. The sequence intentionally deepens `@synapse/ui-system`
 before broad screen translation starts, then propagates locale through app
 chrome, adds hardcoded-copy guardrails, and only then completes the English /
-French catalog rollout. These slices are not yet published as GitHub
-implementation issues.
+French catalog rollout. These slices are published as GitHub issues #71
+through #76.
 
 | Roadmap slice | Workpackage | Suggested issue role |
 |---|---|---|
-| SYN-045 | `roadmap/51-ui-system-locale-module-deepening.md` | Next startable Interface locale slice: deepen ui-system Locale module |
-| SYN-046 | `roadmap/52-locale-propagation-app-chrome.md` | Planned after SYN-045: locale provider, document metadata, screen access |
-| SYN-047 | `roadmap/53-localization-copy-guardrails.md` | Planned after SYN-045 and SYN-046: hardcoded-copy inventory and guardrails |
-| SYN-048 | `roadmap/54-interface-translation-rollout.md` | Planned after SYN-045 through SYN-047: complete current English/French app chrome translation |
+| SYN-045 | `roadmap/51-ui-system-locale-module-deepening.md` | [#71](https://github.com/Sivanirosh/synapse/issues/71): deepen ui-system Locale module |
+| SYN-046 | `roadmap/52-locale-propagation-app-chrome.md` | [#72](https://github.com/Sivanirosh/synapse/issues/72), blocked by #71 |
+| SYN-047 | `roadmap/53-localization-copy-guardrails.md` | [#73](https://github.com/Sivanirosh/synapse/issues/73), blocked by #71 and #72 |
+| SYN-048 | `roadmap/54-interface-translation-rollout.md` | [#74](https://github.com/Sivanirosh/synapse/issues/74): shared shell/recovery/state chrome; [#75](https://github.com/Sivanirosh/synapse/issues/75): Home/Decks/Authoring/Review chrome; [#76](https://github.com/Sivanirosh/synapse/issues/76): Chat/Insights/Settings and workflow gate |
 
 Earliest startable tracking leaves:
 
@@ -165,7 +165,7 @@ Earliest startable tracking leaves:
 - SYN-012 can start with #31 after #25; later Chat leaves wait for Tool Registry and UI blockers.
 - Deck Library work should start with SYN-038 before SYN-039.
 - Local Model Library work should start with SYN-041 before SYN-042 or SYN-043.
-- Interface locale deepening should start with SYN-045 before any complete-translation issue is published.
+- Interface locale deepening should start with SYN-045 before any complete-translation issue is started.
 
 ## Coherent Slice Notes
 

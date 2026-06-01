@@ -6,6 +6,7 @@ import {
   createAppearancePreferenceStore,
   createInterfaceLocalePreferenceStore,
   getAppearanceTokens,
+  interfaceTextDirection,
   resolveAppearanceMode,
   type AppearanceMode,
   type AppearanceTokens,
@@ -83,6 +84,13 @@ export function useLocale() {
   const [locale, setLocaleState] = useState<InterfaceLocale>(
     () => createInterfaceLocalePreferenceStore(storage).get().interfaceLocale
   );
+
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    document.documentElement.lang = locale;
+    document.documentElement.dir = interfaceTextDirection(locale);
+    document.documentElement.dataset.interfaceLocale = locale;
+  }, [locale]);
 
   const setLocale = useCallback((next: InterfaceLocale) => {
     createInterfaceLocalePreferenceStore(storage).set({ interfaceLocale: next });

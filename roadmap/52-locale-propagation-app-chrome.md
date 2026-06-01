@@ -2,7 +2,11 @@
 
 Back-reference: [00-matrix.md](./00-matrix.md), row `SYN-046`.
 
-Status: `planned`
+Status: `done`
+
+Completed on 2026-06-01 with an app-wide `InterfaceLocaleProvider`,
+`useInterfaceText()`, document `lang`/`dir` propagation, and shared app chrome
+using the ui-system formatter path.
 
 ## Scope
 
@@ -73,15 +77,15 @@ No new permissions. Locale propagation is presentation state only. Backend permi
 
 ## Definition Of Done
 
-- [ ] Data model changes applied and migrated, or explicitly not needed.
-- [ ] API endpoints implemented with documented contracts, or explicitly not needed.
-- [ ] All named UI states implemented: success, empty, loading, error, permission-denied, and edge states.
-- [ ] Permissions enforced at the API layer, not only the UI, when permissions apply.
-- [ ] Migration / backward-compatibility behavior verified.
-- [ ] Unit tests pass.
-- [ ] Workflow acceptance test passes.
-- [ ] Docs updated: README, API reference, user-facing docs, or architecture docs as applicable.
-- [ ] Invariants checked: data integrity, idempotency, no orphaned records, no dangling references, and project-specific invariants.
+- [x] Data model changes applied and migrated, or explicitly not needed.
+- [x] API endpoints implemented with documented contracts, or explicitly not needed.
+- [x] All named UI states implemented: success, empty, loading, error, permission-denied, and edge states.
+- [x] Permissions enforced at the API layer, not only the UI, when permissions apply.
+- [x] Migration / backward-compatibility behavior verified.
+- [x] Unit tests pass.
+- [x] Workflow acceptance test passes.
+- [x] Docs updated: README, API reference, user-facing docs, or architecture docs as applicable.
+- [x] Invariants checked: data integrity, idempotency, no orphaned records, no dangling references, and project-specific invariants.
 
 ## Open Questions
 

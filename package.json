@@ -5,6 +5,7 @@
   "type": "module",
   "packageManager": "pnpm@11.5.0+sha512.dbfcc4f81cf48597afd4bc391ffdf12c11f1a9fb83a395bfa6b0a2d9cc2fd8ffebafdb1ccbd529632153f793904c2615b7f09fe1a345473fd1c35845172a8eb1",
   "scripts": {
+    "build:web": "pnpm --filter @synapse/web build",
     "typecheck": "pnpm -r typecheck",
     "dev": "node scripts/dev.mjs",
     "dev:deterministic": "node scripts/dev.mjs --deterministic",
@@ -13,6 +14,8 @@
     "test:workflow": "playwright test",
     "test:production": "node scripts/run-production-readiness.mjs",
     "check:model": "node scripts/check-local-model.mjs",
+    "inventory:locale-copy": "node scripts/check-locale-copy.mjs",
+    "check:locale-copy": "node scripts/check-locale-copy.mjs --strict",
     "check:boundaries": "node scripts/check-boundaries.mjs",
     "check": "pnpm typecheck && pnpm check:boundaries && pnpm test && pnpm test:workflow"
   },

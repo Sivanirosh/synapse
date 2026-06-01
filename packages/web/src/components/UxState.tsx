@@ -1,5 +1,7 @@
 import type { ReactNode } from "react";
-import { recoveryCopy, type RecoveryKind } from "../data/recovery";
+import type { InterfaceFormatter } from "@synapse/ui-system";
+import { useInterfaceText } from "../app/locale";
+import type { RecoveryKind } from "../data/recovery";
 
 export function LoadingState({ title, body }: { readonly title: string; readonly body?: string }) {
   return (
@@ -42,7 +44,8 @@ export function RecoveryNotice({
   readonly onSettings?: () => void;
   readonly compact?: boolean;
 }) {
-  const copy = recoveryCopy(kind);
+  const text = useInterfaceText();
+  const copy = recoveryCopy(kind, text);
   return (
     <div className={`recovery-notice ${compact ? "recovery-notice--compact" : ""}`} role="alert">
       <div>
@@ -53,23 +56,80 @@ export function RecoveryNotice({
         <div className="ux-state__actions">
           {onRetry && (
             <button type="button" className="btn btn--sm btn--accent" onClick={onRetry}>
-              {copy.actions[0] ?? "Retry"}
+              {text.message("common.retry")}
             </button>
           )}
           {onSettings && (
             <button type="button" className="btn btn--sm" onClick={onSettings}>
-              Open Settings
+              {text.message("common.openSettings")}
             </button>
           )}
         </div>
       )}
       {(detail || copy.developerHint) && (
         <details className="developer-diagnostics">
-          <summary>Developer Diagnostics</summary>
+          <summary>{text.message("common.developerDiagnostics")}</summary>
           {copy.developerHint && <p>{copy.developerHint}</p>}
           {detail && <pre>{detail}</pre>}
         </details>
       )}
     </div>
   );
+}
+
+function recoveryCopy(kind: RecoveryKind, text?: InterfaceFormatter) {
+  if (!text) {
+    throw new Error("Recovery copy requires Interface locale context");
+  }
+
+  switch (kind) {
+    case "api_unavailable":
+      return {
+        title: text.message("recovery.apiUnavailable.title"),
+        body: text.message("recovery.apiUnavailable.body"),
+        developerHint: text.message("recovery.apiUnavailable.hint")
+      };
+    case "model_unavailable":
+      return {
+        title: text.message("recovery.modelUnavailable.title"),
+        body: text.message("recovery.modelUnavailable.body"),
+        developerHint: text.message("recovery.modelUnavailable.hint")
+      };
+    case "generation_failed":
+      return {
+        title: text.message("recovery.generationFailed.title"),
+        body: text.message("recovery.generationFailed.body"),
+        developerHint: text.message("recovery.generationFailed.hint")
+      };
+    case "feedback_failed":
+      return {
+        title: text.message("recovery.feedbackFailed.title"),
+        body: text.message("recovery.feedbackFailed.body"),
+        developerHint: text.message("recovery.feedbackFailed.hint")
+      };
+    case "source_invalid":
+      return {
+        title: text.message("recovery.sourceInvalid.title"),
+        body: text.message("recovery.sourceInvalid.body"),
+        developerHint: text.message("recovery.sourceInvalid.hint")
+      };
+    case "ratification_failed":
+      return {
+        title: text.message("recovery.ratificationFailed.title"),
+        body: text.message("recovery.ratificationFailed.body"),
+        developerHint: text.message("recovery.ratificationFailed.hint")
+      };
+    case "permission_denied":
+      return {
+        title: text.message("recovery.permissionDenied.title"),
+        body: text.message("recovery.permissionDenied.body"),
+        developerHint: text.message("recovery.permissionDenied.hint")
+      };
+    case "unknown":
+      return {
+        title: text.message("recovery.unknown.title"),
+        body: text.message("recovery.unknown.body"),
+        developerHint: text.message("recovery.unknown.hint")
+      };
+  }
 }

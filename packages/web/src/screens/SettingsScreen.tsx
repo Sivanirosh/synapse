@@ -17,11 +17,11 @@ import type {
   UpdateModelConnectionRequest
 } from "@synapse/contracts";
 import {
-  translate,
   type AppearanceMode,
   type InterfaceLocale
 } from "@synapse/ui-system";
 import { ChevronDown } from "lucide-react";
+import { useInterfaceText } from "../app/locale";
 import { Icon } from "../components/Icon";
 import { RecoveryNotice } from "../components/UxState";
 import type { IconName } from "../components/Icon";
@@ -114,14 +114,15 @@ export function SettingsScreen({
   readonly onRestoreBackup: (input: StorageRestoreRequest) => void | Promise<void>;
   readonly onResetStorage: (input: StorageResetRequest) => void | Promise<void>;
 }) {
+  const text = useInterfaceText();
   const appearanceOptions: { value: AppearanceMode; label: string; icon?: IconName }[] = [
-    { value: "light", label: "Light", icon: "sun" },
-    { value: "night", label: "Night", icon: "moon" },
-    { value: "system", label: "System" }
+    { value: "light", label: text.message("appearance.light"), icon: "sun" },
+    { value: "night", label: text.message("appearance.night"), icon: "moon" },
+    { value: "system", label: text.message("appearance.system") }
   ];
   const localeOptions: { value: InterfaceLocale; label: string }[] = [
-    { value: "en", label: "English" },
-    { value: "fr", label: "Français" }
+    { value: "en", label: text.message("locale.english") },
+    { value: "fr", label: text.message("locale.french") }
   ];
   const [source, setSource] = useState<ModelConnectionSource>("local");
   const [runtime, setRuntime] = useState<"ollama" | "llama.cpp">("ollama");
@@ -238,23 +239,23 @@ export function SettingsScreen({
   return (
     <div className="mx-auto flex max-w-[760px] flex-col gap-6">
       <header className="flex flex-col gap-1">
-        <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{translate("settings", locale)}</p>
-        <h2 className="text-2xl font-bold tracking-tight text-foreground">Preferences</h2>
+        <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{text.message("nav.settings")}</p>
+        <h2 className="text-2xl font-bold tracking-tight text-foreground">{text.message("settings.preferences")}</h2>
       </header>
 
       <Card>
         <CardContent className="flex flex-col gap-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="space-y-1">
-              <p className="text-sm font-semibold text-foreground">{translate("appearance", locale)}</p>
-              <p className="text-sm text-muted-foreground">Light by day, night by the committed graphite surface.</p>
+              <p className="text-sm font-semibold text-foreground">{text.message("appearance.label")}</p>
+              <p className="text-sm text-muted-foreground">{text.message("settings.lightHelp")}</p>
             </div>
             <ToggleGroup
               type="single"
               variant="outline"
               value={appearancePref}
               onValueChange={(value) => value && onSetMode(value as AppearanceMode)}
-              aria-label={translate("appearance", locale)}
+              aria-label={text.message("appearance.label")}
             >
               {appearanceOptions.map((option) => (
                 <ToggleGroupItem key={option.value} value={option.value} aria-label={option.label}>
@@ -269,15 +270,15 @@ export function SettingsScreen({
 
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="space-y-1">
-              <p className="text-sm font-semibold text-foreground">{translate("interfaceLanguage", locale)}</p>
-              <p className="text-sm text-muted-foreground">Controls the app chrome only, separate from each context's Study language.</p>
+              <p className="text-sm font-semibold text-foreground">{text.message("locale.interfaceLanguage")}</p>
+              <p className="text-sm text-muted-foreground">{text.message("locale.languageHelp")}</p>
             </div>
             <ToggleGroup
               type="single"
               variant="outline"
               value={locale}
               onValueChange={(value) => value && onSetLocale(value as InterfaceLocale)}
-              aria-label={translate("interfaceLanguage", locale)}
+              aria-label={text.message("locale.interfaceLanguage")}
             >
               {localeOptions.map((option) => (
                 <ToggleGroupItem key={option.value} value={option.value} aria-label={option.label}>
@@ -291,15 +292,15 @@ export function SettingsScreen({
 
       <details className="group rounded-xl border bg-card text-card-foreground shadow-sm">
         <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-6 py-4 text-sm font-semibold text-foreground">
-          Developer Diagnostics
+          {text.message("common.developerDiagnostics")}
           <ChevronDown className="size-4 text-muted-foreground transition-transform group-open:rotate-180" />
         </summary>
         <div className="flex flex-col gap-4 px-6 pb-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="space-y-1">
-              <p className="text-sm font-semibold text-foreground">Runtime</p>
+              <p className="text-sm font-semibold text-foreground">{text.message("settings.runtime")}</p>
               <p className="text-sm text-muted-foreground">
-                Shows whether this session is using durable local storage, demo data, or a test runtime.
+                {text.message("settings.runtimeHelp")}
               </p>
             </div>
             <Badge variant={runtimeHealth?.runtime?.databaseMode === "persistent" ? "secondary" : "outline"}>
@@ -307,21 +308,21 @@ export function SettingsScreen({
             </Badge>
           </div>
           <dl className="grid gap-3 sm:grid-cols-2">
-            <DiagnosticItem label="Storage" value={storageHealth?.databasePath ?? runtimeHealth?.runtime?.databasePath ?? "Not reported"} />
-            <DiagnosticItem label="Data folder" value={storageHealth?.dataDirectory ?? "Not reported"} />
-            <DiagnosticItem label="Demo data" value={runtimeHealth?.runtime?.demoMode ? "Enabled" : "Disabled"} />
-            <DiagnosticItem label="Health" value={formatStorageHealth(storageInfo)} />
+            <DiagnosticItem label={text.message("settings.storage")} value={storageHealth?.databasePath ?? runtimeHealth?.runtime?.databasePath ?? text.message("settings.notReported")} />
+            <DiagnosticItem label={text.message("settings.dataFolder")} value={storageHealth?.dataDirectory ?? text.message("settings.notReported")} />
+            <DiagnosticItem label={text.message("settings.demoData")} value={runtimeHealth?.runtime?.demoMode ? text.message("settings.enabled") : text.message("settings.disabled")} />
+            <DiagnosticItem label={text.message("settings.health")} value={formatStorageHealth(storageInfo)} />
           </dl>
         </div>
       </details>
 
       <Card>
         <CardHeader>
-          <CardTitle>Local data</CardTitle>
-          <CardDescription>Backups are SQLite snapshots with a JSON manifest and hash check.</CardDescription>
+          <CardTitle>{text.message("settings.localData")}</CardTitle>
+          <CardDescription>{text.message("settings.localDataBody")}</CardDescription>
           <div className="col-start-2 row-span-2 row-start-1 self-start justify-self-end">
             <Badge variant={storageHealth?.dataPresent ? "secondary" : "outline"}>
-              {storageHealth?.dataPresent ? "Data present" : "Empty"}
+              {storageHealth?.dataPresent ? text.message("settings.dataPresent") : text.message("settings.empty")}
             </Badge>
           </div>
         </CardHeader>
@@ -337,17 +338,17 @@ export function SettingsScreen({
               onClick={() => void onCreateBackup()}
               disabled={storageBusy || storageHealth?.status !== "ok"}
             >
-              Create backup
+              {text.message("settings.createBackup")}
             </Button>
             <span className="text-sm break-words text-muted-foreground">
-              {lastBackup ? `Manifest: ${lastBackup.manifestPath}` : `Default folder: ${storageHealth?.defaultBackupDirectory ?? "Not available"}`}
+              {lastBackup ? text.message("settings.manifest", { path: lastBackup.manifestPath }) : text.message("settings.defaultFolder", { path: storageHealth?.defaultBackupDirectory ?? text.message("settings.notAvailable") })}
             </span>
           </div>
 
           <form className="flex flex-col gap-4" onSubmit={submitRestore}>
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="flex flex-col gap-1.5">
-                <Label htmlFor="restore-directory">Backup folder</Label>
+                <Label htmlFor="restore-directory">{text.message("settings.backupFolder")}</Label>
                 <Input
                   id="restore-directory"
                   value={restoreDirectory}
@@ -362,12 +363,12 @@ export function SettingsScreen({
                   onCheckedChange={(checked) => setOverwriteRestore(checked === true)}
                 />
                 <Label htmlFor="overwrite-restore" className="text-sm font-normal text-muted-foreground">
-                  Confirm overwrite if this runtime is not empty
+                  {text.message("settings.confirmOverwrite")}
                 </Label>
               </div>
             </div>
             <Button variant="outline" type="submit" className="self-start" disabled={storageBusy || restoreDirectory.trim().length === 0}>
-              Restore backup
+              {text.message("settings.restoreBackup")}
             </Button>
           </form>
 
@@ -381,14 +382,14 @@ export function SettingsScreen({
                 setResetMode(value as "demo" | "all");
                 setResetConfirmation("");
               }}
-              aria-label="Reset scope"
+              aria-label={text.message("settings.resetScope")}
             >
-              <ToggleGroupItem value="demo">Demo data</ToggleGroupItem>
-              <ToggleGroupItem value="all">All local data</ToggleGroupItem>
+              <ToggleGroupItem value="demo">{text.message("settings.demoData")}</ToggleGroupItem>
+              <ToggleGroupItem value="all">{text.message("settings.allLocalData")}</ToggleGroupItem>
             </ToggleGroup>
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="flex flex-col gap-1.5">
-                <Label htmlFor="reset-confirmation">Confirmation</Label>
+                <Label htmlFor="reset-confirmation">{text.message("settings.confirmation")}</Label>
                 <Input
                   id="reset-confirmation"
                   value={resetConfirmation}
@@ -398,7 +399,7 @@ export function SettingsScreen({
               </div>
             </div>
             <Button variant="destructive" type="submit" className="self-start" disabled={storageBusy || resetConfirmation !== resetPhrase}>
-              Reset storage
+              {text.message("settings.resetStorage")}
             </Button>
           </form>
         </CardContent>
@@ -406,9 +407,9 @@ export function SettingsScreen({
 
       <Card>
         <CardHeader>
-          <CardTitle>Local Model</CardTitle>
+          <CardTitle>{text.message("settings.localModel")}</CardTitle>
           <CardDescription>
-            Used for Draft Card generation, answer feedback, and Study chat. Reviewing still works when it is offline.
+            {text.message("settings.localModelBody")}
           </CardDescription>
           <div className="col-start-2 row-span-2 row-start-1 self-start justify-self-end">
             <Badge variant={localModel?.status === "available" ? "secondary" : "outline"}>
@@ -419,14 +420,14 @@ export function SettingsScreen({
         <CardContent className="flex flex-col gap-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="space-y-1">
-              <p className="text-sm font-semibold text-foreground">Model library</p>
+              <p className="text-sm font-semibold text-foreground">{text.message("settings.modelLibrary")}</p>
               <p className="text-sm break-words text-muted-foreground">
                 {localModels?.modelDirectory ?? "Loading local model folder"}
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <label className={cn(buttonVariants({ variant: "default" }), "cursor-pointer", localModelLibraryBusy && "pointer-events-none opacity-50")}>
-                Add GGUF Model
+                {text.message("settings.addGgufModel")}
                 <input
                   type="file"
                   accept=".gguf"
@@ -436,10 +437,10 @@ export function SettingsScreen({
                 />
               </label>
               <Button variant="outline" type="button" onClick={() => void onScanLocalModels()} disabled={localModelLibraryBusy}>
-                Scan folder
+                {text.message("settings.scanFolder")}
               </Button>
               <Button variant="outline" type="button" onClick={() => void onOpenLocalModelFolder()} disabled={localModelLibraryBusy}>
-                Open folder
+                {text.message("settings.openFolder")}
               </Button>
             </div>
           </div>
@@ -449,7 +450,7 @@ export function SettingsScreen({
           <div className="flex flex-col gap-3 rounded-lg border bg-muted/40 p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="space-y-1">
-                <p className="text-sm font-semibold text-foreground">llama.cpp runtime</p>
+                <p className="text-sm font-semibold text-foreground">{text.message("settings.llamaRuntime")}</p>
                 <p className="text-xs break-words text-muted-foreground">
                   {localModelRuntime?.baseUrl ?? "http://127.0.0.1:8081"}
                 </p>
@@ -461,7 +462,7 @@ export function SettingsScreen({
             {localModelRuntimeError && <p className="text-sm text-destructive" role="alert">{localModelRuntimeError}</p>}
             <div className="flex flex-wrap items-end gap-3">
               <div className="flex w-24 flex-col gap-1.5">
-                <Label htmlFor="runtime-port">Port</Label>
+                <Label htmlFor="runtime-port">{text.message("settings.port")}</Label>
                 <Input
                   id="runtime-port"
                   value={runtimePort}
@@ -471,7 +472,7 @@ export function SettingsScreen({
                 />
               </div>
               <div className="flex w-24 flex-col gap-1.5">
-                <Label htmlFor="runtime-context">Context</Label>
+                <Label htmlFor="runtime-context">{text.message("settings.context")}</Label>
                 <Input
                   id="runtime-context"
                   value={runtimeContextSize}
@@ -481,23 +482,23 @@ export function SettingsScreen({
                 />
               </div>
               <Button type="button" onClick={startManagedRuntime} disabled={localModelRuntimeBusy || !hasUsableLocalModel}>
-                Start
+                {text.message("settings.start")}
               </Button>
               <Button variant="outline" type="button" onClick={() => void onStopLocalModelRuntime()} disabled={localModelRuntimeBusy || localModelRuntime?.status !== "running"}>
-                Stop
+                {text.message("settings.stop")}
               </Button>
               <Button variant="outline" type="button" onClick={() => void onCheckLocalModelRuntime()} disabled={localModelRuntimeBusy}>
-                Test
+                {text.message("settings.test")}
               </Button>
             </div>
           </div>
 
           {localModels && localModels.models.length === 0 && (
-            <p className="max-w-prose text-sm text-muted-foreground">No GGUF models are registered yet.</p>
+            <p className="max-w-prose text-sm text-muted-foreground">{text.message("settings.noGgufModels")}</p>
           )}
 
           {localModels && localModels.models.length > 0 && (
-            <div className="flex flex-col gap-2" aria-label="Imported GGUF models">
+            <div className="flex flex-col gap-2" aria-label={text.message("settings.importedModels")}>
               {localModels.models.map((profile) => (
                 <div
                   key={profile.modelId}
@@ -509,8 +510,8 @@ export function SettingsScreen({
                   <div className="min-w-0 space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <p className="text-sm font-semibold text-foreground">{profile.displayName}</p>
-                      {profile.selected && <Badge variant="secondary">Selected</Badge>}
-                      {profile.filePresent === false && <Badge variant="outline">Missing file</Badge>}
+                      {profile.selected && <Badge variant="secondary">{text.message("settings.selected")}</Badge>}
+                      {profile.filePresent === false && <Badge variant="outline">{text.message("settings.missingFile")}</Badge>}
                     </div>
                     <p className="text-xs break-words text-muted-foreground">
                       {formatBytes(profile.sizeBytes)} · {profile.filename}
@@ -524,7 +525,7 @@ export function SettingsScreen({
                       disabled={profile.selected || profile.filePresent === false || localModelLibraryBusy}
                       onClick={() => void onSelectLocalModel(profile.modelId)}
                     >
-                      Use
+                      {text.message("settings.use")}
                     </Button>
                     <Button
                       size="sm"
@@ -533,7 +534,7 @@ export function SettingsScreen({
                       disabled={localModelLibraryBusy}
                       onClick={() => setModelConfirm({ modelId: profile.modelId, displayName: profile.displayName, deleteFile: false })}
                     >
-                      Remove
+                      {text.message("settings.remove")}
                     </Button>
                     <Button
                       size="sm"
@@ -542,7 +543,7 @@ export function SettingsScreen({
                       disabled={localModelLibraryBusy || profile.filePresent === false}
                       onClick={() => setModelConfirm({ modelId: profile.modelId, displayName: profile.displayName, deleteFile: true })}
                     >
-                      Delete file
+                      {text.message("settings.deleteFile")}
                     </Button>
                   </div>
                 </div>
@@ -550,9 +551,9 @@ export function SettingsScreen({
             </div>
           )}
 
-          <details className="group rounded-lg border bg-muted/40">
+          <details className="group rounded-lg border bg-muted/40" open={source === "api" && !modelConnection?.apiKeyConfigured ? true : undefined}>
             <summary className="flex cursor-pointer list-none items-center justify-between gap-2 p-4 text-sm font-semibold text-foreground">
-              Advanced Provider Settings
+              {text.message("settings.advancedProvider")}
               <ChevronDown className="size-4 text-muted-foreground transition-transform group-open:rotate-180" />
             </summary>
             <form className="flex flex-col gap-4 px-4 pb-4" onSubmit={submitModelConnection}>
@@ -561,10 +562,10 @@ export function SettingsScreen({
                 variant="outline"
                 value={source}
                 onValueChange={(value) => value && selectSource(value as ModelConnectionSource)}
-                aria-label="Model source"
+                aria-label={text.message("settings.modelSource")}
               >
-                <ToggleGroupItem value="local">Local</ToggleGroupItem>
-                <ToggleGroupItem value="api">API</ToggleGroupItem>
+                <ToggleGroupItem value="local">{text.message("settings.local")}</ToggleGroupItem>
+                <ToggleGroupItem value="api">{text.message("settings.api")}</ToggleGroupItem>
               </ToggleGroup>
 
               {source === "local" && (
@@ -573,7 +574,7 @@ export function SettingsScreen({
                   variant="outline"
                   value={runtime}
                   onValueChange={(value) => value && selectRuntime(value as "ollama" | "llama.cpp")}
-                  aria-label="Local model runtime"
+                  aria-label={text.message("settings.localModelRuntime")}
                 >
                   <ToggleGroupItem value="ollama">Ollama</ToggleGroupItem>
                   <ToggleGroupItem value="llama.cpp">llama.cpp</ToggleGroupItem>
@@ -582,7 +583,7 @@ export function SettingsScreen({
 
               <div className="grid gap-4 sm:grid-cols-2">
                 <div className="flex flex-col gap-1.5">
-                  <Label htmlFor="provider-name">Provider</Label>
+                  <Label htmlFor="provider-name">{text.message("settings.provider")}</Label>
                   <Input
                     id="provider-name"
                     value={providerName}
@@ -591,7 +592,7 @@ export function SettingsScreen({
                   />
                 </div>
                 <div className="flex flex-col gap-1.5">
-                  <Label htmlFor="base-url">Base URL</Label>
+                  <Label htmlFor="base-url">{text.message("settings.baseUrl")}</Label>
                   <Input
                     id="base-url"
                     value={baseUrl}
@@ -600,7 +601,7 @@ export function SettingsScreen({
                   />
                 </div>
                 <div className="flex flex-col gap-1.5">
-                  <Label htmlFor="model-name">Model</Label>
+                  <Label htmlFor="model-name">{text.message("settings.model")}</Label>
                   <Input
                     id="model-name"
                     value={model}
@@ -610,13 +611,14 @@ export function SettingsScreen({
                   />
                 </div>
                 <div className="flex flex-col gap-1.5">
-                  <Label htmlFor="api-key">API key</Label>
+                  <Label htmlFor="api-key">{text.message("settings.apiKey")}</Label>
                   <Input
                     id="api-key"
                     value={apiKey}
                     onChange={(event) => setApiKey(event.currentTarget.value)}
                     type="password"
-                    placeholder={modelConnection?.apiKeyConfigured ? "Configured" : source === "api" ? "Required by most API providers" : "Optional"}
+                    required={source === "api" && !modelConnection?.apiKeyConfigured}
+                    placeholder={modelConnection?.apiKeyConfigured ? text.message("settings.configured") : source === "api" ? text.message("settings.requiredApi") : text.message("settings.optional")}
                   />
                 </div>
               </div>
@@ -628,10 +630,10 @@ export function SettingsScreen({
 
               <div className="flex flex-wrap items-center gap-3">
                 <Button type="submit" disabled={modelSaving || model.length === 0 || baseUrl.length === 0}>
-                  Save model
+                  {text.message("settings.saveModel")}
                 </Button>
                 <Button variant="outline" type="button" onClick={() => void onCheckModel()} disabled={modelChecking}>
-                  Test connection
+                  {text.message("settings.testConnection")}
                 </Button>
               </div>
             </form>
@@ -641,11 +643,9 @@ export function SettingsScreen({
 
       <Card>
         <CardHeader>
-          <CardTitle>Study language</CardTitle>
+          <CardTitle>{text.message("settings.studyLanguage")}</CardTitle>
           <CardDescription>
-            Study language belongs to each Deck (the language of Source material, Review Cards, and
-            Local Model responses), and is set when you create or edit a Deck. Changing the interface language
-            above never touches it.
+            {text.message("settings.studyLanguageBody")}
           </CardDescription>
         </CardHeader>
       </Card>
@@ -655,22 +655,22 @@ export function SettingsScreen({
           <AlertDialogHeader>
             <AlertDialogTitle>
               {modelConfirm?.deleteFile
-                ? `Delete "${modelConfirm.displayName}" from disk?`
-                : `Remove "${modelConfirm?.displayName}" from Synapse?`}
+                ? text.message("settings.deleteModelTitle", { name: modelConfirm.displayName })
+                : text.message("settings.removeModelTitle", { name: modelConfirm?.displayName ?? "" })}
             </AlertDialogTitle>
             <AlertDialogDescription>
               {modelConfirm?.deleteFile
-                ? "This permanently deletes the copied GGUF file from the model folder. This cannot be undone."
-                : "The model is unregistered from Synapse. The GGUF file stays in the model folder."}
+                ? text.message("settings.deleteModelBody")
+                : text.message("settings.removeModelBody")}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogCancel>{text.message("common.cancel")}</AlertDialogCancel>
             <AlertDialogAction
               variant={modelConfirm?.deleteFile ? "destructive" : "default"}
               onClick={runModelConfirm}
             >
-              {modelConfirm?.deleteFile ? "Delete file" : "Remove"}
+              {modelConfirm?.deleteFile ? text.message("settings.deleteFile") : text.message("settings.remove")}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   createInterfaceLocalePreferenceStore,
+  createInterfaceFormatter,
   formatInterfaceDate,
-  translate
+  translate,
+  validateInterfaceMessages
 } from "@synapse/ui-system";
 import { createInMemoryLearningEvidenceStore } from "@synapse/adapters";
 
@@ -26,7 +28,17 @@ describe("Interface locale and Study language separation", () => {
     expect(createInterfaceLocalePreferenceStore(storage).get()).toEqual({ interfaceLocale: "fr" });
     expect(formatInterfaceDate("2026-01-02T08:30:00.000Z", "en")).toBe("Jan 2, 2026");
     expect(formatInterfaceDate("2026-01-02T08:30:00.000Z", "fr")).toBe("2 janv. 2026");
-    expect(translate("emptyStudyContext", "fr")).toBe("Aucun contexte d'etude selectionne.");
+    expect(translate("emptyStudyContext", "fr")).toBe("Aucun contexte d'étude sélectionné.");
+    expect(createInterfaceFormatter("fr").message("nav.home")).toBe("Accueil");
+  });
+
+  it("keeps Interface locale catalogs complete across supported locales", () => {
+    const result = validateInterfaceMessages();
+
+    expect(result.locales).toEqual(["en", "fr"]);
+    expect(result.keyCount).toBeGreaterThan(100);
+    expect(result.missing).toEqual([]);
+    expect(result.extra).toEqual([]);
   });
 
   it("changing Interface locale does not mutate Study language", () => {

@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { CSSProperties } from "react";
 import type {
   PromptFormat,
   ReviewCardDueFilter,
@@ -7,45 +8,120 @@ import type {
   ReviewCardSort,
   ReviewCardSummary
 } from "@synapse/contracts";
+import type { InterfaceFormatter, InterfaceMessageKey } from "@synapse/ui-system";
+import { useInterfaceText } from "../app/locale";
 import { EmptyState, LoadingState, RecoveryNotice } from "../components/UxState";
 import { Icon } from "../components/Icon";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import { dataClient } from "../data/client";
 import { classifyRecovery, errorMessage, type RecoveryKind } from "../data/recovery";
 import type { StudyContextSummary } from "../data/model";
+import { classifyCell, type CellFill } from "./insightsUtils";
+import { DeckCreateForm, type CreateDeckHandler } from "./DeckCreateForm";
+import {
+  duePressureCells,
+  formatDate,
+  formatDueLabel,
+  formatGlyphCells,
+  formatPromptFormat,
+  formatSchedulerState,
+  isCardDue,
+  retentionPct
+} from "./decksUtils";
 
 const SELECTED_DECK_STORAGE_KEY = "synapse.deckLibrary.selectedDeckId";
+
+const VIEW_TABS: ReadonlyArray<{ readonly due: ReviewCardDueFilter; readonly labelKey: InterfaceMessageKey }> = [
+  { due: "all", labelKey: "decks.all" },
+  { due: "due", labelKey: "decks.dueNow" },
+  { due: "not-due", labelKey: "decks.notDue" }
+];
+
+const FORMAT_CHIPS: readonly PromptFormat[] = ["recall", "cloze", "choice"];
+
+// ─── Pixel primitives (shared visual language with Insights) ─────────────────
+
+function PixelStrip({
+  base,
+  extra,
+  cells
+}: {
+  readonly base: string;
+  readonly extra?: string;
+  readonly cells: readonly CellFill[];
+}) {
+  return (
+    <span className={extra ? `${base} ${extra}` : base} aria-hidden>
+      {cells.map((cell, i) => (
+        <span
+          key={i}
+          className={[
+            `${base}__cell`,
+            cell.state === "full" ? "is-filled" : "",
+            cell.state === "partial" ? "is-partial" : ""
+          ]
+            .filter(Boolean)
+            .join(" ")}
+          style={cell.state === "partial" ? ({ "--pixel-fill-frac": String(cell.fraction) } as CSSProperties) : undefined}
+        />
+      ))}
+    </span>
+  );
+}
+
+function DeckGlyph({ format }: { readonly format?: PromptFormat }) {
+  const cells = format ? formatGlyphCells(format) : ([1, 0, 0, 1] as const);
+  return (
+    <span className="deck-glyph deck-glyph--corner" aria-hidden>
+      {cells.map((on, i) => (
+        <span key={i} className={`deck-glyph__cell${on ? " is-on" : ""}`} />
+      ))}
+    </span>
+  );
+}
+
+// ─── Main screen ─────────────────────────────────────────────────────────────
 
 export function DeckLibraryScreen({
   decks,
   selectedDeckId,
   onSelectDeck,
   onStartReview,
-  onAddMaterial
+  onAddMaterial,
+  onCreateDeck
 }: {
   readonly decks: readonly StudyContextSummary[];
   readonly selectedDeckId: string | null;
   readonly onSelectDeck: (deckId: string) => void;
   readonly onStartReview: (deckId: string) => void;
   readonly onAddMaterial: (deckId?: string) => void;
+  readonly onCreateDeck: CreateDeckHandler;
 }) {
+  const text = useInterfaceText();
   const [hasAppliedStoredDeck, setHasAppliedStoredDeck] = useState(false);
+  const [deckSearch, setDeckSearch] = useState("");
   const [queryText, setQueryText] = useState("");
   const [promptFormat, setPromptFormat] = useState<PromptFormat | "all">("all");
   const [due, setDue] = useState<ReviewCardDueFilter>("all");
   const [sort, setSort] = useState<ReviewCardSort>("created");
   const [response, setResponse] = useState<ReviewCardListResponse | null>(null);
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
+  const [checkedCardIds, setCheckedCardIds] = useState<ReadonlySet<string>>(new Set());
   const [detailCard, setDetailCard] = useState<ReviewCardSummary | null>(null);
   const [loading, setLoading] = useState(false);
   const [detailLoading, setDetailLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [errorKind, setErrorKind] = useState<RecoveryKind>("unknown");
+  const commandInputRef = useRef<HTMLInputElement>(null);
 
   const selectedDeck = useMemo(() => {
     return decks.find((deck) => deck.id === selectedDeckId) ?? decks[0];
   }, [decks, selectedDeckId]);
+
+  const visibleDecks = useMemo(() => {
+    const needle = deckSearch.trim().toLowerCase();
+    if (!needle) return decks;
+    return decks.filter((deck) => deck.name.toLowerCase().includes(needle));
+  }, [decks, deckSearch]);
 
   const query: ReviewCardQuery = useMemo(() => ({
     ...(queryText.trim() ? { q: queryText.trim() } : {}),
@@ -79,6 +155,7 @@ export function DeckLibraryScreen({
       .then((nextResponse) => {
         if (cancelled) return;
         setResponse(nextResponse);
+        setCheckedCardIds(new Set());
         setSelectedCardId((current) => {
           if (current && nextResponse.cards.some((card) => card.id === current)) return current;
           return nextResponse.cards[0]?.id ?? null;
@@ -126,6 +203,17 @@ export function DeckLibraryScreen({
     };
   }, [selectedCardId]);
 
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        commandInputRef.current?.focus();
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
   function retry() {
     if (!selectedDeck) return;
     setLoading(true);
@@ -146,237 +234,450 @@ export function DeckLibraryScreen({
       .finally(() => setLoading(false));
   }
 
+  function selectDeck(deckId: string) {
+    onSelectDeck(deckId);
+    setSelectedCardId(null);
+    setDetailCard(null);
+  }
+
+  function toggleChecked(cardId: string) {
+    setCheckedCardIds((current) => {
+      const next = new Set(current);
+      if (next.has(cardId)) next.delete(cardId);
+      else next.add(cardId);
+      return next;
+    });
+  }
+
   if (decks.length === 0) {
     return (
-      <div className="deck-library">
+      <div className="decks-screen decks-screen--empty">
         <EmptyState
-          title="No Decks yet"
-          body="Create a Deck on Home, then add source material to build Review Cards."
+          title={text.message("decks.noDecksTitle")}
+          body={text.message("home.firstDeckBody")}
+          action={(
+            <DeckCreateForm
+              className="deck-create deck-create--empty"
+              idPrefix="decks-empty"
+              onCreateDeck={onCreateDeck}
+              onCreated={(deck) => selectDeck(deck.id)}
+              autoFocus
+            />
+          )}
         />
       </div>
     );
   }
 
+  const dueCount = selectedDeck ? deckDueCount(selectedDeck) : 0;
+  const cardCount = selectedDeck ? deckCardCount(selectedDeck) : 0;
+  const notDueCount = Math.max(0, cardCount - dueCount);
+  const retention = selectedDeck ? retentionPct(deckRetention(selectedDeck)) : null;
+  const cards = response?.cards ?? [];
+  const total = response?.total ?? cardCount;
+  const peekOpen = Boolean(selectedCardId);
+
   return (
-    <div className="deck-library">
-      <header className="deck-library__header">
-        <div>
-          <p className="t-label">Decks</p>
-          <h2 className="t-headline">Browse Review Cards</h2>
-        </div>
-        {selectedDeck && (
-          <div className="deck-library__header-actions">
-            <Button variant="outline" type="button" className="gap-1.5" onClick={() => onAddMaterial(selectedDeck.id)}>
-              <Icon name="source" size={16} />
-              Add material
-            </Button>
-            <Button type="button" className="gap-1.5" disabled={deckDueCount(selectedDeck) <= 0} onClick={() => onStartReview(selectedDeck.id)}>
-              <Icon name="review" size={16} />
-              Study now
-            </Button>
+    <div className="decks-screen">
+      <div className="decks-surface">
+        <header className="decks-header">
+          <div className="decks-header__copy">
+            <span className="geo-mark geo-mark--tick" aria-hidden>
+              <span className="geo-mark__cell is-on" />
+              <span className="geo-mark__cell is-arm" />
+              <span className="geo-mark__cell is-arm" />
+              <span className="geo-mark__cell" />
+              <span className="geo-mark__cell" />
+              <span className="geo-mark__cell is-arm" />
+            </span>
+            <p className="decks-header__eyebrow">{text.message("decks.library")}</p>
+            <h1 className="decks-header__title">{selectedDeck?.name ?? text.message("nav.decks")}</h1>
+            <p className="decks-header__meta num">
+              <span>{formatDeckMetaLine({ cardCount, dueCount, retention: selectedDeck ? deckRetention(selectedDeck) : 0, text })}</span>
+              {retention != null && (
+                <PixelStrip
+                  base="pixel-strip"
+                  extra="pixel-strip--meta"
+                  cells={Array.from({ length: 5 }, (_, i) => classifyCell(i + 1, retention, 5))}
+                />
+              )}
+            </p>
           </div>
-        )}
-      </header>
-
-      <div className="deck-library__layout">
-        <aside className="deck-library__decks" aria-label="Deck list">
-          <p className="t-label">All Decks</p>
-          <div className="deck-tab-list">
-            {decks.map((deck) => (
-              <button
-                key={deck.id}
-                type="button"
-                className="deck-tab"
-                aria-pressed={deck.id === selectedDeck?.id}
-                onClick={() => {
-                  onSelectDeck(deck.id);
-                  setSelectedCardId(null);
-                  setDetailCard(null);
-                }}
-              >
-                <span>
-                  <span className="deck-tab__name">{deck.name}</span>
-                  <span className="deck-tab__meta">
-                    <span className="num">{deckCardCount(deck)}</span> cards
-                  </span>
-                </span>
-                <Badge variant={deckDueCount(deck) > 0 ? "secondary" : "outline"} className="shrink-0 tabular-nums">
-                  {deckDueCount(deck)} due
-                </Badge>
+          {selectedDeck && (
+            <div className="decks-header__actions">
+              <button type="button" className="btn btn--ghost" onClick={() => onAddMaterial(selectedDeck.id)}>
+                <Icon name="source" size={16} />
+                {text.message("decks.addMaterial")}
               </button>
-            ))}
-          </div>
-        </aside>
-
-        <section className="deck-library__cards" aria-labelledby="review-card-list-title">
-          <div className="deck-library__toolbar">
-            <div>
-              <p className="t-label" id="review-card-list-title">{selectedDeck?.name ?? "Deck"}</p>
-              <p className="muted deck-library__count">
-                {formatCardListStatus({ loading, error, response })}
-              </p>
-            </div>
-            <div className="deck-library__filters" aria-label="Review Card filters">
-              <label>
-                <span>Search</span>
-                <input value={queryText} onChange={(event) => setQueryText(event.target.value)} placeholder="Concept, answer, source" />
-              </label>
-              <label>
-                <span>Format</span>
-                <select value={promptFormat} onChange={(event) => setPromptFormat(event.target.value as PromptFormat | "all")}>
-                  <option value="all">All</option>
-                  <option value="recall">Recall</option>
-                  <option value="cloze">Cloze</option>
-                  <option value="choice">Choice</option>
-                </select>
-              </label>
-              <label>
-                <span>Due</span>
-                <select value={due} onChange={(event) => setDue(event.target.value as ReviewCardDueFilter)}>
-                  <option value="all">All</option>
-                  <option value="due">Due</option>
-                  <option value="not-due">Not due</option>
-                </select>
-              </label>
-              <label>
-                <span>Sort</span>
-                <select value={sort} onChange={(event) => setSort(event.target.value as ReviewCardSort)}>
-                  <option value="created">Created</option>
-                  <option value="due">Due date</option>
-                  <option value="concept">Concept</option>
-                </select>
-              </label>
-            </div>
-          </div>
-
-          {error && <RecoveryNotice kind={errorKind} detail={error} compact onRetry={retry} />}
-          {loading && <LoadingState title="Loading Review Cards" body="Synapse is reading the local Review Card projection." />}
-          {!loading && response && response.cards.length === 0 && (
-            <EmptyState
-              title={response.total === 0 ? "No Review Cards in this Deck" : "No matching Review Cards"}
-              body={response.total === 0
-                ? "Add source material and approve Draft Cards before this Deck has Review Cards."
-                : "Clear the filters or search for another Concept, Answer Key, or source anchor."}
-              action={response.total === 0 && selectedDeck ? (
-                <Button variant="outline" type="button" className="gap-1.5" onClick={() => onAddMaterial(selectedDeck.id)}>
-                  <Icon name="source" size={16} />
-                  Add material
-                </Button>
-              ) : undefined}
-            />
-          )}
-          {!loading && response && response.cards.length > 0 && (
-            <div className="review-card-table" role="list" aria-label="Review Cards">
-              {response.cards.map((card) => (
-                <button
-                  key={card.id}
-                  type="button"
-                  className="review-card-row"
-                  aria-pressed={card.id === selectedCardId}
-                  onClick={() => setSelectedCardId(card.id)}
-                >
-                  <span className="review-card-row__main">
-                    <span className="review-card-row__title">{card.conceptLabel}</span>
-                    <span className="review-card-row__answer">{card.answerKeySummary}</span>
-                  </span>
-                  <span className="review-card-row__meta">
-                    <Badge variant="outline">{formatPromptFormat(card.primaryPromptFormat)}</Badge>
-                    <Badge variant={isCardDue(card) ? "secondary" : "outline"}>{isCardDue(card) ? "Due" : "Not due"}</Badge>
-                  </span>
-                </button>
-              ))}
+              <button
+                type="button"
+                className="btn btn--accent"
+                disabled={dueCount <= 0}
+                onClick={() => onStartReview(selectedDeck.id)}
+              >
+                {text.message("common.studyNow")} <span className="num">{dueCount}</span>
+              </button>
             </div>
           )}
-        </section>
+        </header>
 
-        <CardDetail card={detailCard} loading={detailLoading} />
+        <div className="decks-body">
+          {/* Rail */}
+          <aside className="decks-col col-rail" aria-label={text.message("decks.allDecks")}>
+            <p className="col-label">{text.message("decks.allDecks")}</p>
+            <div className="col-body">
+              <DeckCreateForm
+                className="deck-create deck-create--rail"
+                idPrefix="decks-rail"
+                onCreateDeck={onCreateDeck}
+                onCreated={(deck) => selectDeck(deck.id)}
+                labelClassName="sr-only"
+                placeholder={text.message("home.newDeck")}
+                buttonClassName="deck-create__submit deck-create__submit--rail"
+                buttonIcon="plus"
+                showButtonText={false}
+              />
+              <div className="rail-search">
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden>
+                  <circle cx="6.5" cy="6.5" r="4" />
+                  <path d="M10 10l4 4" />
+                </svg>
+                <input
+                  type="search"
+                  placeholder={text.message("decks.findDeck")}
+                  aria-label={text.message("decks.searchDecks")}
+                  value={deckSearch}
+                  onChange={(event) => setDeckSearch(event.target.value)}
+                />
+              </div>
+              <ol className="deck-list" aria-label={text.message("decks.deckList")}>
+                {visibleDecks.map((deck) => {
+                  const deckDue = deckDueCount(deck);
+                  const deckCards = deckCardCount(deck);
+                  const active = deck.id === selectedDeck?.id;
+                  const hasDue = deckDue > 0;
+                  return (
+                    <li key={deck.id}>
+                      <button
+                        type="button"
+                        className={`deck-item${active ? " is-active" : ""}${hasDue ? " has-due" : ""}`}
+                        aria-pressed={active}
+                        onClick={() => selectDeck(deck.id)}
+                      >
+                        <span className="deck-item__head">
+                          {active && <DeckGlyph />}
+                          <span className="deck-item__name">{deck.name}</span>
+                        </span>
+                        <span className="deck-item__meta num">
+                          <span>
+                            {text.message("decks.cardsDue", { cards: deckCards, due: deckDue })}
+                          </span>
+                          {active && hasDue && (
+                            <PixelStrip base="due-pressure" cells={duePressureCells(deckDue, deckCards)} />
+                          )}
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+                {visibleDecks.length === 0 && <li className="deck-list__empty">{text.message("decks.matchNone", { query: deckSearch })}</li>}
+              </ol>
+            </div>
+          </aside>
+
+          {/* Main */}
+          <main className="decks-col col-main" aria-label={text.message("decks.reviewCards")}>
+            <p className="col-label">{text.message("decks.reviewCards")}</p>
+            <div className="col-body">
+              <div className="main-toolbar">
+                <ul className="view-tabs" role="tablist" aria-label={text.message("decks.cardViews")}>
+                  {VIEW_TABS.map((tab) => {
+                    const count = tab.due === "all" ? cardCount : tab.due === "due" ? dueCount : notDueCount;
+                    return (
+                      <li key={tab.due} role="presentation">
+                        <button
+                          type="button"
+                          className={`view-tab${due === tab.due ? " is-active" : ""}`}
+                          role="tab"
+                          aria-selected={due === tab.due}
+                          onClick={() => setDue(tab.due)}
+                        >
+                          {text.message(tab.labelKey)} <span className="num">{count}</span>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+              <div className="main-filters">
+                <label className="command-input">
+                  <span className="sr-only">{text.message("decks.search")}</span>
+                  <kbd>⌘K</kbd>
+                  <input
+                    ref={commandInputRef}
+                    type="search"
+                    placeholder={text.message("decks.searchCards")}
+                    aria-label={text.message("decks.searchCards")}
+                    value={queryText}
+                    onChange={(event) => setQueryText(event.target.value)}
+                  />
+                </label>
+                <div className="filter-chips" role="group" aria-label={text.message("decks.filterGroup")}>
+                  {FORMAT_CHIPS.map((format) => (
+                    <button
+                      key={format}
+                      type="button"
+                      className={`filter-chip${promptFormat === format ? " is-on" : ""}`}
+                      aria-pressed={promptFormat === format}
+                      onClick={() => setPromptFormat((current) => (current === format ? "all" : format))}
+                    >
+                      {formatPromptFormat(format)}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    className="filter-chip filter-chip--clear"
+                    onClick={() => {
+                      setPromptFormat("all");
+                      setQueryText("");
+                    }}
+                  >
+                    {text.message("decks.clear")}
+                  </button>
+                </div>
+              </div>
+
+              {error && <RecoveryNotice kind={errorKind} detail={error} compact onRetry={retry} />}
+
+              <div className="card-table">
+                <div className="card-table__head" aria-hidden>
+                  <span />
+                  <span>{text.message("common.concept")}</span>
+                  <span>{text.message("common.answer")}</span>
+                  <span>{text.message("common.format")}</span>
+                  <span>{text.message("common.state")}</span>
+                  <SortHeader label={text.message("decks.due")} active={sort === "due"} onClick={() => setSort("due")} />
+                  <span />
+                </div>
+                <div className="card-table__scroll">
+                  {loading && (
+                    <LoadingState title={text.message("decks.loadingCardsTitle")} body={text.message("decks.loadingCardsBody")} />
+                  )}
+                  {!loading && response && cards.length === 0 && (
+                    <EmptyState
+                      title={total === 0 ? text.message("decks.noReviewCardsTitle") : text.message("decks.noMatchingCardsTitle")}
+                      body={total === 0
+                        ? text.message("decks.noReviewCardsBody")
+                        : text.message("decks.noMatchingCardsBody")}
+                      action={total === 0 && selectedDeck ? (
+                        <button type="button" className="btn btn--ghost" onClick={() => onAddMaterial(selectedDeck.id)}>
+                          <Icon name="source" size={16} />
+                          {text.message("decks.addMaterial")}
+                        </button>
+                      ) : undefined}
+                    />
+                  )}
+                  {!loading && response && cards.length > 0 && (
+                    <ol className="card-list">
+                      {cards.map((card) => {
+                        const cardDue = isCardDue(card.scheduler.due);
+                        const dueLabel = formatDueLabel(card.scheduler.due);
+                        const selected = card.id === selectedCardId;
+                        return (
+                          <li key={card.id}>
+                            <div
+                              className={`card-row${selected ? " is-selected" : ""}${cardDue ? " is-due" : ""}`}
+                              role="button"
+                              tabIndex={0}
+                              aria-pressed={selected}
+                              onClick={() => setSelectedCardId(card.id)}
+                              onKeyDown={(event) => {
+                                if (event.key === "Enter" || event.key === " ") {
+                                  event.preventDefault();
+                                  setSelectedCardId(card.id);
+                                }
+                              }}
+                            >
+                              <input
+                                type="checkbox"
+                                aria-label={text.message("decks.selectCard", { concept: card.conceptLabel })}
+                                checked={checkedCardIds.has(card.id)}
+                                onClick={(event) => event.stopPropagation()}
+                                onChange={() => toggleChecked(card.id)}
+                              />
+                              <span className="cell-concept">{card.conceptLabel}</span>
+                              <span className="cell-answer">{card.answerKeySummary}</span>
+                              <span className="cell-format">{formatPromptFormat(card.primaryPromptFormat)}</span>
+                              <span className="cell-state">{formatSchedulerState(card.scheduler.state)}</span>
+                              <span className={`cell-due${dueLabel.isDue ? " is-due" : ""}`}>
+                                {dueLabel.isDue && <span className="due-mark" aria-hidden />}
+                                {dueLabel.label}
+                              </span>
+                              <span className="row-actions">
+                                {selectedDeck && (
+                                  <button
+                                    type="button"
+                                    className="row-action"
+                                    disabled={dueCount <= 0}
+                                    onClick={(event) => {
+                                      event.stopPropagation();
+                                      onStartReview(selectedDeck.id);
+                                    }}
+                                  >
+                                    {text.message("decks.study")}
+                                  </button>
+                                )}
+                              </span>
+                            </div>
+                          </li>
+                        );
+                      })}
+                    </ol>
+                  )}
+                </div>
+                {!loading && response && cards.length > 0 && (
+                  <div className="card-table__foot">
+                    <span className="num">
+                      {checkedCardIds.size > 0
+                        ? text.message("decks.selectedCount", { selected: checkedCardIds.size, visible: cards.length, total })
+                        : text.message("decks.visibleCount", { visible: cards.length, total })}
+                    </span>
+                    <span>{text.message("decks.keyboardHint")}</span>
+                  </div>
+                )}
+              </div>
+            </div>
+          </main>
+
+          {/* Peek */}
+          <CardPeek
+            card={detailCard}
+            loading={detailLoading}
+            open={peekOpen}
+            canStudy={dueCount > 0}
+            onStudy={() => selectedDeck && onStartReview(selectedDeck.id)}
+            onClose={() => {
+              setSelectedCardId(null);
+              setDetailCard(null);
+            }}
+          />
+        </div>
       </div>
     </div>
   );
 }
 
-function CardDetail({ card, loading }: { readonly card: ReviewCardSummary | null; readonly loading: boolean }) {
-  if (loading) {
-    return (
-      <aside className="deck-library__detail" aria-label="Review Card detail">
-        <LoadingState title="Loading card detail" />
-      </aside>
-    );
-  }
-
-  if (!card) {
-    return (
-      <aside className="deck-library__detail" aria-label="Review Card detail">
-        <EmptyState title="Select a Review Card" body="Choose a row to inspect its prompt policy, Answer Key, source anchors, and Scheduler state." />
-      </aside>
-    );
-  }
-
+function SortHeader({
+  label,
+  active,
+  onClick
+}: {
+  readonly label: string;
+  readonly active: boolean;
+  readonly onClick: () => void;
+}) {
   return (
-    <aside className="deck-library__detail" aria-label="Review Card detail">
-      <div className="detail-block">
-        <p className="t-label">Concept</p>
-        <h3 className="t-title">{card.conceptLabel}</h3>
-      </div>
-      <div className="detail-block">
-        <p className="t-label">Expected recall</p>
-        <p>{card.expectedRecall}</p>
-      </div>
-      <div className="detail-block">
-        <p className="t-label">Answer Key</p>
-        <p>{card.answerKeySummary}</p>
-      </div>
-      <dl className="review-card-facts">
-        <div>
-          <dt>Prompt formats</dt>
-          <dd>{card.promptFormats.map(formatPromptFormat).join(", ")}</dd>
-        </div>
-        <div>
-          <dt>Scheduler</dt>
-          <dd>{card.scheduler.state}, due {formatDate(card.scheduler.due)}</dd>
-        </div>
-        <div>
-          <dt>Reviews</dt>
-          <dd><span className="num">{card.scheduler.reps}</span> reps, <span className="num">{card.scheduler.lapses}</span> lapses</dd>
-        </div>
-        <div>
-          <dt>Last reviewed</dt>
-          <dd>{card.scheduler.lastReview ? formatDate(card.scheduler.lastReview) : "Not reviewed yet"}</dd>
-        </div>
-        <div>
-          <dt>Ratified</dt>
-          <dd>{formatDate(card.ratifiedAt)}</dd>
-        </div>
-      </dl>
-      <div className="detail-block">
-        <p className="t-label">Source anchors</p>
-        {card.sourceAnchorIds.length > 0 ? (
-          <div className="source-anchor-list">
-            {card.sourceAnchorIds.map((sourceAnchorId) => (
-              <Badge key={sourceAnchorId} variant="outline" className="font-mono text-xs font-normal">{sourceAnchorId}</Badge>
-            ))}
-          </div>
-        ) : (
-          <p className="muted">No source anchors recorded.</p>
+    <button type="button" className={`card-table__sort${active ? " is-active" : ""}`} onClick={onClick}>
+      {label}
+    </button>
+  );
+}
+
+function CardPeek({
+  card,
+  loading,
+  open,
+  canStudy,
+  onStudy,
+  onClose
+}: {
+  readonly card: ReviewCardSummary | null;
+  readonly loading: boolean;
+  readonly open: boolean;
+  readonly canStudy: boolean;
+  readonly onStudy: () => void;
+  readonly onClose: () => void;
+}) {
+  const text = useInterfaceText();
+  return (
+    <aside className={`decks-col col-peek${open ? " is-open" : ""}`} aria-label={text.message("decks.cardDetailLabel")}>
+      <p className="col-label">{text.message("decks.inspector")}</p>
+      <div className="col-body peek-content">
+        {loading && <LoadingState title={text.message("decks.loadingDetail")} />}
+        {!loading && !card && (
+          <EmptyState
+            title={text.message("decks.selectCardTitle")}
+            body={text.message("decks.selectCardBody")}
+          />
+        )}
+        {!loading && card && (
+          <>
+            <div className="peek-title-block">
+              <span className="geo-mark geo-mark--corner" aria-hidden>
+                <span className="geo-mark__cell is-on" />
+                <span className="geo-mark__cell is-arm" />
+                <span className="geo-mark__cell" />
+                <span className="geo-mark__cell is-arm" />
+              </span>
+              <p className="peek-kicker">{text.message("decks.reviewCard")}</p>
+              <h2 className="peek-title">{card.conceptLabel}</h2>
+              <div className="peek-actions">
+                <button type="button" className="btn btn--accent btn--sm" disabled={!canStudy} onClick={onStudy}>
+                  {text.message("decks.study")}
+                </button>
+                <button type="button" className="btn btn--ghost btn--sm" aria-label={text.message("decks.closeInspector")} onClick={onClose}>
+                  <Icon name="close" size={16} />
+                </button>
+              </div>
+            </div>
+            <section className="peek-section">
+              <h3>{text.message("decks.expectedRecall")}</h3>
+              <p>{card.expectedRecall}</p>
+            </section>
+            <section className="peek-section">
+              <h3>{text.message("decks.answerKey")}</h3>
+              <p>{card.answerKeySummary}</p>
+            </section>
+            <dl className="peek-facts num">
+              <div>
+                <dt>{text.message("common.format")}</dt>
+                <dd>{card.promptFormats.map(formatPromptFormat).join(", ")}</dd>
+              </div>
+              <div>
+                <dt>{text.message("decks.scheduler")}</dt>
+                <dd className={isCardDue(card.scheduler.due) ? "is-due-today" : undefined}>
+                  {isCardDue(card.scheduler.due) && <span className="due-mark" aria-hidden />}
+                  {formatSchedulerState(card.scheduler.state)} · due {formatDueLabel(card.scheduler.due).label.toLowerCase()}
+                </dd>
+              </div>
+              <div>
+                <dt>{text.message("decks.history")}</dt>
+                <dd>
+                  {card.scheduler.reps} reps · {card.scheduler.lapses} {card.scheduler.lapses === 1 ? "lapse" : "lapses"}
+                </dd>
+              </div>
+              <div>
+                <dt>{text.message("decks.lastReview")}</dt>
+                <dd>{card.scheduler.lastReview ? formatDate(card.scheduler.lastReview) : text.message("decks.notReviewed")}</dd>
+              </div>
+            </dl>
+            <section className="peek-section">
+              <h3>{text.message("decks.sources")}</h3>
+              {card.sourceAnchorIds.length > 0 ? (
+                <div className="anchor-list">
+                  {card.sourceAnchorIds.map((sourceAnchorId) => (
+                    <span key={sourceAnchorId} className="anchor-chip">{sourceAnchorId}</span>
+                  ))}
+                </div>
+              ) : (
+                <p className="muted">{text.message("decks.noSourceAnchors")}</p>
+              )}
+            </section>
+          </>
         )}
       </div>
     </aside>
   );
-}
-
-function isCardDue(card: ReviewCardSummary): boolean {
-  return new Date(card.scheduler.due).getTime() <= Date.now();
-}
-
-function formatCardListStatus(input: {
-  readonly loading: boolean;
-  readonly error: string | null;
-  readonly response: ReviewCardListResponse | null;
-}): string {
-  if (input.loading) return "Loading Review Cards";
-  if (input.error) return "Review Cards unavailable";
-  if (input.response) return `${input.response.cards.length} of ${input.response.total} Review Cards`;
-  return "No Review Cards loaded";
 }
 
 function deckCardCount(deck: StudyContextSummary): number {
@@ -384,32 +685,39 @@ function deckCardCount(deck: StudyContextSummary): number {
   return legacy.cardCount ?? legacy.facets ?? 0;
 }
 
+function formatDeckMetaLine({
+  cardCount,
+  dueCount,
+  retention,
+  text
+}: {
+  readonly cardCount: number;
+  readonly dueCount: number;
+  readonly retention?: number;
+  readonly text: InterfaceFormatter;
+}): string {
+  const parts = [
+    text.message("common.cards", { count: cardCount }),
+    text.message("home.cardDue", { count: dueCount })
+  ];
+  const pct = retentionPct(retention);
+  if (pct != null) parts.push(`${pct}% retention`);
+  return parts.join(" · ");
+}
+
 function deckDueCount(deck: StudyContextSummary): number {
   const legacy = deck as Partial<StudyContextSummary> & { readonly due?: number };
   return legacy.dueCount ?? legacy.due ?? 0;
 }
 
+function deckRetention(deck: StudyContextSummary): number {
+  const legacy = deck as Partial<StudyContextSummary> & { readonly retention?: number };
+  return legacy.retention ?? 0;
+}
+
 function classifyDeckLibraryRecovery(message: string): RecoveryKind {
   if (/route_not_found|requested resource was not found|http 404/i.test(message)) return "api_unavailable";
   return classifyRecovery({ message });
-}
-
-function formatPromptFormat(format: PromptFormat): string {
-  switch (format) {
-    case "recall":
-      return "Recall";
-    case "cloze":
-      return "Cloze";
-    case "choice":
-      return "Choice";
-  }
-}
-
-function formatDate(value: string): string {
-  if (Number.isNaN(new Date(value).getTime())) return value;
-  return new Intl.DateTimeFormat(undefined, {
-    dateStyle: "medium"
-  }).format(new Date(value));
 }
 
 function readStoredDeckId(): string | undefined {

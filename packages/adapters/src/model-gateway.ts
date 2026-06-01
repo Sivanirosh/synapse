@@ -611,21 +611,18 @@ async function embedTextsUnsupported(input: ModelGatewayEmbeddingInput): Promise
 
 function parseFeedbackVerdictValue(text: string): ModelGatewayFeedbackVerdict {
   const value = parseJsonObject(text, "Feedback Verdict");
-  const correctness = value.correctness;
-  const suggestedMemoryOutcome = value.suggestedMemoryOutcome;
+  const correctness = readFeedbackCorrectness(value.correctness);
+  const suggestedMemoryOutcome = readFeedbackSuggestedMemoryOutcome(value.suggestedMemoryOutcome);
   const feedbackText = readRequiredString(value.feedbackText);
-  const missingPieces = readStringArray(value.missingPieces);
-  const misconceptionTags = readStringArray(value.misconceptionTags);
-  const sourceAnchorIds = readStringArray(value.sourceAnchorIds);
+  const missingPieces = readFeedbackStringArray(value.missingPieces);
+  const misconceptionTags = readFeedbackStringArray(value.misconceptionTags);
+  const sourceAnchorIds = readFeedbackStringArray(value.sourceAnchorIds);
 
-  if (!["correct", "partial", "incorrect", "unjudgeable"].includes(String(correctness))) {
+  if (!correctness) {
     throw new ModelGatewayError("structured_output_invalid", "Feedback Verdict correctness is invalid");
   }
 
-  if (
-    suggestedMemoryOutcome !== null &&
-    !["Again", "Hard", "Good", "Easy"].includes(String(suggestedMemoryOutcome))
-  ) {
+  if (suggestedMemoryOutcome === undefined) {
     throw new ModelGatewayError("structured_output_invalid", "Feedback Verdict suggestedMemoryOutcome is invalid");
   }
 
@@ -634,11 +631,11 @@ function parseFeedbackVerdictValue(text: string): ModelGatewayFeedbackVerdict {
   }
 
   return {
-    correctness: correctness as ModelGatewayFeedbackVerdict["correctness"],
+    correctness,
     missingPieces,
     misconceptionTags,
     sourceAnchorIds,
-    suggestedMemoryOutcome: suggestedMemoryOutcome as ModelGatewayFeedbackVerdict["suggestedMemoryOutcome"],
+    suggestedMemoryOutcome,
     feedbackText
   };
 }
@@ -900,6 +897,19 @@ function parseJsonObject(text: string, label: string): ModelGatewayJsonObject {
   return value as ModelGatewayJsonObject;
 }
 
+function parseLooseJsonObject(text: string, label: string): ModelGatewayJsonObject {
+  try {
+    return parseJsonObject(text, label);
+  } catch {
+    const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
+    const candidate = fenced?.[1] ?? text.match(/\{[\s\S]*\}/)?.[0];
+    if (!candidate) {
+      throw new ModelGatewayError("structured_output_invalid", `${label} model output must include valid JSON`);
+    }
+    return parseJsonObject(candidate.trim(), label);
+  }
+}
+
 function readRequiredString(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
 }
@@ -909,12 +919,95 @@ function readOptionalString(value: unknown): string | undefined {
   return text.length > 0 ? text : undefined;
 }
 
-function readStringArray(value: unknown): readonly string[] {
-  if (!Array.isArray(value) || value.some((item) => typeof item !== "string")) {
-    throw new ModelGatewayError("structured_output_invalid", "Structured model output string array is invalid");
-  }
+function readFeedbackCorrectness(value: unknown): ModelGatewayFeedbackVerdict["correctness"] | undefined {
+  const token = normalizeFeedbackEnumToken(value);
+  if (!token) return undefined;
 
-  return value.map((item) => item.trim());
+  const aliases: Record<string, ModelGatewayFeedbackVerdict["correctness"]> = {
+    correct: "correct",
+    correcte: "correct",
+    right: "correct",
+    true: "correct",
+    vrai: "correct",
+    vraie: "correct",
+    juste: "correct",
+    partial: "partial",
+    partially_correct: "partial",
+    partially: "partial",
+    partly_correct: "partial",
+    incomplete: "partial",
+    partiel: "partial",
+    partielle: "partial",
+    partiellement_correct: "partial",
+    partiellement_correcte: "partial",
+    incorrect: "incorrect",
+    incorrecte: "incorrect",
+    wrong: "incorrect",
+    false: "incorrect",
+    faux: "incorrect",
+    fausse: "incorrect",
+    not_correct: "incorrect",
+    unjudgeable: "unjudgeable",
+    unjudgable: "unjudgeable",
+    unknown: "unjudgeable",
+    unclear: "unjudgeable",
+    cannot_determine: "unjudgeable",
+    not_enough_information: "unjudgeable",
+    insufficient_information: "unjudgeable",
+    indetermine: "unjudgeable",
+    indeterminee: "unjudgeable",
+    non_jugeable: "unjudgeable"
+  };
+
+  const aliased = aliases[token];
+  if (aliased) return aliased;
+
+  if (/partial|partiel|partiellement|incomplete/.test(token)) return "partial";
+  if (/incorrect|wrong|false|faux|fausse|not_correct/.test(token)) return "incorrect";
+  if (/unjudgeable|unjudgable|unknown|unclear|cannot|insufficient|indetermine|non_jugeable/.test(token)) {
+    return "unjudgeable";
+  }
+  if (/correct|right|true|vrai|juste/.test(token)) return "correct";
+
+  return undefined;
+}
+
+function readFeedbackSuggestedMemoryOutcome(
+  value: unknown
+): ModelGatewayFeedbackVerdict["suggestedMemoryOutcome"] | undefined {
+  if (value === undefined || value === null) return null;
+  const token = normalizeFeedbackEnumToken(value);
+  if (!token) return undefined;
+
+  const aliases: Record<string, Exclude<ModelGatewayFeedbackVerdict["suggestedMemoryOutcome"], null>> = {
+    again: "Again",
+    hard: "Hard",
+    good: "Good",
+    easy: "Easy"
+  };
+
+  return aliases[token];
+}
+
+function readFeedbackStringArray(value: unknown): readonly string[] {
+  const values = Array.isArray(value) ? value : typeof value === "string" ? [value] : [];
+  return values.flatMap((item) => {
+    if (typeof item !== "string") return [];
+    const text = item.trim();
+    return text.length > 0 ? [text] : [];
+  });
+}
+
+function normalizeFeedbackEnumToken(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const token = value
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .trim()
+    .toLocaleLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "");
+  return token.length > 0 ? token : undefined;
 }
 
 function readOptionalJsonObject(value: unknown): ModelGatewayJsonObject | undefined {
@@ -967,6 +1060,24 @@ function resolveRequestTimeout(requestTimeoutMs: number | undefined, adapterTime
 
 type AiSdkJsonSchema = Parameters<typeof jsonSchema>[0];
 type AiSdkLanguageModel = Parameters<typeof generateText>[0]["model"];
+type AiSdkPromptInput = ReturnType<typeof toAiSdkPrompt>;
+type AiSdkBaseRequest = AiSdkPromptInput & {
+  readonly model: AiSdkLanguageModel;
+  readonly temperature: number;
+  readonly maxOutputTokens?: number;
+  readonly maxRetries: 0;
+  readonly timeout: ReturnType<typeof resolveRequestTimeout>;
+  readonly providerOptions?: Record<string, { readonly strictJsonSchema: boolean }>;
+};
+type AiSdkTextResult = {
+  readonly text: string;
+  readonly output?: unknown;
+  readonly finishReason?: string;
+  readonly response: {
+    readonly id?: string;
+    readonly modelId?: string;
+  };
+};
 
 async function generateAiSdkTextWithStructuredFallback(
   model: AiSdkLanguageModel,
@@ -976,7 +1087,7 @@ async function generateAiSdkTextWithStructuredFallback(
     "providerName" | "temperature" | "timeoutMs" | "strictJsonSchema"
   >
 ) {
-  const baseRequest = {
+  const baseRequest: AiSdkBaseRequest = {
     model,
     ...toAiSdkPrompt(request.messages),
     temperature: options.temperature ?? 0,
@@ -994,19 +1105,58 @@ async function generateAiSdkTextWithStructuredFallback(
       : {})
   };
 
+  if (request.responseFormat !== "json") {
+    return generateText(baseRequest);
+  }
+
   try {
     return await generateText({
       ...baseRequest,
-      ...(request.responseFormat === "json" ? { output: toAiSdkJsonOutput(request) } : {})
+      output: toAiSdkJsonOutput(request)
     });
   } catch (error) {
-    if (request.responseFormat !== "json" || !request.responseJsonSchema) throw error;
+    if (!request.responseJsonSchema) {
+      if (shouldRetryAsPromptedJson(error)) return generatePromptedJsonText(request, baseRequest);
+      throw error;
+    }
 
-    return generateText({
-      ...baseRequest,
-      output: Output.json()
-    });
+    try {
+      return await generateText({
+        ...baseRequest,
+        output: Output.json()
+      });
+    } catch (jsonError) {
+      if (!shouldRetryAsPromptedJson(jsonError) && !shouldRetryAsPromptedJson(error)) throw jsonError;
+      return generatePromptedJsonText(request, baseRequest);
+    }
   }
+}
+
+async function generatePromptedJsonText(
+  request: ModelGatewayRequest,
+  baseRequest: AiSdkBaseRequest
+): Promise<AiSdkTextResult> {
+  const result = await generateText({
+    ...baseRequest,
+    ...toAiSdkPrompt([
+      ...request.messages,
+      {
+        role: "system",
+        content: "Return only valid JSON text. Do not wrap the JSON in Markdown fences."
+      }
+    ])
+  });
+
+  return {
+    text: result.text,
+    output: parseLooseJsonObject(result.text, request.responseJsonName ?? "Structured output"),
+    finishReason: result.finishReason,
+    response: result.response
+  };
+}
+
+function shouldRetryAsPromptedJson(error: unknown): boolean {
+  return /response[_ -]?format|json[_ -]?object|json[_ -]?schema|unsupported.*json|not support.*json/i.test(errorMessage(error));
 }
 
 function toAiSdkJsonOutput(request: ModelGatewayRequest) {

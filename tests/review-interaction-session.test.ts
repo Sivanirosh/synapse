@@ -139,6 +139,38 @@ describe("ReviewInteractionSession", () => {
     expect(state.promptProblemOpen).toBe(true);
   });
 
+  it("allows review follow-up chat for cloze and choice responses", () => {
+    if (completedVerdict.result !== "completed") throw new Error("fixture must include completed feedback");
+
+    for (const card of [clozeCard, choiceCard]) {
+      let state = createInitialReviewInteractionState("ctx-bayes");
+      state = reviewInteractionReducer(state, {
+        type: "loadSucceeded",
+        contextName: "Bayes revision",
+        sessionId: "session-review",
+        card,
+        totalDue: queue.length
+      });
+
+      const draft = createDraft(card.promptInstance);
+      const payload =
+        card.promptInstance.promptKind === "choice"
+          ? draftToPayload(card.promptInstance, {
+              kind: "choice",
+              selectedOptionId: card.promptInstance.choices[0]!.id
+            })
+          : draftToPayload(card.promptInstance, {
+              kind: "cloze",
+              answers: Object.fromEntries(card.promptInstance.cloze.spans.map((span) => [span.id, span.answer]))
+            });
+
+      state = reviewInteractionReducer(state, { type: "responseSubmitted", payload });
+      state = reviewInteractionReducer(state, { type: "feedbackCompleted", verdict: completedVerdict.verdict });
+
+      expect(selectReviewInteractionView(state).availableActions.canStartFollowUp).toBe(true);
+    }
+  });
+
   it("does not trust positive agent memory outcomes for incorrect verdicts", () => {
     if (completedVerdict.result !== "completed") throw new Error("fixture must include completed feedback");
 

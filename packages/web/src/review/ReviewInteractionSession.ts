@@ -442,7 +442,7 @@ export function selectReviewInteractionView(state: ReviewInteractionState): Revi
       canRateMemory: responseSubmitted,
       canSubmitOutcome: Boolean(state.rating || state.calibration),
       canRequestScaffold: Boolean(state.card && state.scaffoldStep < state.card.scaffold.length),
-      canStartFollowUp: Boolean(state.feedbackVerdict && state.submittedPayload && isOpenResponsePayload(state.submittedPayload))
+      canStartFollowUp: Boolean(state.feedbackVerdict && state.submittedPayload)
     }
   };
 }
@@ -513,10 +513,6 @@ export function scenarioFromFailedFeedbackJob(
     },
     job
   };
-}
-
-export function isOpenResponsePayload(payload: LearnerResponsePayload): boolean {
-  return payload.kind === "text" || payload.kind === "transcript";
 }
 
 export function summarizePayload(payload: LearnerResponsePayload): string {

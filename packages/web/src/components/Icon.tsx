@@ -22,6 +22,7 @@ export type IconName =
   | "refresh"
   | "source"
   | "flag"
+  | "plus"
   | "more";
 
 const PATHS: Record<IconName, JSX.Element> = {
@@ -44,6 +45,7 @@ const PATHS: Record<IconName, JSX.Element> = {
   refresh: <><path d="M20 6v5h-5" /><path d="M4 18v-5h5" /><path d="M18 9a7 7 0 0 0-11.7-2.7L4 8.5M6 15a7 7 0 0 0 11.7 2.7L20 15.5" /></>,
   source: <><path d="M7 3h7l4 4v14H7z" /><path d="M14 3v4h4M9.5 12h6M9.5 15.5h6" /></>,
   flag: <path d="M6 21V4.5M6 5h11l-1.8 3.5L17 12H6" />,
+  plus: <path d="M12 5v14M5 12h14" />,
   more: (
     <>
       <circle cx="12" cy="5" r="1.5" fill="currentColor" stroke="none" />

@@ -1,11 +1,11 @@
 <!--
   Synapse Home mock — hero session launcher
-  Version: 0.3.2-secondary-trim
+  Version: 0.7.0-curve-glyph
   Date: 2026-06-01
 
   Session launcher IA (0.2) + strong hero banner, generous spacing rhythm,
   staggered ease-out entrance (Emil / animations.dev). Study button = only lamp.
-  State preview toggles in footnote — crossfade uses blur, no keyboard animation.
+  Hero viz: random famous plane curve rasterized to pixel hatch (parametric library).
 -->
 <!DOCTYPE html>
 <html lang="en" data-appearance-mode="light" data-home-state="single">
@@ -49,6 +49,30 @@
         -45deg, transparent 0, transparent 2px,
         var(--pixel-hatch-line) 2px, var(--pixel-hatch-line) 3px
       );
+      --hatch-cross:
+        repeating-linear-gradient(
+          45deg,
+          transparent 0,
+          transparent 2px,
+          oklch(1 0 0 / 0.32) 2px,
+          oklch(1 0 0 / 0.32) 3px
+        ),
+        repeating-linear-gradient(
+          -45deg,
+          transparent 0,
+          transparent 2px,
+          oklch(1 0 0 / 0.32) 2px,
+          oklch(1 0 0 / 0.32) 3px
+        );
+
+      --hatch-horizontal:
+        repeating-linear-gradient(
+          0deg,
+          transparent 0,
+          transparent 2px,
+          oklch(1 0 0 / 0.28) 2px,
+          oklch(1 0 0 / 0.28) 3px
+        );
 
       --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
       --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
@@ -76,6 +100,29 @@
       --pixel-empty-border: oklch(0.305 0.010 264);
       --pixel-filled: oklch(0.92 0.004 264);
       --pixel-hatch-line: oklch(0.155 0.008 264 / 0.4);
+      --hatch-cross:
+        repeating-linear-gradient(
+          45deg,
+          transparent 0,
+          transparent 2px,
+          oklch(0.155 0.008 264 / 0.42) 2px,
+          oklch(0.155 0.008 264 / 0.42) 3px
+        ),
+        repeating-linear-gradient(
+          -45deg,
+          transparent 0,
+          transparent 2px,
+          oklch(0.155 0.008 264 / 0.42) 2px,
+          oklch(0.155 0.008 264 / 0.42) 3px
+        );
+      --hatch-horizontal:
+        repeating-linear-gradient(
+          0deg,
+          transparent 0,
+          transparent 2px,
+          oklch(0.92 0.004 264 / 0.26) 2px,
+          oklch(0.92 0.004 264 / 0.26) 3px
+        );
       --syn-shadow:
         0 1px 1px oklch(0 0 0 / 0.32),
         0 12px 32px oklch(0 0 0 / 0.38),
@@ -275,43 +322,53 @@
       color: var(--syn-faint);
     }
 
-    /* Session viz — 7×7 matrix, insights language */
+    /* Session viz — parametric curve rasterized to pixel hatch */
     .hero__viz {
       flex: none;
-      width: clamp(96px, 22vw, 128px);
+      width: clamp(112px, 26vw, 148px);
       aspect-ratio: 1;
     }
 
-    .hero-matrix {
+    .hero-mark {
       display: grid;
-      grid-template-columns: repeat(7, 1fr);
-      grid-template-rows: repeat(7, 1fr);
-      gap: 3px;
+      grid-template-columns: repeat(var(--mark-cols, 21), 1fr);
+      grid-template-rows: repeat(var(--mark-rows, 21), 1fr);
+      gap: 1px;
       width: 100%;
       height: 100%;
+      filter: drop-shadow(0 3px 10px oklch(0.2 0.02 264 / 0.12));
+      transform-origin: 50% 50%;
+      will-change: rotate;
     }
 
-    .hero-matrix__cell {
-      border-radius: 1px;
-      background: var(--pixel-empty);
-      box-shadow: inset 0 0 0 1px var(--pixel-empty-border);
+    [data-appearance-mode="night"] .hero-mark {
+      filter: drop-shadow(0 4px 14px oklch(0 0 0 / 0.38));
+    }
+
+    .hero-mark__pixel {
+      border-radius: 0;
+      background: var(--hatch-cross), var(--pixel-hatch), var(--pixel-filled);
+      box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--pixel-filled) 85%, transparent);
       opacity: 0;
-      transform: scale(0.9);
+      transform: scale(0.84);
       transition:
-        opacity 240ms var(--ease-out),
-        transform 240ms var(--ease-out),
-        background 0ms;
-      transition-delay: calc(var(--cell-i, 0) * 12ms + 120ms);
+        opacity 180ms var(--ease-out),
+        transform 180ms var(--ease-out);
+      transition-delay: calc(var(--cell-i, 0) * 6ms + 60ms);
     }
 
-    .hero.is-ready .hero-matrix__cell {
+    .hero.is-ready .hero-mark__pixel {
       opacity: 1;
       transform: scale(1);
     }
 
-    .hero-matrix__cell.is-filled {
-      background: var(--pixel-hatch), var(--pixel-filled);
-      box-shadow: none;
+    .hero.is-ready .hero-mark {
+      animation: hero-mark-oscillate 9s cubic-bezier(0.45, 0, 0.55, 1) infinite alternate;
+    }
+
+    @keyframes hero-mark-oscillate {
+      from { rotate: -45deg; }
+      to { rotate: 45deg; }
     }
 
     .hero__divider {
@@ -565,6 +622,15 @@
     [data-home-state="caught"] .state-multi,
     [data-home-state="caught"] .due-zone { display: none; }
 
+    .mock-curve-name {
+      font-style: italic;
+      color: var(--syn-muted);
+      max-width: 18ch;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
     .mock-footnote {
       position: fixed;
       bottom: var(--s4);
@@ -627,7 +693,7 @@
 
       .hero__viz {
         width: 100%;
-        max-width: 160px;
+        max-width: 156px;
         margin-left: calc(var(--s6) + 2px);
       }
 
@@ -638,11 +704,18 @@
       .hero-enter,
       .due-zone,
       .session-strip__cell,
-      .hero-matrix__cell {
+      .hero-mark,
+      .hero-mark__pixel {
         opacity: 1;
+        rotate: none;
         transform: none;
-        filter: none;
+        animation: none;
+        will-change: auto;
         transition: none;
+      }
+
+      .hero.is-ready .hero-mark {
+        animation: none;
       }
 
       .btn-study:active,
@@ -680,7 +753,7 @@
             </div>
           </div>
           <div class="hero__viz hero-enter" style="--enter-i: 2" aria-hidden="true">
-            <div class="hero-matrix" data-pct="16" id="matrix-single"></div>
+            <div class="hero-mark" id="mark-single"></div>
           </div>
         </div>
       </div>
@@ -729,7 +802,7 @@
             </div>
           </div>
           <div class="hero__viz hero-enter" style="--enter-i: 2" aria-hidden="true">
-            <div class="hero-matrix" data-pct="42" id="matrix-multi"></div>
+            <div class="hero-mark" id="mark-multi"></div>
           </div>
         </div>
       </div>
@@ -775,7 +848,7 @@
             </p>
           </div>
           <div class="hero__viz hero-enter" style="--enter-i: 2" aria-hidden="true">
-            <div class="hero-matrix" data-pct="0" id="matrix-caught"></div>
+            <div class="hero-mark" id="mark-caught"></div>
           </div>
         </div>
       </div>
@@ -794,7 +867,7 @@
     <!-- Due elsewhere -->
     <section class="due-zone state-single" aria-labelledby="due-label-single">
       <div class="due-zone__head">
-        <h2 class="due-zone__label" id="due-label-single">Due elsewhere</h2>
+        <h2 class="due-zone__label" id="due-label-single">Study desk</h2>
         <button type="button" class="due-zone__link">All decks →</button>
       </div>
       <ol class="due-list">
@@ -832,7 +905,8 @@
   </main>
 
   <footer class="mock-footnote" aria-label="Mock controls">
-    <span>Home 0.3.2</span>
+    <span>Home 0.7.0</span>
+    <span id="mock-curve-name" class="mock-curve-name"></span>
     <span class="seg" role="group" aria-label="Preview state">
       <button type="button" data-state="single" aria-pressed="true">Single due</button>
       <button type="button" data-state="multi" aria-pressed="false">Multi due</button>
@@ -860,26 +934,249 @@
         }
       }
 
-      function buildMatrix(container, pct) {
-        container.innerHTML = "";
-        var total = 49;
-        var filled = Math.round(Math.min(100, Math.max(0, pct)) / 100 * total);
-        for (var i = 0; i < total; i++) {
-          var cell = document.createElement("span");
-          cell.className = "hero-matrix__cell" + (i < filled ? " is-filled" : "");
-          cell.style.setProperty("--cell-i", String(i));
-          cell.setAttribute("aria-hidden", "true");
-          container.appendChild(cell);
+      var MARK_SIZE = 21;
+      var MARK_STROKE = 1;
+      var TAU = Math.PI * 2;
+
+      /* Famous plane curves — parametric samples rasterized to the pixel grid */
+      var HERO_CURVES = [
+        {
+          id: "cardioid",
+          name: "Cardioid",
+          fn: function (u) {
+            var t = u * TAU;
+            var r = 1 + Math.cos(t);
+            return { x: r * Math.cos(t), y: r * Math.sin(t) };
+          }
+        },
+        {
+          id: "trifolium",
+          name: "Trifolium",
+          fn: function (u) {
+            var t = u * TAU;
+            var r = Math.cos(3 * t);
+            return { x: r * Math.cos(t), y: r * Math.sin(t) };
+          }
+        },
+        {
+          id: "limacon",
+          name: "Limaçon",
+          fn: function (u) {
+            var t = u * TAU;
+            var r = 1 + 0.45 * Math.cos(t);
+            return { x: r * Math.cos(t), y: r * Math.sin(t) };
+          }
+        },
+        {
+          id: "trisectrix",
+          name: "Limaçon trisectrix",
+          fn: function (u) {
+            var t = -Math.PI + 0.08 + u * (TAU - 0.16);
+            var c = Math.cos(t / 3);
+            var s = Math.sin(t / 3);
+            return { x: c * c, y: s * c * 0.95 };
+          }
+        },
+        {
+          id: "astroid",
+          name: "Astroid",
+          fn: function (u) {
+            var t = u * TAU;
+            var c = Math.cos(t);
+            var s = Math.sin(t);
+            return { x: c * c * c, y: s * s * s };
+          }
+        },
+        {
+          id: "quadrifolium",
+          name: "Quadrifolium",
+          fn: function (u) {
+            var t = u * TAU;
+            var r = Math.cos(2 * t);
+            return { x: r * Math.cos(t), y: r * Math.sin(t) };
+          }
+        },
+        {
+          id: "hypocycloid",
+          name: "Hypocycloid",
+          fn: function (u) {
+            var t = u * TAU;
+            var R = 4;
+            var r = 1;
+            var k = (R - r) / r;
+            return {
+              x: (R - r) * Math.cos(t) + r * Math.cos(k * t),
+              y: (R - r) * Math.sin(t) - r * Math.sin(k * t)
+            };
+          }
+        },
+        {
+          id: "deltoid",
+          name: "Deltoid",
+          fn: function (u) {
+            var t = u * TAU;
+            var R = 3;
+            var r = 1;
+            var k = (R - r) / r;
+            return {
+              x: (R - r) * Math.cos(t) + r * Math.cos(k * t),
+              y: (R - r) * Math.sin(t) - r * Math.sin(k * t)
+            };
+          }
+        },
+        {
+          id: "nephroid",
+          name: "Nephroid",
+          fn: function (u) {
+            var t = u * TAU;
+            var r = 1 + 2 * Math.cos(t);
+            return { x: r * Math.cos(t), y: r * Math.sin(t) };
+          }
+        },
+        {
+          id: "lemniscate",
+          name: "Lemniscate of Bernoulli",
+          fn: function (u) {
+            var t = -Math.PI / 2 + 0.12 + u * (Math.PI - 0.24);
+            var c = Math.cos(2 * t);
+            if (c < 0) return { x: NaN, y: NaN };
+            var r = Math.sqrt(c);
+            return { x: r * Math.cos(t), y: r * Math.sin(t) };
+          }
+        },
+        {
+          id: "rose8",
+          name: "Rose (8 petals)",
+          fn: function (u) {
+            var t = u * TAU;
+            var r = Math.cos(4 * t);
+            return { x: r * Math.cos(t), y: r * Math.sin(t) };
+          }
+        },
+        {
+          id: "lissajous73",
+          name: "Lissajous (7:3)",
+          fn: function (u) {
+            var t = u * TAU;
+            return { x: Math.cos(3 * t), y: Math.sin(7 * t) };
+          }
         }
+      ];
+
+      function stampPixel(map, order, x, y, stroke, orderIndex) {
+        for (var dy = -stroke; dy <= stroke; dy++) {
+          for (var dx = -stroke; dx <= stroke; dx++) {
+            if (Math.abs(dx) + Math.abs(dy) > stroke + 1) continue;
+            var gx = x + dx;
+            var gy = y + dy;
+            if (gx < 0 || gy < 0 || gx >= MARK_SIZE || gy >= MARK_SIZE) continue;
+            var key = gx + "," + gy;
+            if (!map[key]) {
+              map[key] = { c: gx, r: gy };
+              order.push(key);
+            }
+          }
+        }
+        return orderIndex;
+      }
+
+      function drawSegment(map, order, x0, y0, x1, y1, stroke) {
+        var dx = Math.abs(x1 - x0);
+        var dy = Math.abs(y1 - y0);
+        var sx = x0 < x1 ? 1 : -1;
+        var sy = y0 < y1 ? 1 : -1;
+        var err = dx - dy;
+        var x = x0;
+        var y = y0;
+        while (true) {
+          stampPixel(map, order, x, y, stroke);
+          if (x === x1 && y === y1) break;
+          var e2 = err * 2;
+          if (e2 > -dy) { err -= dy; x += sx; }
+          if (e2 < dx) { err += dx; y += sy; }
+        }
+      }
+
+      function rasterizeCurve(curve, steps) {
+        var samples = [];
+        for (var i = 0; i <= steps; i++) {
+          var p = curve.fn(i / steps);
+          if (p && isFinite(p.x) && isFinite(p.y)) samples.push(p);
+        }
+        if (samples.length < 2) return { pixels: [], order: [] };
+
+        var minX = samples[0].x;
+        var maxX = samples[0].x;
+        var minY = samples[0].y;
+        var maxY = samples[0].y;
+        samples.forEach(function (p) {
+          if (p.x < minX) minX = p.x;
+          if (p.x > maxX) maxX = p.x;
+          if (p.y < minY) minY = p.y;
+          if (p.y > maxY) maxY = p.y;
+        });
+
+        var pad = 2;
+        var span = Math.max(maxX - minX, maxY - minY, 0.001);
+        var scale = (MARK_SIZE - 1 - pad * 2) / span;
+        var midX = (minX + maxX) / 2;
+        var midY = (minY + maxY) / 2;
+        var origin = (MARK_SIZE - 1) / 2;
+
+        function toGrid(p) {
+          return {
+            x: Math.round(origin + (p.x - midX) * scale),
+            y: Math.round(origin - (p.y - midY) * scale)
+          };
+        }
+
+        var map = {};
+        var order = [];
+        var prev = toGrid(samples[0]);
+        stampPixel(map, order, prev.x, prev.y, MARK_STROKE);
+        for (var j = 1; j < samples.length; j++) {
+          var next = toGrid(samples[j]);
+          drawSegment(map, order, prev.x, prev.y, next.x, next.y, MARK_STROKE);
+          prev = next;
+        }
+
+        var pixels = order.map(function (key) { return map[key]; });
+        return { pixels: pixels, order: order };
+      }
+
+      var activeCurve = HERO_CURVES[Math.floor(Math.random() * HERO_CURVES.length)];
+      var activeRaster = rasterizeCurve(activeCurve, 480);
+
+      function buildMark(container) {
+        container.innerHTML = "";
+        container.style.setProperty("--mark-cols", String(MARK_SIZE));
+        container.style.setProperty("--mark-rows", String(MARK_SIZE));
+        container.setAttribute("role", "img");
+        container.setAttribute("aria-label", activeCurve.name);
+        container.dataset.curveId = activeCurve.id;
+
+        var orderMap = {};
+        activeRaster.order.forEach(function (key, i) { orderMap[key] = i; });
+
+        activeRaster.pixels.forEach(function (entry) {
+          var key = entry.c + "," + entry.r;
+          var px = document.createElement("span");
+          px.className = "hero-mark__pixel";
+          px.style.gridColumn = String(entry.c + 1);
+          px.style.gridRow = String(entry.r + 1);
+          px.style.setProperty("--cell-i", String(orderMap[key] != null ? orderMap[key] : 0));
+          container.appendChild(px);
+        });
       }
 
       document.querySelectorAll(".session-strip[data-pct]").forEach(function (el) {
         fillStrip(el, Number(el.getAttribute("data-pct")) || 0, 5);
       });
 
-      document.querySelectorAll(".hero-matrix[data-pct]").forEach(function (el) {
-        buildMatrix(el, Number(el.getAttribute("data-pct")) || 0);
-      });
+      document.querySelectorAll(".hero-mark").forEach(buildMark);
+
+      var curveLabel = document.getElementById("mock-curve-name");
+      if (curveLabel) curveLabel.textContent = activeCurve.name;
 
       function playHeroEnter(hero) {
         if (!hero) return;

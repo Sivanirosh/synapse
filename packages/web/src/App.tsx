@@ -5,6 +5,7 @@ import {
   type ResolvedAppearanceMode
 } from "@synapse/ui-system";
 import { AppShell } from "./app/AppShell";
+import { InterfaceLocaleProvider } from "./app/locale";
 import { useAppearance, useLocale } from "./app/theme";
 
 export type AppProps = {
@@ -31,6 +32,7 @@ export function App({
     <div
       className="syn-root"
       data-appearance-mode={tokens.mode}
+      data-interface-locale={interfaceLocale}
       style={{
         background: tokens.color.surfaceCanvas,
         color: tokens.color.textPrimary,
@@ -38,13 +40,15 @@ export function App({
         fontFamily: tokens.typography.fontFamily
       }}
     >
-      <AppShell
-        resolvedMode={tokens.mode}
-        appearancePref={appearancePref}
-        locale={interfaceLocale}
-        onSetMode={onSetMode ?? (() => undefined)}
-        onSetLocale={onSetLocale ?? (() => undefined)}
-      />
+      <InterfaceLocaleProvider locale={interfaceLocale}>
+        <AppShell
+          resolvedMode={tokens.mode}
+          appearancePref={appearancePref}
+          locale={interfaceLocale}
+          onSetMode={onSetMode ?? (() => undefined)}
+          onSetLocale={onSetLocale ?? (() => undefined)}
+        />
+      </InterfaceLocaleProvider>
     </div>
   );
 }

@@ -1,7 +1,9 @@
 import type { ReactNode } from "react";
 import type { LocalModelHealthStatus } from "@synapse/contracts";
-import { translate, type InterfaceLocale, type ResolvedAppearanceMode } from "@synapse/ui-system";
+import type { InterfaceFormatter, InterfaceLocale, ResolvedAppearanceMode } from "@synapse/ui-system";
+import { publicAssetPath } from "../app/assets";
 import { NAV, type Screen } from "../app/nav";
+import { useInterfaceText } from "../app/locale";
 import { Icon } from "./Icon";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
@@ -19,6 +21,8 @@ export type ShellProps = {
 };
 
 export function Shell(props: ShellProps) {
+  const text = useInterfaceText();
+  const logoSrc = publicAssetPath("logo.jpg");
   const navButtons = (variant: "rail" | "bar") =>
     NAV.map((entry) => {
       const active = props.screen === entry.screen;
@@ -31,29 +35,29 @@ export function Shell(props: ShellProps) {
           onClick={() => props.onNavigate(entry.screen)}
         >
           <Icon name={entry.icon} size={variant === "rail" ? 22 : 20} />
-          {translate(entry.labelKey, props.locale)}
+          {text.message(entry.labelKey)}
         </button>
       );
     });
 
   return (
     <div className="shell">
-      <nav className="rail" aria-label="Primary">
-        <img className="rail-brand" src="/logo.jpg" alt="" aria-hidden="true" />
+      <nav className="rail" aria-label={text.message("nav.primary")}>
+        <img className="rail-brand" src={logoSrc} alt="" aria-hidden="true" />
         {navButtons("rail")}
       </nav>
 
       <div className="content">
         <header className="topbar">
-          <img className="topbar-brand" src="/logo.jpg" alt="" aria-hidden="true" />
-          <h1 className="sr-only">Synapse</h1>
+          <img className="topbar-brand" src={logoSrc} alt="" aria-hidden="true" />
+          <h1 className="sr-only">{text.message("common.synapse")}</h1>
           <span
             className="chip model-chip"
-            aria-label="Local model status"
+            aria-label={text.message("model.localStatusLabel")}
             title={props.localModel?.errorMessage ?? props.localModel?.responseText ?? undefined}
           >
             <span className={`model-dot model-dot--${modelDotState(props.localModel, props.localModelChecking)}`} aria-hidden="true" />
-            {formatLocalModelStatus(props.localModel, props.localModelChecking)}
+            {formatLocalModelStatus(props.localModel, props.localModelChecking, text)}
           </span>
           <div className="row" style={{ marginLeft: "auto", gap: "var(--s2)" }}>
             <Tooltip>
@@ -61,13 +65,13 @@ export function Shell(props: ShellProps) {
                 <button
                   type="button"
                   className="btn btn--ghost btn--sm"
-                  aria-label={props.resolvedMode === "night" ? "Switch to light appearance" : "Switch to night appearance"}
+                  aria-label={props.resolvedMode === "night" ? text.message("appearance.switchToLight") : text.message("appearance.switchToNight")}
                   onClick={props.onToggleMode}
                 >
                   <Icon name={props.resolvedMode === "night" ? "sun" : "moon"} size={18} />
                 </button>
               </TooltipTrigger>
-              <TooltipContent>{props.resolvedMode === "night" ? "Switch to light appearance" : "Switch to night appearance"}</TooltipContent>
+              <TooltipContent>{props.resolvedMode === "night" ? text.message("appearance.switchToLight") : text.message("appearance.switchToNight")}</TooltipContent>
             </Tooltip>
             <Tooltip>
               <TooltipTrigger asChild>
@@ -75,32 +79,38 @@ export function Shell(props: ShellProps) {
                   type="button"
                   className="btn btn--ghost btn--sm"
                   aria-current={props.screen === "settings" ? "page" : undefined}
-                  aria-label={translate("settings", props.locale)}
+                  aria-label={text.message("nav.settings")}
                   onClick={() => props.onNavigate("settings")}
                 >
                   <Icon name="settings" size={18} />
                 </button>
               </TooltipTrigger>
-              <TooltipContent>{translate("settings", props.locale)}</TooltipContent>
+              <TooltipContent>{text.message("nav.settings")}</TooltipContent>
             </Tooltip>
           </div>
         </header>
 
-        <main className={`page page--${props.screen}`}>{props.children}</main>
+        {/* Keyed by screen so the .page entrance animation replays on every
+            tab change (styles.css: page-enter), giving each surface a living feel. */}
+        <main key={props.screen} className={`page page--${props.screen}`}>{props.children}</main>
       </div>
 
-      <nav className="bottom-nav" aria-label="Primary">
+      <nav className="bottom-nav" aria-label={text.message("nav.primary")}>
         {navButtons("bar")}
       </nav>
     </div>
   );
 }
 
-function formatLocalModelStatus(model: LocalModelHealthStatus | null | undefined, checking: boolean | undefined): string {
-  if (checking && !model) return "Local model checking";
-  if (model?.status === "available") return `Local model live · ${model.model ?? "configured"}`;
-  if (model?.status === "unavailable") return "Local model offline";
-  return "Local model unknown";
+function formatLocalModelStatus(
+  model: LocalModelHealthStatus | null | undefined,
+  checking: boolean | undefined,
+  text: InterfaceFormatter
+): string {
+  if (checking && !model) return text.message("model.statusChecking");
+  if (model?.status === "available") return text.message("model.statusLive", { model: model.model ?? "configured" });
+  if (model?.status === "unavailable") return text.message("model.statusOffline");
+  return text.message("model.statusUnknown");
 }
 
 // Status is a quiet dot, not the ochre lamp: ochre is reserved for the primary

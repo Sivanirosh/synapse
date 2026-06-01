@@ -6,6 +6,7 @@ import remarkBreaks from "remark-breaks";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import "katex/dist/katex.min.css";
+import { useInterfaceText } from "../app/locale";
 import { Icon } from "./Icon";
 import { toLearnerFacingText } from "./InlineMessageText";
 
@@ -76,6 +77,7 @@ function CodeBlock({
   readonly code: string;
   readonly children: ReactNode;
 }) {
+  const text = useInterfaceText();
   const [copied, setCopied] = useState(false);
 
   async function copyCode() {
@@ -89,7 +91,7 @@ function CodeBlock({
     <figure className="chat-code-block">
       <figcaption>
         <span>{language}</span>
-        <button type="button" className="icon-button" onClick={() => void copyCode()} aria-label="Copy code">
+        <button type="button" className="icon-button" onClick={() => void copyCode()} aria-label={text.message("chat.copyCode")}>
           <Icon name={copied ? "check" : "copy"} size={15} />
         </button>
       </figcaption>

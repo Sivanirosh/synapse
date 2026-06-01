@@ -9,8 +9,14 @@ Source of truth for layout/copy/animation: `samples/home-mock.html`
 
 ## Status
 
-`planned` — **blocked by SYN-052** (hero CSS + `heroCurves` module must exist
-first).
+`done` — SYN-052 foundation in place; launcher shipped. State derivation lives
+in the pure `homeUtils` module (`tests/web-home-utils.test.ts`), `HomeScreen`
+renders the single/multi/caught/first-run hero, and `AppShell` passes
+`appearanceMode` / `onOpenInsights` / `onOpenDecks`. The slice's deck-name copy
+was additionally localized by the concurrent interface-locale epic. Note: the
+named test file is `tests/web-home-utils.test.ts` (pure-util convention),
+covering state derivation, session estimate, greeting, and the Enter guard;
+home→review / home→insights navigation is covered by the Playwright workflow.
 
 ## Scope
 

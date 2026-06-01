@@ -291,6 +291,107 @@ describe("Model Gateway seam", () => {
     });
   });
 
+  it("falls back to prompted JSON when OpenAI-compatible providers reject response_format", async () => {
+    const requests: { readonly url: string; readonly body: Record<string, unknown> }[] = [];
+    const fetcher: ModelGatewayHttpFetch = async (url, request) => {
+      const body = JSON.parse(request.body) as Record<string, unknown>;
+      requests.push({ url, body });
+
+      if (body.response_format) {
+        return {
+          ok: false,
+          status: 400,
+          async json() {
+            return {
+              error: {
+                message: "response_format is not supported for this model"
+              }
+            };
+          },
+          async text() {
+            return JSON.stringify({
+              error: {
+                message: "response_format is not supported for this model"
+              }
+            });
+          }
+        };
+      }
+
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return {
+            id: "chatcmpl-prompted-json",
+            object: "chat.completion",
+            created: 1,
+            model: body.model,
+            choices: [
+              {
+                index: 0,
+                message: {
+                  role: "assistant",
+                  content: "{\"feedbackText\":\"Prompted JSON worked.\",\"correctness\":\"partial\"}"
+                },
+                finish_reason: "stop"
+              }
+            ],
+            usage: {
+              prompt_tokens: 12,
+              completion_tokens: 7,
+              total_tokens: 19
+            }
+          };
+        },
+        async text() {
+          return "";
+        }
+      };
+    };
+    const gateway = createLocalModelGateway({
+      runtime: "llama.cpp",
+      baseUrl: "https://api.example.test/v1",
+      model: "deepseek-v4-flash",
+      apiKey: "test-key",
+      fetch: fetcher,
+      timeoutMs: 12_000
+    });
+
+    const response = await gateway.run({
+      model: "local-feedback-judge",
+      messages: [
+        { role: "system", content: "Return feedback JSON." },
+        { role: "user", content: "Answer: likelihood times prior." }
+      ],
+      responseFormat: "json",
+      responseJsonSchema: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          feedbackText: { type: "string" },
+          correctness: { type: "string", enum: ["partial"] }
+        },
+        required: ["feedbackText", "correctness"]
+      },
+      responseJsonName: "FeedbackVerdict",
+      toolCallPolicy: "none",
+      timeoutMs: 5_000
+    });
+
+    expect(requests.map((request) => request.body.response_format)).toEqual([
+      expect.objectContaining({ type: "json_schema" }),
+      expect.objectContaining({ type: "json_object" }),
+      undefined
+    ]);
+    expect(JSON.parse(response.text)).toEqual({
+      feedbackText: "Prompted JSON worked.",
+      correctness: "partial"
+    });
+    const finalMessages = requests.at(-1)!.body.messages as Array<{ readonly role: string; readonly content: string }>;
+    expect(finalMessages.some((message) => message.content.includes("Return only valid JSON text"))).toBe(true);
+  });
+
   it("constrains authoring candidates with a named JSON schema and allowed source anchors", async () => {
     const requests: { readonly url: string; readonly body: Record<string, unknown> }[] = [];
     const fetcher: ModelGatewayHttpFetch = async (url, request) => {
@@ -613,6 +714,56 @@ describe("Model Gateway seam", () => {
         feedbackText: "You recalled the relation but omitted the evidence term."
       }
     });
+  });
+
+  it("normalizes optional Feedback Verdict list fields from provider-shaped JSON", async () => {
+    const gateway = createDeterministicModelGateway({
+      text: JSON.stringify({
+        correctness: "partial",
+        missingPieces: "Mention the evidence term.",
+        suggestedMemoryOutcome: null,
+        feedbackText: "You recalled the relation but left out the normalizer."
+      })
+    });
+
+    const result = await gateway.generateFeedbackVerdict!({
+      model: "local-feedback-judge",
+      promptInstance: { id: "prompt-1", promptText: "State Bayes theorem." },
+      answerKey: { expected: "Posterior is proportional to likelihood times prior.", sourceAnchorIds: ["source-1"] },
+      learnerResponse: { kind: "text", text: "Likelihood times prior." }
+    });
+
+    expect(result.value).toMatchObject({
+      correctness: "partial",
+      missingPieces: ["Mention the evidence term."],
+      misconceptionTags: [],
+      sourceAnchorIds: [],
+      suggestedMemoryOutcome: null,
+      feedbackText: "You recalled the relation but left out the normalizer."
+    });
+  });
+
+  it("normalizes provider-shaped Feedback Verdict correctness labels", async () => {
+    const gateway = createDeterministicModelGateway({
+      text: JSON.stringify({
+        correctness: "Partiellement correcte",
+        missingPieces: [],
+        misconceptionTags: [],
+        sourceAnchorIds: [],
+        suggestedMemoryOutcome: "hard",
+        feedbackText: "La réponse est incomplète."
+      })
+    });
+
+    const result = await gateway.generateFeedbackVerdict!({
+      model: "local-feedback-judge",
+      promptInstance: { id: "prompt-1", promptText: "State Bayes theorem." },
+      answerKey: { expected: "Posterior is proportional to likelihood times prior." },
+      learnerResponse: { kind: "text", text: "Likelihood times prior." }
+    });
+
+    expect(result.value.correctness).toBe("partial");
+    expect(result.value.suggestedMemoryOutcome).toBe("Hard");
   });
 
   it("rejects malformed task-shaped Feedback Verdict output with a stable error code", async () => {

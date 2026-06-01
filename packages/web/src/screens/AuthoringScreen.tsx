@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import type {
   AuthoringCandidate,
   AuthoringLanguagePolicy,
@@ -6,13 +6,12 @@ import type {
   AuthoringRunResult,
   PromptFormat
 } from "@synapse/contracts";
-import { Icon } from "../components/Icon";
+import { useInterfaceText } from "../app/locale";
 import { EmptyState, LoadingState, RecoveryNotice } from "../components/UxState";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import { dataClient } from "../data/client";
 import type { AuthoringWorkspaceState } from "../data/model";
 import { classifyRecovery, errorMessage, type RecoveryKind } from "../data/recovery";
+import { DeckCreateForm, type CreateDeckHandler } from "./DeckCreateForm";
 
 type CandidateDraft = {
   readonly conceptLabel: string;
@@ -22,23 +21,28 @@ type CandidateDraft = {
 type CandidateDraftField = keyof CandidateDraft;
 type CandidateDrafts = Record<string, CandidateDraft>;
 type CandidateSourceQuote = NonNullable<AuthoringCandidate["sourceQuotes"]>[number];
+type AuthoringState = "configure" | "generating" | "review";
+type StepState = "done" | "active" | "todo";
 
 export function AuthoringScreen({
   studyContextId,
+  currentDeckName,
+  onCreateDeck,
   onLearningStateChanged
 }: {
   readonly studyContextId: string;
+  readonly currentDeckName: string;
+  readonly onCreateDeck: CreateDeckHandler;
   readonly onLearningStateChanged?: () => void | Promise<void>;
 }) {
+  const text = useInterfaceText();
   const [workspace, setWorkspace] = useState<AuthoringWorkspaceState | null>(null);
   const [selectedSourceIds, setSelectedSourceIds] = useState<readonly string[]>([]);
   const [selectedSkillIds, setSelectedSkillIds] = useState<readonly string[]>([]);
   const [languagePolicy, setLanguagePolicy] = useState<AuthoringLanguagePolicy>({ sourceLanguage: "en", outputLanguage: "en" });
   const [preview, setPreview] = useState<AuthoringRunPreview | undefined>();
   const [runResult, setRunResult] = useState<AuthoringRunResult | undefined>();
-  const [phase, setPhase] = useState<"idle" | "previewed" | "running" | "completed">(
-    "idle"
-  );
+  const [phase, setPhase] = useState<"idle" | "previewed" | "running" | "completed">("idle");
   const [error, setError] = useState<string | undefined>();
   const [errorKind, setErrorKind] = useState<RecoveryKind>("unknown");
   const [loading, setLoading] = useState(true);
@@ -46,6 +50,7 @@ export function AuthoringScreen({
   const [drafts, setDrafts] = useState<CandidateDrafts>({});
   const [candidateOverrides, setCandidateOverrides] = useState<Record<string, AuthoringCandidate>>({});
   const [generationTick, setGenerationTick] = useState(0);
+  const [ingestOpen, setIngestOpen] = useState(true);
   const [sourceTitle, setSourceTitle] = useState("");
   const [sourceBody, setSourceBody] = useState("");
 
@@ -96,7 +101,7 @@ export function AuthoringScreen({
   }, [phase]);
 
   if (loading && !workspace) {
-    return <LoadingState title="Preparing your card builder" body="Synapse is loading saved Sources, Draft Cards, and card types for this Deck." />;
+    return <LoadingState title={text.message("authoring.preparingTitle")} body={text.message("authoring.preparingBody")} />;
   }
 
   if (!workspace) {
@@ -108,11 +113,33 @@ export function AuthoringScreen({
     .reduce((total, source) => total + source.chunkCount, 0);
   const candidates = runResult?.candidates.map((candidate) => candidateOverrides[candidate.id] ?? candidate) ?? [];
   const visibleCandidates = candidates.filter((candidate) => candidate.status !== "discarded");
-  const validCandidates = candidates.filter((candidate) => candidate.status === "valid" || candidate.status === "queued_for_ratification" || candidate.status === "ratified");
-  const rejectedCandidates = candidates.filter((candidate) => candidate.status === "rejected");
-  const discardedCandidates = candidates.filter((candidate) => candidate.status === "discarded");
   const canPreview = selectedSourceIds.length > 0 && selectedSkillIds.length > 0;
-  const plannedGenerationTasks = Math.max(1, preview?.skillAssets.length ?? selectedSkillIds.length);
+
+  const authoringState: AuthoringState = phase === "running" ? "generating" : runResult ? "review" : "configure";
+  const counts = {
+    ready: candidates.filter((c) => c.status === "valid" || c.status === "draft").length,
+    rejected: candidates.filter((c) => c.status === "rejected").length,
+    discarded: candidates.filter((c) => c.status === "discarded").length,
+    inReview: candidates.filter((c) => c.status === "queued_for_ratification").length,
+    approved: candidates.filter((c) => c.status === "ratified").length
+  };
+  const estDraftCards = Math.max(1, Math.round((sourceChunkCount * Math.max(1, selectedSkillIds.length)) / 2));
+  const previewSections = preview?.sourceChunkCount ?? sourceChunkCount;
+  const previewTypes = preview?.skillAssets.length ?? selectedSkillIds.length;
+  const stepStates = pipelineStates({
+    state: authoringState,
+    hasSources: selectedSourceIds.length > 0,
+    hasTypes: selectedSkillIds.length > 0,
+    canPreview,
+    approved: counts.approved
+  });
+  const stepLabels = [
+    text.message("authoring.material"),
+    text.message("authoring.cardTypes"),
+    text.message("authoring.generate"),
+    text.message("authoring.approve")
+  ];
+  const provider = workspace.providerCapabilities[0];
 
   function toggleSource(sourceId: string) {
     setSelectedSourceIds((current) =>
@@ -235,13 +262,7 @@ export function AuthoringScreen({
     setDrafts((current) => {
       const existing = current[candidateId];
       if (!existing) return current;
-      return {
-        ...current,
-        [candidateId]: {
-          ...existing,
-          [key]: value
-        }
-      };
+      return { ...current, [candidateId]: { ...existing, [key]: value } };
     });
   }
 
@@ -275,7 +296,7 @@ export function AuthoringScreen({
 
   async function ratifyCandidate(candidate: AuthoringCandidate) {
     if (!candidate.ratificationCandidateId) {
-      setError("Send this Draft Card for approval before adding it to Review.");
+      setError(text.message("authoring.sendApprovalFirst"));
       setErrorKind("ratification_failed");
       return;
     }
@@ -284,11 +305,7 @@ export function AuthoringScreen({
       await dataClient.ratifyRetrievalFacet(candidate.ratificationCandidateId);
       setCandidateOverrides((current) => ({
         ...current,
-        [candidate.id]: {
-          ...candidate,
-          status: "ratified",
-          statusUpdatedAt: new Date().toISOString()
-        }
+        [candidate.id]: { ...candidate, status: "ratified", statusUpdatedAt: new Date().toISOString() }
       }));
       await onLearningStateChanged?.();
     } catch (caught) {
@@ -317,292 +334,358 @@ export function AuthoringScreen({
     setEditing((current) => current.filter((id) => id !== candidate.id));
   }
 
+  const recovery = error ? (
+    <RecoveryNotice
+      kind={errorKind}
+      detail={error}
+      compact
+      onRetry={
+        errorKind === "model_unavailable"
+          ? () => void testLocalModel()
+          : errorKind === "generation_failed"
+            ? () => void (phase === "previewed" || preview ? startRun() : previewRun())
+            : undefined
+      }
+    />
+  ) : null;
+
   return (
-    <div className="authoring-page">
-      <header className="authoring-hero">
-        <div>
-          <p className="t-label">Authoring</p>
-          <h2 className="t-headline">Build cards from Sources</h2>
-          <p className="muted measure">Generated Draft Cards stay outside Review until you approve them.</p>
-        </div>
-        <div className="authoring-hero__chips" aria-label="Authoring safeguards">
-          <Badge variant="outline" className="gap-1.5"><Icon name="source" size={13} /> Source-backed</Badge>
-          <Badge variant="secondary">Approval required</Badge>
-        </div>
-      </header>
-
-      <div className="authoring-workflow">
-        <section className="panel authoring-panel authoring-material">
-          <div className="authoring-block-head">
-            <div>
-              <p className="t-label">1 Material</p>
-              <h3 className="t-title">Sources</h3>
+    <div className="authoring-app authoring-page" data-authoring-state={authoringState}>
+      <div className="authoring-surface">
+        <header className="authoring-header authoring-hero">
+          <div className="authoring-header__copy">
+            <p className="t-label">
+              <AuthoringMark active={canPreview} />
+              {text.message("authoring.authoring")} · {currentDeckName}
+            </p>
+            <h1 className="t-headline">{text.message("authoring.buildCards")}</h1>
+            <p className="muted">{text.message("authoring.generatedOutsideReview")}</p>
+          </div>
+          <div className="authoring-header__meta">
+            <div className="authoring-header__chips" aria-label={text.message("authoring.safeguards")}>
+              <span className="chip chip--accent">{text.message("authoring.sourceBacked")}</span>
+              <span className="chip">{text.message("authoring.approvalRequired")}</span>
+              <span className="chip num">
+                {text.message("authoring.sourceSections", { count: sourceChunkCount })} ·{" "}
+                {languagePolicy.sourceLanguage.toUpperCase()} → {languagePolicy.outputLanguage.toUpperCase()}
+              </span>
             </div>
-            <Badge variant="outline" className="tabular-nums">{selectedSourceIds.length} selected</Badge>
+            <DeckCreateForm
+              className="authoring-header__create authoring-deck-create"
+              idPrefix="authoring"
+              onCreateDeck={onCreateDeck}
+              labelClassName="authoring-header__create-label"
+              buttonClassName="btn btn--outline btn--sm"
+            />
           </div>
+        </header>
 
-          <div className="source-list">
-            {workspace.sources.length === 0 ? (
-              <EmptyState
-                title="No Sources yet"
-                body="Add notes, articles, or pasted text before generating Draft Cards."
-              />
-            ) : workspace.sources.map((source) => {
-              const active = selectedSourceIds.includes(source.id);
-              return (
-                <button
-                  key={source.id}
-                  type="button"
-                  className="source-row"
-                  aria-pressed={active}
-                  onClick={() => toggleSource(source.id)}
-                >
-                  <span className="source-row__mark"><Icon name={active ? "check" : "source"} size={14} /></span>
-                  <span className="source-row__copy">
-                    <span className="t-body">{source.title}</span>
-                    <span className="faint num">
-                      {source.status === "normalized" ? "Ready" : "Needs attention"} · {source.sourceLanguage.toUpperCase()}
-                    </span>
-                  </span>
-                  <Badge variant="outline" className="tabular-nums">{source.chunkCount}</Badge>
-                </button>
-              );
-            })}
-          </div>
+        <nav className="pipeline" aria-label={text.message("authoring.progressLabel")}>
+          {stepLabels.map((label, i) => (
+            <Fragment key={label}>
+              {i > 0 && <span className="pipeline__connector" data-state={stepStates[i] !== "todo" ? "done" : ""} />}
+              <span className="pipeline__step" data-state={stepStates[i] === "todo" ? "" : stepStates[i]}>
+                <span className="dot" />
+                {label}
+              </span>
+            </Fragment>
+          ))}
+        </nav>
 
-          <div className="source-ingest-form" aria-label="Add source material">
-            <div className="source-ingest-form__head">
-              <p className="t-body">Add material</p>
-              <Badge variant="outline">Markdown</Badge>
+        <div className="authoring-body">
+          {/* Sources rail */}
+          <section className="source-rail" data-ingest-open={ingestOpen ? "true" : "false"}>
+            <div className="source-rail__head">
+              <p className="t-label">{text.message("authoring.material")}</p>
+              <h2 className="t-title">{text.message("authoring.sources")}</h2>
+              <p className="faint">
+                {text.message("authoring.selected", { count: selectedSourceIds.length })} ·{" "}
+                {text.message("authoring.sourceSections", { count: sourceChunkCount })}
+              </p>
             </div>
-            <label>
-              <span>Title</span>
-              <input
-                value={sourceTitle}
-                placeholder="Lecture notes"
-                onChange={(event) => setSourceTitle(event.target.value)}
-              />
-            </label>
-            <label>
-              <span>Content</span>
-              <textarea
-                value={sourceBody}
-                placeholder="Paste Source material here."
-                rows={7}
-                onChange={(event) => setSourceBody(event.target.value)}
-              />
-            </label>
-            <Button type="button" variant="outline" className="w-full" disabled={!sourceBody.trim()} onClick={() => void addSource()}>
-              Add source
-            </Button>
-          </div>
-        </section>
-
-        <section className="panel authoring-panel authoring-recipes">
-          <div className="authoring-block-head">
-            <div>
-              <p className="t-label">2 Question types</p>
-              <h3 className="t-title">Card types</h3>
-            </div>
-            <Badge variant="outline" className="tabular-nums">{selectedSkillIds.length} selected</Badge>
-          </div>
-          <div className="recipe-grid" aria-label="Card types">
-            {workspace.skillAssets.map((asset) => {
-              const active = selectedSkillIds.includes(asset.id);
-              return (
-                <button
-                  key={asset.id}
-                  type="button"
-                  className="recipe-card"
-                  aria-pressed={active}
-                  onClick={() => toggleSkill(asset.id)}
-                >
-                  <span className="recipe-card__icon">{formatPromptKind(asset.promptKind)}</span>
-                  <span className="recipe-card__copy">
-                    <span className="t-title">{asset.title}</span>
-                    <span className="muted">{asset.description}</span>
-                  </span>
-                  <Badge variant="outline">{asset.version}</Badge>
-                </button>
-              );
-            })}
-          </div>
-        </section>
-
-        <section className="panel authoring-panel authoring-run-panel">
-          <div className="authoring-block-head">
-            <div>
-              <p className="t-label">3 Generate</p>
-              <h3 className="t-title">Preview and run</h3>
-            </div>
-            <Badge variant={phase === "running" ? "secondary" : "outline"}>{phase === "running" ? "Running" : phase === "completed" ? "Run complete" : "Ready"}</Badge>
-          </div>
-
-          <div className="authoring-run-layout">
-            <div className="authoring-run-summary">
-              <div className="authoring-steps" aria-label="Authoring progress">
-                {["Select", "Preview", "Generate", "Approve"].map((label, index) => (
-                  <span key={label} className="authoring-step" data-state={stepState(index, phase, candidates.filter((candidate) => candidate.status === "queued_for_ratification" || candidate.status === "ratified").length)}>
-                    <span className="num">{index + 1}</span>
-                    {label}
-                  </span>
-                ))}
-              </div>
-
-              {preview ? (
-                <div className="preview-strip" aria-label="Authoring preview">
-                  <span><strong className="num">{preview.sourceChunkCount}</strong> Source sections</span>
-                  <span><strong className="num">{preview.skillAssets.length}</strong> card types</span>
-                  <span>{preview.languagePolicy.sourceLanguage.toUpperCase()} to {preview.languagePolicy.outputLanguage.toUpperCase()}</span>
-                </div>
+            <div className="source-rail__list" role="list">
+              {workspace.sources.length === 0 ? (
+                <p className="faint source-rail__empty">{text.message("authoring.noSourcesBody")}</p>
               ) : (
-                <p className="authoring-preview-empty">Preview checks selected Sources, card types, and language before the Local Model starts.</p>
-              )}
-
-              {phase === "running" && (
-                <GenerationProgress taskCount={plannedGenerationTasks} tick={generationTick} />
+                workspace.sources.map((source) => {
+                  const active = selectedSourceIds.includes(source.id);
+                  return (
+                    <button
+                      key={source.id}
+                      type="button"
+                      className="source-item"
+                      role="listitem"
+                      aria-pressed={active}
+                      onClick={() => toggleSource(source.id)}
+                    >
+                      <span className="source-item__mark" aria-hidden="true">{active ? "✓" : "·"}</span>
+                      <span className="source-item__copy">
+                        <span className="source-item__title">{source.title}</span>
+                        <span className="faint">
+                          {source.status === "normalized" ? text.message("authoring.ready") : text.message("authoring.needsAttention")} ·{" "}
+                          {source.sourceLanguage.toUpperCase()}
+                        </span>
+                      </span>
+                      <span className="chip num">{source.chunkCount}</span>
+                    </button>
+                  );
+                })
               )}
             </div>
-
-            <div className="authoring-run-controls">
-              <div className="authoring-language-row" aria-label="Language policy">
-                <label>
-                  <span>Source</span>
-                  <select
-                    value={languagePolicy.sourceLanguage}
-                    onChange={(event) => setLanguagePolicy((current) => ({ ...current, sourceLanguage: event.target.value }))}
-                  >
-                    <option value="en">EN</option>
-                    <option value="fr">FR</option>
-                    <option value="de">DE</option>
-                  </select>
-                </label>
-                <label>
-                  <span>Output</span>
-                  <select
-                    value={languagePolicy.outputLanguage}
-                    onChange={(event) => setLanguagePolicy((current) => ({ ...current, outputLanguage: event.target.value }))}
-                  >
-                    <option value="en">EN</option>
-                    <option value="fr">FR</option>
-                    <option value="de">DE</option>
-                  </select>
-                </label>
+            <div className="source-rail__ingest">
+              <button type="button" className="ingest-toggle" onClick={() => setIngestOpen((open) => !open)} aria-expanded={ingestOpen}>
+                <span>{text.message("authoring.addMaterial")}</span>
+                <span className="faint">{text.message("authoring.markdown")}</span>
+              </button>
+              <div className="ingest-form">
+                <div className="ingest-form__inner">
+                  <label>
+                    {text.message("authoring.title")}
+                    <input
+                      value={sourceTitle}
+                      placeholder={text.message("authoring.lecturePlaceholder")}
+                      onChange={(event) => setSourceTitle(event.target.value)}
+                    />
+                  </label>
+                  <label>
+                    {text.message("authoring.content")}
+                    <textarea
+                      value={sourceBody}
+                      placeholder={text.message("authoring.pasteSourcePlaceholder")}
+                      onChange={(event) => setSourceBody(event.target.value)}
+                    />
+                  </label>
+                  <button type="button" className="btn btn--outline btn--sm" disabled={!sourceBody.trim()} onClick={() => void addSource()}>
+                    {text.message("authoring.addSource")}
+                  </button>
+                </div>
               </div>
+            </div>
+          </section>
 
-              <details className="provider-details developer-diagnostics">
-                <summary>Developer Diagnostics</summary>
-                <div className="provider-list">
-                  {workspace.providerCapabilities.map((provider) => (
-                    <div key={provider.id} className="provider-row">
-                      <div>
-                        <p className="t-body">{provider.title}</p>
-                        <p className="faint">
-                          {provider.execution} · {provider.license.spdx}
-                        </p>
-                      </div>
-                      <Badge variant="secondary">{provider.availability.status}</Badge>
-                    </div>
-                  ))}
-                  <div className="provider-row provider-row--empty">
-                    <p className="muted">No external providers installed.</p>
+          {/* Draft-card canvas */}
+          <section className="draft-canvas">
+            {authoringState === "configure" && (
+              <div className="canvas-placeholder">
+                <PlaceholderGlyph pattern="configure" />
+                <h2 className="t-title">{text.message("authoring.configureTitle")}</h2>
+                <p className="muted">{text.message("authoring.configureBody")}</p>
+              </div>
+            )}
+
+            {authoringState === "generating" && (
+              <div className="canvas-placeholder">
+                <PlaceholderGlyph pattern="generating" />
+                <h2 className="t-title">{text.message("authoring.generatingDraftCardsTitle")}</h2>
+                <p className="muted">{text.message("authoring.generatingDetail", { types: previewTypes, sections: previewSections })}</p>
+              </div>
+            )}
+
+            {authoringState === "review" && (
+              <>
+                <div className="draft-canvas__head">
+                  <div className="draft-canvas__headcopy">
+                    <h2 className="t-label">{text.message("authoring.draftCards")}</h2>
+                    <p className="t-title">{text.message("authoring.draftCardsGenerated", { count: visibleCandidates.length })}</p>
+                  </div>
+                  <div className="draft-canvas__stats">
+                    <span className="chip chip--positive num">{text.message("authoring.validReady", { count: counts.ready })}</span>
+                    <span className="chip num">{text.message("authoring.rejected", { count: counts.rejected })}</span>
+                    <span className="chip num">{text.message("authoring.discarded", { count: counts.discarded })}</span>
+                    <span className="chip num">{text.message("authoring.inReviewCount", { count: counts.inReview })}</span>
+                    <span className="chip num">{text.message("authoring.approvedCount", { count: counts.approved })}</span>
                   </div>
                 </div>
-              </details>
+                {visibleCandidates.length === 0 ? (
+                  <EmptyState
+                    title={text.message("authoring.allDraftCardsDiscarded")}
+                    body={text.message("authoring.generateAgainBody")}
+                  />
+                ) : (
+                  <div className="draft-canvas__list" key={runResult?.run.id ?? "draft-list"}>
+                    {visibleCandidates.map((candidate) => (
+                      <DraftCard
+                        key={candidate.id}
+                        candidate={candidate}
+                        draft={drafts[candidate.id]}
+                        editing={editing.includes(candidate.id)}
+                        onToggleEdit={() => toggleEdit(candidate)}
+                        onChangeDraft={(field, value) => updateDraft(candidate.id, field, value)}
+                        onRegenerate={() => regenerateCandidate(candidate)}
+                        onDiscard={() => void discardCandidate(candidate)}
+                        onSend={() => void sendToRatification(candidate.id)}
+                        onRatify={() => void ratifyCandidate(candidate)}
+                      />
+                    ))}
+                  </div>
+                )}
+              </>
+            )}
+          </section>
 
-              <div className="authoring-run-actions">
-                <Button type="button" variant="outline" onClick={() => void previewRun()} disabled={!canPreview || phase === "running"}>
-                  Preview
-                </Button>
-                <Button type="button" onClick={() => void startRun()} disabled={!canPreview || phase === "running"}>
-                  {phase === "running" ? "Generating" : "Generate Draft Cards"}
-                </Button>
-              </div>
+          {/* Generation inspector */}
+          <aside className="gen-inspector">
+            <div className="gen-inspector__head">
+              <p className="t-label">{text.message("authoring.generate")}</p>
+              <h2 className="t-title">{text.message("authoring.runSettings")}</h2>
             </div>
-          </div>
+            <div className="gen-inspector__body">
+              {recovery}
 
-          {error && (
-            <RecoveryNotice
-              kind={errorKind}
-              detail={error}
-              compact
-              onRetry={
-                errorKind === "model_unavailable"
-                  ? () => void testLocalModel()
-                  : errorKind === "generation_failed"
-                    ? () => void (phase === "previewed" || preview ? startRun() : previewRun())
-                    : undefined
-              }
-            />
-          )}
-        </section>
-      </div>
+              <div className="inspector-block">
+                <span className="inspector-block__label">{text.message("authoring.cardTypes")}</span>
+                <div className="type-chips" role="group" aria-label={text.message("authoring.cardTypes")}>
+                  {workspace.skillAssets.map((asset) => (
+                    <button
+                      key={asset.id}
+                      type="button"
+                      className="type-chip"
+                      aria-pressed={selectedSkillIds.includes(asset.id)}
+                      onClick={() => toggleSkill(asset.id)}
+                    >
+                      <span className="type-chip__dot" />
+                      <span>{formatPromptKind(asset.promptKind)}</span>
+                      <span className="sr-only"> {asset.title.replace(formatPromptKind(asset.promptKind), "").trim()}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
 
-      <section className="panel authoring-panel authoring-candidates">
-        <div className="authoring-block-head">
-          <div>
-            <p className="t-label">4 Approve</p>
-            <h3 className="t-title">Draft Cards</h3>
-          </div>
-          <div className="row">
-            <Badge variant="secondary" className="tabular-nums">{validCandidates.length} ready</Badge>
-            <Badge variant="outline" className="tabular-nums">{rejectedCandidates.length} rejected</Badge>
-            {discardedCandidates.length > 0 && <Badge variant="outline" className="tabular-nums">{discardedCandidates.length} discarded</Badge>}
-          </div>
+              <div className="inspector-block">
+                <span className="inspector-block__label">{text.message("authoring.preview")}</span>
+                <div className="preview-summary" aria-label={text.message("authoring.previewLabel")}>
+                  <div className="preview-summary__row">
+                    <span>{text.message("authoring.sourceSectionsLabel")}</span>
+                    <strong className="num">{previewSections}</strong>
+                  </div>
+                  <div className="preview-summary__row">
+                    <span>{text.message("authoring.cardTypes")}</span>
+                    <strong className="num">{previewTypes}</strong>
+                  </div>
+                  <div className="preview-summary__row">
+                    <span>{text.message("authoring.language")}</span>
+                    <strong>{languagePolicy.sourceLanguage.toUpperCase()} → {languagePolicy.outputLanguage.toUpperCase()}</strong>
+                  </div>
+                  <div className="preview-summary__row">
+                    <span>{text.message("authoring.estDraftCards")}</span>
+                    <strong className="num">~{estDraftCards}</strong>
+                  </div>
+                </div>
+              </div>
+
+              <div className="inspector-block">
+                <span className="inspector-block__label">{text.message("authoring.languagePolicy")}</span>
+                <div className="lang-row">
+                  <label>
+                    {text.message("authoring.source")}
+                    <select
+                      value={languagePolicy.sourceLanguage}
+                      onChange={(event) => setLanguagePolicy((current) => ({ ...current, sourceLanguage: event.target.value }))}
+                    >
+                      <option value="en">EN</option>
+                      <option value="fr">FR</option>
+                      <option value="de">DE</option>
+                    </select>
+                  </label>
+                  <label>
+                    {text.message("authoring.output")}
+                    <select
+                      value={languagePolicy.outputLanguage}
+                      onChange={(event) => setLanguagePolicy((current) => ({ ...current, outputLanguage: event.target.value }))}
+                    >
+                      <option value="en">EN</option>
+                      <option value="fr">FR</option>
+                      <option value="de">DE</option>
+                    </select>
+                  </label>
+                </div>
+              </div>
+
+              {authoringState === "generating" && <InspectorProgress tick={generationTick} taskCount={previewTypes} />}
+
+              {runResult && (
+                <div className="inspector-block">
+                  <span className="inspector-block__label">{text.message("authoring.history")}</span>
+                  <div className="preview-summary">
+                    <div className="preview-summary__row">
+                      <span>{text.message("authoring.status")}</span>
+                      <strong>{text.message("authoring.runComplete")}</strong>
+                    </div>
+                    <div className="preview-summary__row">
+                      <span>{text.message("authoring.draftCards")}</span>
+                      <strong className="num">{candidates.length}</strong>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              <details className="diag">
+                <summary>{text.message("common.developerDiagnostics")}</summary>
+                <div className="diag__body">
+                  {provider && (
+                    <>
+                      <div><span>{text.message("authoring.provider")}:</span> {provider.title}</div>
+                      <div><span>ID:</span> {provider.id}</div>
+                      <div><span>{text.message("authoring.execution")}:</span> {provider.execution}</div>
+                      <div><span>{text.message("authoring.status")}:</span> {provider.availability.status}</div>
+                    </>
+                  )}
+                  <div><span>{text.message("authoring.trace")}:</span> {runResult?.run.generationTraceId ?? runResult?.run.id ?? "—"}</div>
+                </div>
+              </details>
+            </div>
+            <div className="gen-inspector__foot">
+              <button type="button" className="btn btn--outline" onClick={() => void previewRun()} disabled={!canPreview || phase === "running"}>
+                {text.message("authoring.previewRun")}
+              </button>
+              <button type="button" className="btn btn--primary" onClick={() => void startRun()} disabled={!canPreview || phase === "running"}>
+                {phase === "running" ? text.message("authoring.generating") : text.message("authoring.generateDraftCards")}
+              </button>
+            </div>
+          </aside>
         </div>
-
-        {!runResult ? (
-          <EmptyState
-            title="No Draft Cards yet"
-            body="Select at least one Source and card type, preview the run, then generate Draft Cards here."
-          />
-        ) : phase === "running" ? (
-          <EmptyState
-            title="Generating Draft Cards"
-            body="Draft Cards will appear here when the Local Model finishes the source-grounded checks."
-          />
-        ) : visibleCandidates.length === 0 ? (
-          <EmptyState
-            title="All Draft Cards discarded"
-            body="Generate again when you want another set of source-grounded Draft Cards."
-          />
-        ) : (
-          <div className="candidate-list">
-            {visibleCandidates.map((candidate) => (
-              <CandidateRow
-                key={candidate.id}
-                candidate={candidate}
-                draft={drafts[candidate.id]}
-                editing={editing.includes(candidate.id)}
-                onToggleEdit={() => toggleEdit(candidate)}
-                onChangeDraft={(key, value) => updateDraft(candidate.id, key, value)}
-                onRegenerate={() => regenerateCandidate(candidate)}
-                onDiscard={() => void discardCandidate(candidate)}
-                onSend={() => void sendToRatification(candidate.id)}
-                onRatify={() => void ratifyCandidate(candidate)}
-              />
-            ))}
-          </div>
-        )}
-      </section>
-
-      {runResult && (
-        <section className="panel authoring-panel run-history">
-          <p className="t-label">Generation history</p>
-          <div className="meta-row"><span>Status</span><strong>{runResult.run.status}</strong></div>
-          <div className="meta-row"><span>Draft Cards</span><strong className="num">{runResult.candidates.length}</strong></div>
-          <details className="developer-diagnostics">
-            <summary>Developer Diagnostics</summary>
-            <div className="meta-row"><span>Model response</span><strong>{runResult.run.modelResponseId}</strong></div>
-            <div className="meta-row"><span>Created concepts</span><strong className="num">{runResult.createdConceptIds.length}</strong></div>
-          </details>
-        </section>
-      )}
+      </div>
     </div>
   );
 }
 
-function CandidateRow({
+export function AuthoringDeckStartScreen({ onCreateDeck }: { readonly onCreateDeck: CreateDeckHandler }) {
+  const text = useInterfaceText();
+  return (
+    <div className="authoring-app authoring-page" data-authoring-state="configure">
+      <div className="authoring-surface">
+        <header className="authoring-header authoring-hero">
+          <div className="authoring-header__copy">
+            <p className="t-label">
+              <AuthoringMark active={false} />
+              {text.message("authoring.authoring")}
+            </p>
+            <h1 className="t-headline">{text.message("authoring.buildCards")}</h1>
+            <p className="muted">{text.message("home.firstDeckBody")}</p>
+          </div>
+        </header>
+        <div className="authoring-empty-body">
+          <div className="authoring-empty-body__inner">
+            <EmptyState
+              title={text.message("decks.noDecksTitle")}
+              body={text.message("home.firstDeckBody")}
+              action={(
+                <DeckCreateForm
+                  className="deck-create deck-create--empty"
+                  idPrefix="authoring-empty"
+                  onCreateDeck={onCreateDeck}
+                  autoFocus
+                />
+              )}
+            />
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function DraftCard({
   candidate,
   draft,
   editing,
@@ -623,190 +706,228 @@ function CandidateRow({
   readonly onSend: () => void;
   readonly onRatify: () => void;
 }) {
-  const conceptLabel = draft?.conceptLabel ?? candidate.conceptLabel;
+  const text = useInterfaceText();
+  const [flashing, setFlashing] = useState(false);
+  const status = cardStatus(candidate.status);
+  const kind = candidate.promptFormatPolicy?.primary ?? "recall";
   const promptText = draft?.promptText ?? readCandidatePromptText(candidate);
   const expectedRecall = draft?.expectedRecall ?? candidate.expectedRecall;
-  const rejected = candidate.status === "rejected";
-  const queued = candidate.status === "queued_for_ratification";
-  const ratified = candidate.status === "ratified";
-  const locked = queued || ratified;
+  const choiceOptions = candidate.promptFormatPolicy?.choice?.options ?? [];
+  const quote = candidateSourceQuotes(candidate)[0];
+  const locked = status === "queued" || status === "ratified";
+
+  function primary(action: () => void) {
+    if (status !== "ratified") {
+      setFlashing(false);
+      requestAnimationFrame(() => setFlashing(true));
+    }
+    action();
+  }
 
   return (
-    <article className="candidate-row" data-status={candidate.status}>
-      <div className="candidate-row__head">
-        <Badge variant={rejected ? "outline" : "secondary"}>{candidateStatusLabel(candidate.status)}</Badge>
-        <Badge variant="outline">{formatPromptKind(candidate.promptFormatPolicy?.primary ?? "recall")}</Badge>
-      </div>
-      <div className="candidate-row__body">
+    <article
+      className={`draft-card${flashing ? " is-approved-flash" : ""}`}
+      data-status={status}
+      data-editing={editing ? "true" : "false"}
+      onAnimationEnd={() => setFlashing(false)}
+    >
+      <div className="draft-card__accent" />
+      <div className="draft-card__body">
+        <div className="draft-card__top">
+          <div className="draft-card__meta">
+            <span className="format-glyph" aria-hidden="true">{formatGlyph(kind)}</span>
+            <span className="chip">{formatPromptKind(kind)}</span>
+            {status === "ratified" ? (
+              <span className="chip chip--positive">{text.message("authoring.reviewCard")}</span>
+            ) : (
+              <span className="chip">{statusLabel(status, text)}</span>
+            )}
+          </div>
+        </div>
+        <h3 className="draft-card__concept">{candidate.conceptLabel}</h3>
+
         {editing ? (
-          <div className="candidate-edit">
+          <div className="draft-card__edit">
             <label>
-              <span>Concept</span>
+              {text.message("authoring.learnerPrompt")}
               <input
-                value={conceptLabel}
-                onChange={(event) => onChangeDraft("conceptLabel", event.target.value)}
-              />
-            </label>
-            <label>
-              <span>Learner prompt</span>
-              <textarea
                 value={promptText ?? ""}
-                placeholder="Question shown to the learner."
+                placeholder={text.message("authoring.promptPlaceholder")}
                 onChange={(event) => onChangeDraft("promptText", event.target.value)}
               />
             </label>
             <label>
-              <span>Expected answer</span>
-              <textarea
-                value={expectedRecall}
-                onChange={(event) => onChangeDraft("expectedRecall", event.target.value)}
-              />
+              {text.message("authoring.expectedAnswer")}
+              <textarea value={expectedRecall} onChange={(event) => onChangeDraft("expectedRecall", event.target.value)} />
             </label>
           </div>
         ) : (
-          <div className="candidate-edit">
-            <div>
-              <p className="t-label">Learner prompt</p>
-              {promptText ? <h4 className="t-title">{promptText}</h4> : <p className="muted">No learner prompt supplied.</p>}
-            </div>
-            <div>
-              <p className="t-label">Concept</p>
-              <p className="t-body">{conceptLabel}</p>
-            </div>
-            <div>
-              <p className="t-label">Expected recall</p>
-              <p className="muted">{expectedRecall}</p>
-            </div>
+          <div className="draft-card__display">
+            {promptText ? (
+              <p className="draft-card__question">{promptText}</p>
+            ) : (
+              <p className="muted">{text.message("authoring.noLearnerPrompt")}</p>
+            )}
+
+            {kind === "choice" && choiceOptions.length > 0 ? (
+              <div className="choice-options">
+                {choiceOptions.map((option) => (
+                  <div key={option.id} className={`choice-option${option.isCorrect ? " is-correct" : ""}`}>
+                    <span className="choice-option__mark" />
+                    {option.text}
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="draft-card__answer">
+                <div className="draft-card__answer-label">
+                  {kind === "cloze" ? text.message("authoring.hiddenTerm") : text.message("authoring.expectedRecall")}
+                </div>
+                <p className="draft-card__answer-text">{expectedRecall}</p>
+              </div>
+            )}
+
+            {quote && (
+              <div className="draft-card__evidence">
+                <p className="evidence-quote">{quote.quote}</p>
+                <span className="evidence-loc num">{formatSourceQuoteLocation(quote)}</span>
+              </div>
+            )}
           </div>
         )}
 
-        <CandidateEvidence candidate={candidate} />
-
         {candidate.validationIssues.length > 0 && (
-          <div className="validation-list">
+          <div className="draft-card__issues">
             {candidate.validationIssues.map((issue) => (
               <p key={`${issue.field}-${issue.code}`}>{issue.message}</p>
             ))}
           </div>
         )}
-      </div>
-      <div className="candidate-row__actions">
-        <Button type="button" variant="outline" size="sm" onClick={onToggleEdit}>
-          {editing ? "Save changes" : "Edit Draft Card"}
-        </Button>
-        {rejected && (
-          <Button type="button" variant="outline" size="sm" onClick={onRegenerate}>
-            Repair Draft Card
-          </Button>
-        )}
-        <Button type="button" variant="outline" size="sm" onClick={onDiscard} disabled={locked}>
-          Discard Draft Card
-        </Button>
-        <Button type="button" size="sm" onClick={onSend} disabled={rejected || locked}>
-          {queued || ratified ? "Ready for Review approval" : "Approve for Review"}
-        </Button>
-        {(queued || ratified) && (
-          <Button type="button" size="sm" onClick={onRatify} disabled={ratified}>
-            {ratified ? "Review Card ready" : "Add to Review"}
-          </Button>
-        )}
+
+        <div className="draft-card__actions">
+          {status === "ratified" ? (
+            <button type="button" className="btn btn--primary btn--sm" disabled>
+              {text.message("authoring.reviewCardReady")}
+            </button>
+          ) : status === "queued" ? (
+            <>
+              <button type="button" className="btn btn--outline btn--sm" disabled>
+                {text.message("authoring.readyForReviewApproval")}
+              </button>
+              <button type="button" className="btn btn--primary btn--sm" onClick={() => primary(onRatify)}>
+                {text.message("authoring.addToReview")}
+              </button>
+              <button type="button" className="btn btn--ghost btn--sm" onClick={onDiscard} disabled={locked}>
+                {text.message("authoring.discardDraftCard")}
+              </button>
+            </>
+          ) : status === "rejected" ? (
+            <>
+              <button type="button" className="btn btn--outline btn--sm" onClick={onRegenerate}>
+                {text.message("authoring.repairDraftCard")}
+              </button>
+              <button type="button" className="btn btn--outline btn--sm" onClick={onToggleEdit}>
+                {editing ? text.message("authoring.saveChanges") : text.message("authoring.editDraftCard")}
+              </button>
+              <button type="button" className="btn btn--ghost btn--sm" onClick={onDiscard}>
+                {text.message("authoring.discardDraftCard")}
+              </button>
+            </>
+          ) : (
+            <>
+              <button type="button" className="btn btn--primary btn--sm" onClick={() => primary(onSend)}>
+                {text.message("authoring.approveForReview")}
+              </button>
+              <button type="button" className="btn btn--outline btn--sm" onClick={onToggleEdit}>
+                {editing ? text.message("authoring.saveChanges") : text.message("authoring.editDraftCard")}
+              </button>
+              <button type="button" className="btn btn--ghost btn--sm" onClick={onDiscard}>
+                {text.message("authoring.discardDraftCard")}
+              </button>
+            </>
+          )}
+        </div>
       </div>
     </article>
   );
 }
 
-function GenerationProgress({
-  taskCount,
-  tick
-}: {
-  readonly taskCount: number;
-  readonly tick: number;
-}) {
-  const stages = [
-    "Preparing source-grounded prompts",
-    "Opening isolated model sessions"
-  ];
-  const waiting = tick >= stages.length;
-  const stage = waiting ? "Waiting for the local model to finish" : stages[tick]!;
-  const progress = Math.min(88, 18 + tick * 17);
-  const elapsedSeconds = Math.max(1, Math.round(tick * 0.7));
-
+function InspectorProgress({ tick, taskCount }: { readonly tick: number; readonly taskCount: number }) {
+  const text = useInterfaceText();
+  const stages = [text.message("authoring.startingStage1"), text.message("authoring.startingStage2")];
+  const stage = tick >= stages.length ? text.message("authoring.waitingForModel") : stages[tick]!;
   return (
-    <div
-      className="generation-progress"
-      data-state={waiting ? "waiting" : "starting"}
-      role="status"
-      aria-live="polite"
-      aria-label="Generation progress"
-      aria-busy="true"
-    >
-      <div className="generation-progress__copy">
-        <div>
-          <p className="t-body">Model is generating Draft Cards</p>
-          <p className="muted">{stage}</p>
-        </div>
-        <div className="generation-progress__meta">
-          <Badge variant="outline" className="tabular-nums">{taskCount} atomic tasks</Badge>
-          <Badge variant="outline" className="tabular-nums">{formatElapsedSeconds(elapsedSeconds)}</Badge>
-        </div>
-      </div>
-      <div className="generation-progress__track" aria-hidden="true">
-        <span style={waiting ? undefined : { width: `${progress}%` }} />
+    <div className="gen-progress" role="status" aria-live="polite" aria-label={text.message("authoring.generationProgress")} aria-busy="true">
+      <p className="t-body">{text.message("authoring.modelGenerating")}</p>
+      <p className="faint">{text.message("authoring.atomicTasks", { count: taskCount })}</p>
+      <p className="faint">{stage}</p>
+      <div className="gen-progress__track" aria-hidden="true">
+        <span />
       </div>
     </div>
   );
 }
 
-function formatElapsedSeconds(seconds: number): string {
-  if (seconds < 60) return `${seconds}s`;
-  const minutes = Math.floor(seconds / 60);
-  const remainder = seconds % 60;
-  return `${minutes}m ${remainder.toString().padStart(2, "0")}s`;
+function AuthoringMark({ active }: { readonly active: boolean }) {
+  // 2×3 tick: one lit cell plus a stair, mirroring the mock's authoring-mark.
+  const cells = active ? ["is-on", "", "", "is-spacer", "is-spacer", ""] : ["", "", "", "is-spacer", "is-spacer", ""];
+  return (
+    <span className="authoring-mark" aria-hidden="true">
+      {cells.map((cls, i) => (
+        <span key={i} className={`authoring-mark__cell${cls ? ` ${cls}` : ""}`} />
+      ))}
+    </span>
+  );
 }
 
-function CandidateEvidence({ candidate }: { readonly candidate: AuthoringCandidate }) {
-  const quotes = candidateSourceQuotes(candidate);
-  const sourceChunkIds = candidate.sourceChunkIds ?? [];
-  const hasTraceMetadata = Boolean(candidate.generationTraceId || candidate.modelResponseId);
-
-  if (quotes.length === 0 && sourceChunkIds.length === 0 && !hasTraceMetadata) {
-    return null;
-  }
-
+function PlaceholderGlyph({ pattern }: { readonly pattern: "configure" | "generating" }) {
+  const on =
+    pattern === "configure"
+      ? [true, false, true, false, true, false, true, false, true]
+      : [true, true, false, true, false, true, false, true, true];
   return (
-    <details className="developer-diagnostics">
-      <summary>Evidence and trace</summary>
-      <div className="provider-list">
-        {quotes.map((quote, index) => (
-          <div className="provider-row" key={`${quote.sourceId}-${quote.sourceChunkId ?? "source"}-${index}`}>
-            <div style={{ minWidth: 0 }}>
-              <p className="t-body">Source quote</p>
-              <p className="muted">"{quote.quote}"</p>
-              <p className="muted num">{formatSourceQuoteLocation(quote)}</p>
-            </div>
-          </div>
-        ))}
-        {sourceChunkIds.length > 0 && (
-          <div className="provider-row">
-            <div style={{ minWidth: 0 }}>
-              <p className="t-body">Source chunks</p>
-              <p className="muted num">{sourceChunkIds.join(", ")}</p>
-            </div>
-            <Badge variant="outline" className="tabular-nums">{sourceChunkIds.length}</Badge>
-          </div>
-        )}
-        {hasTraceMetadata && (
-          <div className="provider-row">
-            <div style={{ minWidth: 0 }}>
-              <p className="t-body">Trace metadata</p>
-              {candidate.generationTraceId && <p className="muted num">Trace {candidate.generationTraceId}</p>}
-              {candidate.modelResponseId && <p className="muted num">Model response {candidate.modelResponseId}</p>}
-            </div>
-          </div>
-        )}
-      </div>
-    </details>
+    <div className="placeholder-glyph" aria-hidden="true">
+      {on.map((lit, i) => (
+        <span key={i} className={lit ? "is-on" : undefined} />
+      ))}
+    </div>
   );
+}
+
+function pipelineStates({
+  state,
+  hasSources,
+  hasTypes,
+  canPreview,
+  approved
+}: {
+  readonly state: AuthoringState;
+  readonly hasSources: boolean;
+  readonly hasTypes: boolean;
+  readonly canPreview: boolean;
+  readonly approved: number;
+}): readonly StepState[] {
+  if (state === "generating") return ["done", "done", "active", "todo"];
+  if (state === "review") return ["done", "done", "done", approved > 0 ? "done" : "active"];
+  return [
+    hasSources ? "done" : "active",
+    hasTypes ? "done" : hasSources ? "active" : "todo",
+    canPreview ? "active" : "todo",
+    "todo"
+  ];
+}
+
+function cardStatus(status: AuthoringCandidate["status"]): "valid" | "rejected" | "queued" | "ratified" {
+  if (status === "rejected") return "rejected";
+  if (status === "queued_for_ratification") return "queued";
+  if (status === "ratified") return "ratified";
+  return "valid";
+}
+
+function statusLabel(status: "valid" | "rejected" | "queued" | "ratified", text: ReturnType<typeof useInterfaceText>): string {
+  if (status === "rejected") return text.message("authoring.rejectedStatus");
+  if (status === "queued") return text.message("authoring.awaitingApproval");
+  return text.message("authoring.ready");
 }
 
 function formatPromptKind(kind: PromptFormat): string {
@@ -815,21 +936,10 @@ function formatPromptKind(kind: PromptFormat): string {
   return "Recall";
 }
 
-function candidateStatusLabel(status: AuthoringCandidate["status"]): string {
-  if (status === "draft") return "Draft";
-  if (status === "valid") return "Ready";
-  if (status === "rejected") return "Rejected";
-  if (status === "discarded") return "Discarded";
-  if (status === "ratified") return "Review Card";
-  if (status === "superseded") return "Superseded";
-  return "Awaiting approval";
-}
-
-function stepState(index: number, phase: "idle" | "previewed" | "running" | "completed", sentCount: number) {
-  if (index === 0) return "done";
-  if (index === 1) return phase === "idle" ? "todo" : "done";
-  if (index === 2) return phase === "completed" ? "done" : phase === "running" ? "active" : "todo";
-  return sentCount > 0 ? "done" : "todo";
+function formatGlyph(kind: PromptFormat): string {
+  if (kind === "cloze") return "CLZ";
+  if (kind === "choice") return "CHC";
+  return "RCL";
 }
 
 function readCandidatePromptText(candidate: AuthoringCandidate): string | undefined {
@@ -866,10 +976,7 @@ function addMissingChoiceRationales(policy: AuthoringCandidate["promptFormatPoli
       options: policy.choice.options.map((option) =>
         option.isCorrect || option.rationale
           ? option
-          : {
-              ...option,
-              rationale: "Regenerated from the selected source contrast."
-            }
+          : { ...option, rationale: "Regenerated from the selected source contrast." }
       )
     }
   };

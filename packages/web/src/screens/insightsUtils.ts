@@ -45,15 +45,6 @@ export function computeOverallMastery(
   return Math.round(mean * 100);
 }
 
-/**
- * Compose the verdict headline from the number of weak signals.
- */
-export function buildVerdictLine(weakCount: number): string {
-  if (weakCount === 0) return "Looking good — no weak signals detected.";
-  if (weakCount === 1) return "Mostly steady — 1 area needs attention.";
-  return `Mostly steady — ${weakCount} areas need attention.`;
-}
-
 // 3×3 rank-glyph bit patterns (9 cells, row-major).
 // Each pattern has exactly `rank` cells set to 1.
 const RANK_GLYPHS: Readonly<Record<number, readonly number[]>> = {
@@ -97,12 +88,6 @@ export function severityTier(score: number): SeverityTier {
   return "moderate";
 }
 
-export function severityTierLabel(tier: SeverityTier): string {
-  if (tier === "critical") return "Critical";
-  if (tier === "high") return "High";
-  return "Moderate";
-}
-
 // ─── Trend glyphs ────────────────────────────────────────────────────────────
 
 export type Trend = "declining" | "stable" | "improving";
@@ -111,12 +96,6 @@ export function trendSymbol(trend: Trend): string {
   if (trend === "declining") return "↓";
   if (trend === "improving") return "↑";
   return "→";
-}
-
-export function trendLabel(trend: Trend): string {
-  if (trend === "declining") return "Declining";
-  if (trend === "improving") return "Improving";
-  return "Stable";
 }
 
 // ─── Rank glyphs (mock 0.8.1: mixed pixel forms, `rank` filled units) ────────

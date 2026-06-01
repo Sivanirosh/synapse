@@ -1,5 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import type { ChatTurnEvent, LocalModelHealthStatus, LocalModelRuntimeStatus, ModelConnectionConfig } from "@synapse/contracts";
+import type { InterfaceFormatter, InterfaceMessageKey } from "@synapse/ui-system";
+import { publicAssetPath } from "../app/assets";
+import { useInterfaceText } from "../app/locale";
+import { AgentReadStrip } from "../components/AgentWaitingIndicator";
 import { ChatMarkdown } from "../components/ChatMarkdown";
 import { Icon } from "../components/Icon";
 import { RecoveryNotice } from "../components/UxState";
@@ -34,6 +38,7 @@ export function ChatScreen({
   readonly localModelRuntime: LocalModelRuntimeStatus | null;
   readonly onCheckModel: () => void | Promise<void>;
 }) {
+  const text = useInterfaceText();
   const [draft, setDraft] = useState("");
   const [turns, setTurns] = useState<readonly ChatTurn[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -77,8 +82,8 @@ export function ChatScreen({
   }
 
   async function sendText(textInput: string, options: { readonly appendLearner?: boolean; readonly replaceFromIndex?: number } = {}) {
-    const text = textInput.trim();
-    if (!text || sending) return;
+    const messageText = textInput.trim();
+    if (!messageText || sending) return;
 
     const appendLearner = options.appendLearner ?? true;
     const startedAt = performance.now();
@@ -95,7 +100,7 @@ export function ChatScreen({
         {
           id: createTurnId("learner"),
           role: "learner",
-          text,
+          text: messageText,
           createdAt: new Date().toISOString()
         }
       ]);
@@ -106,14 +111,14 @@ export function ChatScreen({
     setNearBottom(true);
 
     try {
-      const response = await dataClient.sendChatTurn(studyContextId, text);
+      const response = await dataClient.sendChatTurn(studyContextId, messageText);
       const grounded = response.events.find((item) => item.kind === "grounded-response");
       setTurns((current) => [
         ...current,
         {
           id: createTurnId("assistant"),
           role: "assistant",
-          text: grounded?.kind === "grounded-response" ? grounded.text : "I found study details but could not produce a direct answer.",
+          text: grounded?.kind === "grounded-response" ? grounded.text : text.message("chat.synapseCouldNotAnswer"),
           events: response.events,
           createdAt: new Date().toISOString(),
           latencyMs: Math.max(1, Math.round(performance.now() - startedAt))
@@ -177,7 +182,8 @@ export function ChatScreen({
     localModelChecking,
     modelConnection,
     localModelRuntime,
-    hasSuccessfulAssistantTurn: turns.some((turn) => turn.role === "assistant")
+    hasSuccessfulAssistantTurn: turns.some((turn) => turn.role === "assistant"),
+    text
   });
   const modelName = modelConnection?.model ?? localModel?.model ?? "local model";
 
@@ -185,19 +191,19 @@ export function ChatScreen({
     <div className="chat-page">
       <header className="chat-page__header">
         <div>
-          <p className="t-label">Chat</p>
-          <h2 className="t-headline">Study chat</h2>
+          <p className="t-label">{text.message("nav.chat")}</p>
+          <h2 className="t-headline">{text.message("chat.studyChat")}</h2>
         </div>
         <div className="chat-header-status">
-          <Badge variant="outline" className="gap-1.5"><Icon name="chat" size={13} /> Source-grounded</Badge>
-          <Badge variant={modelStatus.ready ? "secondary" : "outline"} className="gap-1.5" aria-label="Chat model status">
+          <Badge variant="outline" className="gap-1.5"><Icon name="chat" size={13} /> {text.message("chat.sourceGrounded")}</Badge>
+          <Badge variant={modelStatus.ready ? "secondary" : "outline"} className="gap-1.5" aria-label={text.message("chat.statusLabel")}>
             <span className={`model-dot model-dot--${modelStatus.tone}`} aria-hidden="true" />
             {modelStatus.label}
           </Badge>
         </div>
       </header>
 
-      <section ref={conversationRef} className="chat-conversation" aria-label="Study-context conversation">
+      <section ref={conversationRef} className="chat-conversation" aria-label={text.message("chat.studyContextConversation")}>
         <div className="chat-conversation__inner" role="log" aria-live="polite">
           {turns.length === 0 ? (
             <ChatEmptyState sending={sending} onSendSuggestion={(suggestion) => void sendText(suggestion)} />
@@ -219,7 +225,7 @@ export function ChatScreen({
       </section>
 
       {!nearBottom && (
-        <button type="button" className="chat-scroll-bottom icon-button" onClick={() => scrollToBottom("smooth")} aria-label="Scroll to bottom">
+        <button type="button" className="chat-scroll-bottom icon-button" onClick={() => scrollToBottom("smooth")} aria-label={text.message("chat.scrollBottom")}>
           <Icon name="arrow-down" size={17} />
         </button>
       )}
@@ -230,15 +236,15 @@ export function ChatScreen({
           <div className={`chat-model-alert chat-model-alert--${modelStatus.tone}`} role="status">
             <span>{modelStatus.detail}</span>
             <Button type="button" size="sm" variant="outline" onClick={() => void onCheckModel()} disabled={localModelChecking}>
-              {localModelChecking ? "Checking" : "Check model"}
+              {localModelChecking ? text.message("chat.checking") : text.message("chat.checkModel")}
             </Button>
           </div>
         )}
         <form className="chat-tab-composer" onSubmit={submit}>
           <textarea
             ref={textareaRef}
-            aria-label="Chat composer"
-            placeholder="Message Synapse..."
+            aria-label={text.message("chat.composerLabel")}
+            placeholder={text.message("chat.messagePlaceholder")}
             rows={1}
             value={draft}
             disabled={sending}
@@ -252,17 +258,17 @@ export function ChatScreen({
             }}
           />
           <div className="chat-composer-actions">
-            <Button type="button" variant="ghost" size="icon" onClick={() => void routeVoice()} aria-label="Route voice transcript" disabled={sending}>
+            <Button type="button" variant="ghost" size="icon" onClick={() => void routeVoice()} aria-label={text.message("chat.routeVoice")} disabled={sending}>
               <Icon name="mic" size={16} />
             </Button>
-            <Button type="submit" size="icon" aria-label="Send" disabled={!draft.trim() || sending}>
+            <Button type="submit" size="icon" aria-label={text.message("chat.send")} disabled={!draft.trim() || sending}>
               <Icon name="arrow-right" size={17} />
             </Button>
           </div>
         </form>
         <div className="chat-composer-meta">
           <span>{modelStatus.meta}</span>
-          {voiceResult && <Badge variant="secondary">Voice {voiceResult.status} to {voiceResult.target}</Badge>}
+          {voiceResult && <Badge variant="secondary">{text.message("chat.voiceStatus", { status: voiceResult.status, target: voiceResult.target })}</Badge>}
         </div>
       </footer>
     </div>
@@ -276,16 +282,18 @@ function ChatEmptyState({
   readonly sending: boolean;
   readonly onSendSuggestion: (suggestion: string) => void;
 }) {
+  const text = useInterfaceText();
+  const logoSrc = publicAssetPath("logo.jpg");
   return (
     <div className="chat-empty-state">
-      <span className="chat-empty-state__mark" aria-hidden="true">Sy</span>
-      <h3 className="t-headline">How can I help with this Deck?</h3>
-      <p className="muted">Ask for a Source-grounded explanation, a misconception check, or a Draft Card idea.</p>
-      <div className="chat-suggestion-grid" aria-label="Suggested chat prompts">
+      <img className="chat-empty-state__mark" src={logoSrc} alt="" aria-hidden="true" />
+      <h3 className="t-headline">{text.message("chat.deckPrompt")}</h3>
+      <p className="muted">{text.message("chat.emptyBody")}</p>
+      <div className="chat-suggestion-grid" aria-label={text.message("chat.suggestedPrompts")}>
         {CHAT_SUGGESTIONS.map((suggestion) => (
-          <button key={suggestion.text} type="button" onClick={() => onSendSuggestion(suggestion.text)} disabled={sending}>
+          <button key={suggestion.labelKey} type="button" onClick={() => onSendSuggestion(text.message(suggestion.labelKey))} disabled={sending}>
             <Icon name={suggestion.icon} size={16} />
-            <span>{suggestion.text}</span>
+            <span>{text.message(suggestion.labelKey)}</span>
           </button>
         ))}
       </div>
@@ -308,6 +316,7 @@ function ChatMessage({
   readonly onCopy: () => void;
   readonly onRegenerate: () => void;
 }) {
+  const text = useInterfaceText();
   if (turn.role === "learner") {
     return (
       <article className="chat-message-row chat-message-row--learner">
@@ -324,19 +333,19 @@ function ChatMessage({
       <div className="chat-message-content">
         <div className="chat-message-head">
           <div>
-            <p className="chat-message-author">Synapse</p>
+            <p className="chat-message-author">{text.message("common.synapse")}</p>
             <p className="faint">{modelName}</p>
           </div>
-          <span className="chat-message-time">{turn.latencyMs ? formatLatency(turn.latencyMs) : formatTime(turn.createdAt)}</span>
+          <span className="chat-message-time">{turn.latencyMs ? formatLatency(turn.latencyMs) : text.time(turn.createdAt)}</span>
         </div>
         <ChatMarkdown text={turn.text} />
         {turn.events && <ChatEventCards events={turn.events} />}
-        <div className="chat-message-actions" aria-label="Assistant message actions">
-          <Button type="button" variant="ghost" size="sm" className="gap-1.5 text-muted-foreground" onClick={onCopy} aria-label="Copy response">
-            <Icon name={copied ? "check" : "copy"} size={14} /> {copied ? "Copied" : "Copy"}
+        <div className="chat-message-actions" aria-label={text.message("chat.assistantActions")}>
+          <Button type="button" variant="ghost" size="sm" className="gap-1.5 text-muted-foreground" onClick={onCopy} aria-label={text.message("chat.copyResponse")}>
+            <Icon name={copied ? "check" : "copy"} size={14} /> {copied ? text.message("chat.copied") : text.message("chat.copy")}
           </Button>
-          <Button type="button" variant="ghost" size="sm" className="gap-1.5 text-muted-foreground" onClick={onRegenerate} disabled={sending} aria-label="Regenerate response">
-            <Icon name="refresh" size={14} /> Regenerate
+          <Button type="button" variant="ghost" size="sm" className="gap-1.5 text-muted-foreground" onClick={onRegenerate} disabled={sending} aria-label={text.message("chat.regenerateResponse")}>
+            <Icon name="refresh" size={14} /> {text.message("chat.regenerate")}
           </Button>
         </div>
       </div>
@@ -345,19 +354,15 @@ function ChatMessage({
 }
 
 function ChatProcessingTurn() {
+  const text = useInterfaceText();
   return (
-    <article className="chat-message-row chat-message-row--assistant">
+    <article className="chat-message-row chat-message-row--assistant chat-message-row--waiting">
       <span className="chat-message-avatar" aria-hidden="true">Sy</span>
       <div className="chat-message-content chat-message-content--processing">
-        <div className="chat-processing-steps" aria-label="Chat processing state">
-          {PROCESSING_STEPS.map((step, index) => (
-            <span key={step} className={index === PROCESSING_STEPS.length - 1 ? "is-active" : ""}>
-              {step}
-            </span>
-          ))}
-        </div>
-        <div className="chat-message-content--thinking" aria-hidden="true">
-          <span /> <span /> <span />
+        <p className="chat-message-author">{text.message("common.synapse")}</p>
+        <div className="agent-waiting" role="status" aria-live="polite" aria-label={text.message("chat.processingState")}>
+          <p className="agent-waiting__text">{text.message("chat.processingWriting")}</p>
+          <AgentReadStrip />
         </div>
       </div>
     </article>
@@ -365,11 +370,12 @@ function ChatProcessingTurn() {
 }
 
 function ChatEventCards({ events }: { readonly events: readonly ChatTurnEvent[] }) {
+  const text = useInterfaceText();
   const visibleEvents = events.filter((event) => event.kind !== "grounded-response");
   if (!visibleEvents.length) return null;
 
   return (
-    <div className="chat-event-cards" aria-label="Grounding and proposal events">
+    <div className="chat-event-cards" aria-label={text.message("chat.eventsLabel")}>
       {visibleEvents.map((event, index) => (
         <ChatEventCard key={`${event.kind}_${index}`} event={event} />
       ))}
@@ -378,7 +384,8 @@ function ChatEventCards({ events }: { readonly events: readonly ChatTurnEvent[] 
 }
 
 function ChatEventCard({ event }: { readonly event: ChatTurnEvent }) {
-  const view = describeChatEvent(event);
+  const text = useInterfaceText();
+  const view = describeChatEvent(event, text);
   return (
     <section className={`chat-event-card ${view.danger ? "chat-event-card--danger" : ""}`}>
       <div className="chat-event-card__head">
@@ -392,7 +399,7 @@ function ChatEventCard({ event }: { readonly event: ChatTurnEvent }) {
       {view.body && <p className="muted">{toLearnerFacingText(view.body)}</p>}
       {view.details && (
         <details className="developer-diagnostics developer-diagnostics--inline">
-          <summary>Details</summary>
+          <summary>{text.message("chat.details")}</summary>
           <pre>{view.details}</pre>
         </details>
       )}
@@ -400,7 +407,7 @@ function ChatEventCard({ event }: { readonly event: ChatTurnEvent }) {
   );
 }
 
-function describeChatEvent(event: ChatTurnEvent): {
+function describeChatEvent(event: ChatTurnEvent, text: InterfaceFormatter): {
   readonly title: string;
   readonly meta?: string;
   readonly body?: string;
@@ -412,9 +419,9 @@ function describeChatEvent(event: ChatTurnEvent): {
   if (event.kind === "tool-result") {
     const error = getEventError(event.result);
     return {
-      title: error ? "Tool needs attention" : event.toolName === "sourceContext.read" ? "Read Sources" : "Checked study data",
+      title: error ? text.message("chat.toolNeedsAttention") : event.toolName === "sourceContext.read" ? text.message("chat.readSources") : text.message("chat.checkedStudyData"),
       meta: event.toolName,
-      body: error?.message ?? "Synapse used a governed read tool for this answer.",
+      body: error?.message ?? text.message("chat.eventToolBody"),
       details: JSON.stringify(event.result, null, 2),
       icon: error ? "flag" : "source",
       danger: Boolean(error)
@@ -423,10 +430,10 @@ function describeChatEvent(event: ChatTurnEvent): {
 
   if (event.kind === "proposal") {
     return {
-      title: "Draft Card idea",
+      title: text.message("chat.draftCardIdea"),
       meta: event.toolName,
-      body: proposalTitle(event.result) ?? "A proposal was prepared. It still needs learner approval before it can affect Review.",
-      notice: "Approval required",
+      body: proposalTitle(event.result) ?? text.message("chat.proposalPrepared"),
+      notice: text.message("chat.approvalRequired"),
       details: JSON.stringify(event.result, null, 2),
       icon: "check"
     };
@@ -434,7 +441,7 @@ function describeChatEvent(event: ChatTurnEvent): {
 
   if (event.kind === "approval-request") {
     return {
-      title: "Approval required",
+      title: text.message("chat.approvalRequired"),
       meta: event.approval.toolName,
       body: event.approval.proposedAction,
       details: JSON.stringify(event.approval.arguments, null, 2),
@@ -444,7 +451,7 @@ function describeChatEvent(event: ChatTurnEvent): {
 
   if (event.kind === "tutor-turn") {
     return {
-      title: "Tutor move",
+      title: text.message("chat.tutorMove"),
       meta: event.move.replace(/_/g, " "),
       body: event.message,
       icon: "chat"
@@ -452,7 +459,7 @@ function describeChatEvent(event: ChatTurnEvent): {
   }
 
   return {
-    title: "Grounded response",
+    title: text.message("chat.groundedResponse"),
     icon: "chat"
   };
 }
@@ -462,13 +469,15 @@ function getChatModelStatus({
   localModelChecking,
   modelConnection,
   localModelRuntime,
-  hasSuccessfulAssistantTurn
+  hasSuccessfulAssistantTurn,
+  text
 }: {
   readonly localModel: LocalModelHealthStatus | null;
   readonly localModelChecking: boolean;
   readonly modelConnection: ModelConnectionConfig | null;
   readonly localModelRuntime: LocalModelRuntimeStatus | null;
   readonly hasSuccessfulAssistantTurn: boolean;
+  readonly text: InterfaceFormatter;
 }) {
   const runtime = modelConnection?.runtime ?? localModelRuntime?.runtime ?? "deterministic";
   const model = modelConnection?.model ?? localModel?.model ?? "local model";
@@ -477,8 +486,8 @@ function getChatModelStatus({
     return {
       ready: true,
       tone: "ready" as const,
-      label: "Model answered",
-      detail: "The selected model answered this Chat turn.",
+      label: text.message("chat.modelAnswered"),
+      detail: text.message("chat.modelAnsweredDetail"),
       meta: `${runtime} · ${model}`
     };
   }
@@ -487,8 +496,8 @@ function getChatModelStatus({
     return {
       ready: false,
       tone: "checking" as const,
-      label: "Checking model",
-      detail: "Synapse is checking whether the selected model can answer.",
+      label: text.message("chat.checkingModel"),
+      detail: text.message("chat.checkingModelDetail"),
       meta: `${runtime} · ${model}`
     };
   }
@@ -497,18 +506,28 @@ function getChatModelStatus({
     return {
       ready: true,
       tone: "ready" as const,
-      label: runtime === "llama.cpp" ? "Local model ready" : "Model ready",
-      detail: "The selected model is ready for Study Chat.",
+      label: runtime === "llama.cpp" ? text.message("chat.localModelReady") : text.message("chat.modelReady"),
+      detail: text.message("chat.modelReadyDetail"),
+      meta: `${runtime} · ${model}`
+    };
+  }
+
+  if (modelConnection?.source === "api" && modelConnection.apiKeyConfigured) {
+    return {
+      ready: true,
+      tone: "ready" as const,
+      label: text.message("chat.apiConfigured"),
+      detail: text.message("chat.willAnswer"),
       meta: `${runtime} · ${model}`
     };
   }
 
   if (modelConnection?.source === "api") {
     return {
-      ready: true,
-      tone: "ready" as const,
-      label: "API model configured",
-      detail: "The configured API model will answer Study Chat turns.",
+      ready: false,
+      tone: "offline" as const,
+      label: text.message("chat.localModelOffline"),
+      detail: localModel?.errorMessage ?? "Add an API key in Settings to use browser model calls.",
       meta: `${runtime} · ${model}`
     };
   }
@@ -516,8 +535,8 @@ function getChatModelStatus({
   return {
     ready: false,
     tone: "offline" as const,
-    label: "Local model offline",
-    detail: localModel?.errorMessage ?? "Start or check the local model before relying on Study Chat answers.",
+    label: text.message("chat.localModelOffline"),
+    detail: localModel?.errorMessage ?? text.message("chat.localModelOfflineDetail"),
     meta: `${runtime} · ${model}`
   };
 }
@@ -566,15 +585,9 @@ function formatLatency(latencyMs: number): string {
   return `${(latencyMs / 1000).toFixed(1)} s`;
 }
 
-function formatTime(value: string): string {
-  return new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" }).format(new Date(value));
-}
-
-const CHAT_SUGGESTIONS = [
-  { text: "What should I review next?", icon: "review" as const },
-  { text: "Explain my weakest concept", icon: "source" as const },
-  { text: "Turn this misconception into a card", icon: "check" as const },
-  { text: "Give me a short worked example", icon: "chat" as const }
+const CHAT_SUGGESTIONS: ReadonlyArray<{ readonly labelKey: InterfaceMessageKey; readonly icon: "review" | "source" | "check" | "chat" }> = [
+  { labelKey: "chat.suggestion1", icon: "review" as const },
+  { labelKey: "chat.suggestion2", icon: "source" as const },
+  { labelKey: "chat.suggestion3", icon: "check" as const },
+  { labelKey: "chat.suggestion4", icon: "chat" as const }
 ];
-
-const PROCESSING_STEPS = ["Reading Deck", "Checking tools", "Writing response"] as const;

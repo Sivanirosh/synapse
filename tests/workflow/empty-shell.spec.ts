@@ -7,7 +7,7 @@ test.beforeEach(async () => {
   expect(response.ok).toBe(true);
 });
 
-test("empty Home creates, opens, renames, archives, and persists a learner Deck", async ({ page }) => {
+test("empty Home creates, opens, and persists a learner Deck", async ({ page }) => {
   await archiveAllDecks();
   await page.goto("/");
 
@@ -17,28 +17,46 @@ test("empty Home creates, opens, renames, archives, and persists a learner Deck"
   await page.getByLabel("Deck name").fill("Bayes revision");
   await page.getByRole("button", { name: "Create Deck" }).click();
   await expect(page.getByText("Bayes revision").first()).toBeVisible();
-  await expect(page.getByText("0 sources")).toBeVisible();
-  await expect(page.getByText("0 cards")).toBeVisible();
-  await expect(page.getByText("0 due")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "You're caught up" })).toBeVisible();
 
-  await page.getByRole("button", { name: "Open Bayes revision" }).click();
+  await page.getByRole("button", { name: "Add material" }).click();
   await expect(page.getByRole("heading", { name: "Build cards from Sources" })).toBeVisible();
   await page.getByRole("button", { name: "Home" }).click();
 
   await page.reload();
+  await page.getByRole("button", { name: "Decks", exact: true }).click();
   await expect(page.getByText("Bayes revision").first()).toBeVisible();
 
-  await page.getByRole("button", { name: "Deck actions for Bayes revision" }).click();
-  await page.getByRole("menuitem", { name: "Rename" }).click();
-  await page.getByLabel("Rename Deck").fill("Bayes exam prep");
-  await page.getByRole("button", { name: "Save Deck name" }).click();
-  await expect(page.getByText("Bayes exam prep").first()).toBeVisible();
-
-  await page.getByRole("button", { name: "Deck actions for Bayes exam prep" }).click();
-  await page.getByRole("menuitem", { name: "Archive" }).click();
-  await page.getByRole("alertdialog").getByRole("button", { name: "Archive" }).click();
+  await archiveAllDecks();
+  await page.reload();
   await expect(page.getByRole("heading", { name: "Start your first Deck" })).toBeVisible();
-  await expect(page.getByText("Bayes exam prep")).toHaveCount(0);
+  await expect(page.getByText("Bayes revision")).toHaveCount(0);
+});
+
+test("Decks and Authoring create learner Decks when no Deck exists", async ({ page }) => {
+  await archiveAllDecks();
+  await page.goto("/");
+
+  await page.getByRole("button", { name: "Decks", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "No Decks yet" })).toBeVisible();
+  await page.locator(".decks-screen").getByLabel("Deck name").fill("Decks panel deck");
+  await page.locator(".decks-screen").getByRole("button", { name: "Create Deck" }).click();
+  await expect(page.getByRole("button", { name: /Decks panel deck/ })).toHaveAttribute("aria-pressed", "true");
+  await page.locator(".deck-create--rail").getByLabel("Deck name").fill("Decks rail deck");
+  await page.locator(".deck-create--rail").getByRole("button", { name: "Create Deck" }).click();
+  await expect(page.getByRole("button", { name: /Decks rail deck/ })).toHaveAttribute("aria-pressed", "true");
+
+  await archiveAllDecks();
+  await page.reload();
+  await page.getByRole("button", { name: "Authoring" }).click();
+  await expect(page.getByRole("heading", { name: "No Decks yet" })).toBeVisible();
+  await page.locator(".authoring-page").getByLabel("Deck name").fill("Authoring first deck");
+  await page.locator(".authoring-page").getByRole("button", { name: "Create Deck" }).click();
+  await expect(page.getByRole("heading", { name: "Build cards from Sources" })).toBeVisible();
+  await expect(page.locator(".authoring-hero")).toContainText("Authoring first deck");
+  await page.locator(".authoring-deck-create").getByLabel("Deck name").fill("Authoring header deck");
+  await page.locator(".authoring-deck-create").getByRole("button", { name: "Create Deck" }).click();
+  await expect(page.locator(".authoring-hero")).toContainText("Authoring header deck");
 });
 
 async function archiveAllDecks() {
@@ -55,7 +73,6 @@ test("local API backed review records response, feedback, memory outcome, and in
   await page.goto("/");
 
   await expect(page.getByRole("heading", { name: "Synapse" })).toBeVisible();
-  await expect(page.getByText("Your learning progress is saved locally")).toBeVisible();
   await expect(page.getByLabel("Local model status")).toContainText("Local model live");
   await expect(page.getByText("Bayes revision").first()).toBeVisible();
 
@@ -108,10 +125,10 @@ test("Decks tab browses and filters all Review Cards", async ({ page }) => {
   await page.setViewportSize({ width: 1170, height: 715 });
   await page.goto("/");
 
-  await page.getByRole("button", { name: "Decks" }).click();
-  await expect(page.getByRole("heading", { name: "Browse Review Cards" })).toBeVisible();
+  await page.getByRole("button", { name: "Decks", exact: true }).click();
+  await expect(page.getByText("Decks - Library")).toBeVisible();
   await expect(page.getByText("This Source could not be added.")).toHaveCount(0);
-  await expectNoOverlap(page.locator(".deck-library__filters"), page.locator(".deck-library__detail"));
+  await expectNoOverlap(page.locator(".main-filters"), page.locator(".col-peek"));
   await expect(page.getByRole("button", { name: /Bayes revision/ })).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByLabel("Review Cards")).toContainText("Bayes theorem");
   await expect(page.getByLabel("Review Cards")).toContainText("Conditional probability");
@@ -119,14 +136,14 @@ test("Decks tab browses and filters all Review Cards", async ({ page }) => {
 
   await page.getByRole("button", { name: /Bayes theorem/ }).click();
   await expect(page.getByLabel("Review Card detail")).toContainText("Posterior is proportional to likelihood times prior.");
-  await expect(page.getByLabel("Review Card detail")).toContainText("Source anchors");
+  await expect(page.getByLabel("Review Card detail")).toContainText("Sources");
 
-  await page.getByLabel("Search").fill("conditional");
+  await page.getByLabel("Search cards").fill("conditional");
   await expect(page.getByLabel("Review Cards")).toContainText("Conditional probability");
   await expect(page.getByLabel("Review Cards")).not.toContainText("Bayes theorem");
 
   await page.reload();
-  await page.getByRole("button", { name: "Decks" }).click();
+  await page.getByRole("button", { name: "Decks", exact: true }).click();
   await expect(page.getByRole("button", { name: /Bayes revision/ })).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByLabel("Review Cards")).toContainText("Bayes theorem");
 });
