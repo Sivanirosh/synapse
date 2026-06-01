@@ -390,6 +390,14 @@ describe("Model Gateway seam", () => {
     });
     const finalMessages = requests.at(-1)!.body.messages as Array<{ readonly role: string; readonly content: string }>;
     expect(finalMessages.some((message) => message.content.includes("Return only valid JSON text"))).toBe(true);
+    // The schema is dropped from response_format on fallback, so it must travel in the
+    // prompt instead — otherwise the model invents its own shape and parsing fails.
+    const promptText = finalMessages.map((message) => message.content).join("\n");
+    expect(promptText).toContain("JSON Schema:");
+    expect(promptText).toContain("\"correctness\"");
+    // The json_object fallback (request 2) must also carry the schema in its prompt.
+    const jsonObjectMessages = requests[1]!.body.messages as Array<{ readonly content: string }>;
+    expect(jsonObjectMessages.map((message) => message.content).join("\n")).toContain("JSON Schema:");
   });
 
   it("constrains authoring candidates with a named JSON schema and allowed source anchors", async () => {
@@ -788,6 +796,28 @@ describe("Model Gateway seam", () => {
       name: "ModelGatewayError",
       code: "structured_output_invalid"
     } satisfies Partial<ModelGatewayError>);
+  });
+
+  it("surfaces the raw provider output when a Feedback Verdict fails to parse", async () => {
+    // Provider returns the verdict nested under a wrapper key, so top-level
+    // correctness is undefined. The thrown error must show what came back so the
+    // failure is diagnosable instead of opaque in developer diagnostics.
+    const rawOutput = JSON.stringify({
+      FeedbackVerdict: { correctness: "correct", feedbackText: "Nice." }
+    });
+    const gateway = createDeterministicModelGateway({ text: rawOutput });
+
+    await expect(
+      gateway.generateFeedbackVerdict!({
+        promptInstance: { id: "prompt-1" },
+        answerKey: { expected: "Posterior is proportional to likelihood times prior." },
+        learnerResponse: { kind: "text", text: "I know it." }
+      })
+    ).rejects.toMatchObject({
+      name: "ModelGatewayError",
+      code: "structured_output_invalid",
+      message: expect.stringContaining(rawOutput)
+    });
   });
 
   it("reports embeddings as an unsupported provider capability until a retrieval adapter is selected", async () => {

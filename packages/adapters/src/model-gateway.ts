@@ -408,10 +408,26 @@ async function generateFeedbackVerdictWithRun(
     metadata: input.metadata
   });
 
+  let value: ModelGatewayFeedbackVerdict;
+  try {
+    value = parseFeedbackVerdictValue(response.text);
+  } catch (error) {
+    // Surface what the provider actually returned. Feedback Verdict parsing is the
+    // only place provider output drift is fatal, and the raw text is otherwise
+    // discarded here — leaving the failure opaque in developer diagnostics and
+    // forcing blind normalization guesses. Bounded via truncate(); this is model
+    // feedback output, never credentials.
+    if (error instanceof ModelGatewayError && error.code === "structured_output_invalid") {
+      const snippet = response.text.trim().length > 0 ? truncate(response.text) : "(empty response)";
+      throw new ModelGatewayError(error.code, `${error.message} — model returned: ${snippet}`);
+    }
+    throw error;
+  }
+
   return {
     id: response.id,
     model: response.model,
-    value: parseFeedbackVerdictValue(response.text),
+    value,
     text: response.text,
     chunks: response.chunks,
     finishReason: response.finishReason
@@ -1123,6 +1139,13 @@ async function generateAiSdkTextWithStructuredFallback(
     try {
       return await generateText({
         ...baseRequest,
+        ...toAiSdkPrompt([
+          ...request.messages,
+          {
+            role: "system",
+            content: jsonSchemaPromptInstruction(request)
+          }
+        ]),
         output: Output.json()
       });
     } catch (jsonError) {
@@ -1142,7 +1165,7 @@ async function generatePromptedJsonText(
       ...request.messages,
       {
         role: "system",
-        content: "Return only valid JSON text. Do not wrap the JSON in Markdown fences."
+        content: jsonSchemaPromptInstruction(request)
       }
     ])
   });
@@ -1153,6 +1176,25 @@ async function generatePromptedJsonText(
     finishReason: result.finishReason,
     response: result.response
   };
+}
+
+// Providers that reject response_format never see the JSON Schema — it only lived
+// in the structured-output request. Left to guess, models invent a plausible shape
+// (e.g. {overallCorrectness, lines} instead of {correctness, feedbackText}), which
+// then fails canonical parsing. Embed the schema in the prompt for every schema-less
+// fallback so the model knows the exact field names and enum values.
+function jsonSchemaPromptInstruction(request: ModelGatewayRequest): string {
+  if (!request.responseJsonSchema) {
+    return "Return only valid JSON text. Do not wrap the JSON in Markdown fences.";
+  }
+
+  const name = request.responseJsonName ?? "the structured output";
+  const description = request.responseJsonDescription ? ` ${request.responseJsonDescription}` : "";
+  return [
+    `Return only valid JSON text for ${name} that conforms to this JSON Schema.${description} Use the exact field names and enum values from the schema, include every required field, and do not add fields that are not in the schema. Do not wrap the JSON in Markdown fences.`,
+    "JSON Schema:",
+    JSON.stringify(request.responseJsonSchema)
+  ].join("\n");
 }
 
 function shouldRetryAsPromptedJson(error: unknown): boolean {
