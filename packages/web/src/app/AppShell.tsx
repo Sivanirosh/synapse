@@ -26,7 +26,7 @@ import { DeckLibraryScreen } from "../screens/DeckLibraryScreen";
 import { HomeScreen } from "../screens/HomeScreen";
 import { ChatScreen } from "../screens/ChatScreen";
 import { ReviewScreen } from "../screens/ReviewScreen";
-import { InsightsScreen } from "../screens/PlaceholderScreens";
+import { InsightsScreen } from "../screens/InsightsScreen";
 import { SettingsScreen } from "../screens/SettingsScreen";
 import type { Screen } from "./nav";
 import { loadModelConnectionSnapshot } from "./modelConnectionStatus";
@@ -537,18 +537,25 @@ function resolveActiveContext(dashboard: Dashboard | null, reviewContextId: stri
 // layout instead of swapping a spinner for content.
 function HomeSkeleton() {
   return (
-    <div className="desk" aria-hidden="true">
-      <div className="desk-lead">
-        <span className="skeleton skeleton--label" />
-        <span className="skeleton skeleton--title" />
-        <span className="skeleton skeleton--text" />
-        <span className="skeleton skeleton--btn" />
+    <div className="mx-auto flex w-full max-w-[720px] flex-col gap-8" aria-hidden="true">
+      <div className="rounded-2xl border bg-card p-7 shadow-sm sm:p-9">
+        <div className="h-3 w-44 animate-pulse rounded bg-foreground/10" />
+        <div className="mt-4 h-9 w-64 animate-pulse rounded-lg bg-foreground/10" />
+        <div className="mt-3 h-4 w-28 animate-pulse rounded bg-foreground/10" />
+        <div className="mt-7 h-10 w-36 animate-pulse rounded-lg bg-foreground/10" />
       </div>
-      <div className="desk-queues">
-        <span className="skeleton skeleton--label" />
-        <div className="skeleton-rows">
-          <span className="skeleton skeleton--row" />
-          <span className="skeleton skeleton--row" />
+      <div className="flex flex-col gap-3">
+        <div className="mx-1 h-4 w-24 animate-pulse rounded bg-foreground/10" />
+        <div className="divide-y divide-border overflow-hidden rounded-xl border bg-card">
+          {[0, 1].map((row) => (
+            <div key={row} className="flex items-center justify-between gap-3 px-5 py-4">
+              <div className="flex flex-col gap-2">
+                <div className="h-4 w-40 animate-pulse rounded bg-foreground/10" />
+                <div className="h-3 w-52 animate-pulse rounded bg-foreground/10" />
+              </div>
+              <div className="h-8 w-24 animate-pulse rounded-lg bg-foreground/10" />
+            </div>
+          ))}
         </div>
       </div>
     </div>

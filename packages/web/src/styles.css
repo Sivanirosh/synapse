@@ -9,12 +9,12 @@
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
   --dur-1: 130ms; --dur-2: 200ms; --dur-3: 320ms;
   /* fallbacks; theme.ts overrides on <html> */
-  --syn-canvas: #f3efe7; --syn-panel: #fbf8f2; --syn-raised: #fdfbf6; --syn-sunken: #ece6da;
-  --syn-ink: #2a2722; --syn-muted: #6b6457; --syn-faint: #978e7d;
-  --syn-accent: #b8761f; --syn-accent-press: #9c631a; --syn-accent-soft: rgba(184,118,31,0.12);
-  --syn-on-accent: #fbf8f2; --syn-border: #ded7c9; --syn-border-strong: #c8bfac;
-  --syn-danger: #b8432d; --syn-focus: #b8761f;
-  --syn-font: Inter, system-ui, sans-serif; --syn-r-control: 8px; --syn-r-panel: 8px;
+  --syn-canvas: #f7f7f8; --syn-panel: #ffffff; --syn-raised: #ffffff; --syn-sunken: #eeeef1;
+  --syn-ink: #1a1b1f; --syn-muted: #5b5d67; --syn-faint: #8a8c97;
+  --syn-accent: #5b5bd6; --syn-accent-press: #4b49c4; --syn-accent-soft: rgba(91,91,214,0.10);
+  --syn-on-accent: #ffffff; --syn-border: #e7e7ec; --syn-border-strong: #d6d7de;
+  --syn-danger: #d92d20; --syn-focus: #5b5bd6;
+  --syn-font: Inter, system-ui, sans-serif; --syn-r-control: 10px; --syn-r-panel: 14px;
 }
 
 * { box-sizing: border-box; }
@@ -76,7 +76,7 @@ body { margin: 0; }
 /* Surfaces — flat by default, depth is tonal, shadow answers state only */
 .panel { background: var(--syn-panel); border: 1px solid var(--syn-border); border-radius: var(--syn-r-panel); }
 .panel--raised { background: var(--syn-raised); }
-.lift { box-shadow: 0 10px 34px rgba(20, 14, 4, 0.10); }
+.lift { box-shadow: 0 10px 34px rgba(15, 18, 30, 0.10); }
 [data-appearance-mode="night"] .lift { box-shadow: 0 12px 38px rgba(0, 0, 0, 0.45); }
 .hairline { height: 1px; background: var(--syn-border); border: 0; margin: 0; }
 
@@ -1113,6 +1113,75 @@ button.desk-queue:hover .desk-queue__meta svg { transform: translateX(2px); }
   .review-outcome__submit .btn--accent { flex: 1; justify-content: center; }
   .review-suggest { padding-left: 0; }
 }
+
+/* === Insights pixel language (SYN-049) === */
+:root {
+  --syn-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  /* pixel cell tokens */
+  --pixel-empty:        oklch(0.93 0.004 264);
+  --pixel-empty-border: oklch(0.885 0.006 264);
+  --pixel-filled:       oklch(0.20 0.012 264);
+  /* hatch overlays */
+  --pixel-hatch-line:   oklch(1 0 0 / 0.38);
+  --pixel-hatch:        repeating-linear-gradient(-45deg, transparent 0, transparent 2px, var(--pixel-hatch-line) 2px, var(--pixel-hatch-line) 3px);
+}
+[data-appearance-mode="night"] {
+  --pixel-empty:        oklch(0.225 0.008 264);
+  --pixel-empty-border: oklch(0.305 0.010 264);
+  --pixel-filled:       oklch(0.88 0.004 264);
+  --pixel-hatch-line:   oklch(0.155 0.008 264 / 0.42);
+}
+
+@keyframes pixel-pop {
+  from { opacity: 0.5; transform: scale(0.92); }
+  to   { opacity: 1;   transform: scale(1); }
+}
+
+.insights-cell {
+  border-radius: 1px;
+  background: var(--pixel-empty);
+  box-shadow: inset 0 0 0 1px var(--pixel-empty-border);
+}
+.insights-cell.is-filled {
+  background: var(--pixel-hatch), var(--pixel-filled);
+  box-shadow: inset 0 0 0 1px var(--pixel-filled);
+}
+.insights-cell.is-partial {
+  position: relative;
+  overflow: hidden;
+}
+.insights-cell.is-partial::after {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  left: 0;
+  width: calc(var(--pixel-fill-frac, 0) * 100%);
+  background: var(--pixel-hatch), var(--pixel-filled);
+}
+/* staggered enter animation — only when motion is okay */
+@media (prefers-reduced-motion: no-preference) {
+  .insights-cell.is-filled,
+  .insights-cell.is-partial::after {
+    animation: pixel-pop 180ms var(--syn-ease-out) both;
+    animation-delay: calc(var(--cell-i, 0) * 6ms);
+  }
+}
+
+/* geo-mark: 3×3 pixel accent used at section anchors */
+.geo-mark {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 2px;
+  width: 18px;
+  aspect-ratio: 1;
+  flex-shrink: 0;
+}
+.geo-mark__cell {
+  border-radius: 1px;
+}
+.geo-mark__cell--empty { background: var(--pixel-empty); box-shadow: inset 0 0 0 1px var(--pixel-empty-border); }
+.geo-mark__cell--filled { background: var(--pixel-filled); }
+/* === End Insights pixel language === */
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; transition-duration: 0.001ms !important; }

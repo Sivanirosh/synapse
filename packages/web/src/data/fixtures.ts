@@ -55,7 +55,8 @@ const RENDERED_AT = "2026-05-31T12:00:00.000Z";
 const CONTEXTS: StudyContextSummary[] = [
   createFixtureDeck({ id: "ctx-bayes", name: "Bayes revision", mode: "personal", studyLanguage: "en", due: 5, facets: 48, retention: 0.86 }),
   createFixtureDeck({ id: "ctx-cfa", name: "CFA L1: Derivatives", mode: "course-exam", studyLanguage: "en", due: 5, facets: 120, retention: 0.79 }),
-  createFixtureDeck({ id: "ctx-de", name: "German A2", mode: "personal", studyLanguage: "de", due: 0, facets: 30, retention: 0.91 })
+  createFixtureDeck({ id: "ctx-de", name: "German A2", mode: "personal", studyLanguage: "de", due: 0, facets: 30, retention: 0.91 }),
+  createFixtureDeck({ id: "ctx-histoire", name: "Histoire suisse", mode: "personal", studyLanguage: "fr", due: 3, facets: 19, retention: 0.87 })
 ];
 
 const DASHBOARD: Dashboard = {
@@ -1096,6 +1097,75 @@ function listFixtureReviewCards(deckId: string, query: ReviewCardQuery = {}): Re
   };
 }
 
+// Rich Insights fixture for the Histoire suisse deck.
+// Mirrors the approved samples/insights-mock.html design (version 0.8.1).
+// Used by InsightsScreen during fixture-mode development (SYN-049).
+const INSIGHTS_HISTOIRE_SUISSE = {
+  statistics: {
+    studyContextId: "ctx-histoire",
+    dueCount: 3,
+    reviewVolume: 47,
+    observedRetention: { remembered: 41, total: 47, rate: 0.87 },
+    calibrationRate: { calibrationOutcomes: 4, totalReviewOutcomes: 51, rate: 0.08 },
+    weakRetrievalFacets: [
+      { retrievalFacetId: "facet-pacte-1291",       reasons: ["recent lapse", "low recall score"] },
+      { retrievalFacetId: "facet-westphalie-1648",   reasons: ["declining retention"] },
+      { retrievalFacetId: "facet-morgarten-1315",    reasons: ["stable but low"] },
+      { retrievalFacetId: "facet-zwingli-zurich",    reasons: ["calibration flag"] },
+      { retrievalFacetId: "facet-constitution-1848", reasons: ["low recall score"] }
+    ]
+  },
+  openLearnerModel: {
+    studyContextId: "ctx-histoire",
+    concepts: [
+      {
+        conceptId: "concept-reforme",
+        label: "Réforme et divisions cantonales",
+        masteryScore: 0.42,
+        ratifiedFacetCount: 6,
+        evidenceTraceIds: {
+          memory:         ["mem_r1","mem_r2","mem_r3","mem_r4","mem_r5","mem_r6","mem_r7","mem_r8","mem_r9"],
+          calibration:    ["cal_r1","cal_r2"],
+          efficacy:       ["eff_r1"],
+          scopeConfidence:[]
+        }
+      },
+      {
+        conceptId: "concept-confederation",
+        label: "Confédération et neutralité",
+        masteryScore: 0.58,
+        ratifiedFacetCount: 5,
+        evidenceTraceIds: {
+          memory:         ["mem_c1","mem_c2","mem_c3","mem_c4","mem_c5","mem_c6","mem_c7","mem_c8","mem_c9","mem_c10","mem_c11"],
+          calibration:    ["cal_c1"],
+          efficacy:       [],
+          scopeConfidence:[]
+        }
+      },
+      {
+        conceptId: "concept-fondation",
+        label: "Fondation et mythes fondateurs",
+        masteryScore: 0.71,
+        ratifiedFacetCount: 8,
+        evidenceTraceIds: {
+          memory:         ["mem_f1","mem_f2","mem_f3","mem_f4","mem_f5","mem_f6","mem_f7","mem_f8",
+                           "mem_f9","mem_f10","mem_f11","mem_f12","mem_f13","mem_f14"],
+          calibration:    ["cal_f1"],
+          efficacy:       ["eff_f1"],
+          scopeConfidence:[]
+        }
+      }
+    ]
+  },
+  semanticIndex: {
+    studyContextId: "ctx-histoire",
+    status: "stale" as const,
+    recordCount: 128,
+    lastSequence: 184,
+    rebuiltAt: "2026-05-28T09:14:00.000Z"
+  }
+} as const;
+
 export const fixtureDataClient: DataClient & {
   readonly getDashboard: () => Dashboard;
   readonly listContexts: () => readonly StudyContextSummary[];
@@ -1445,6 +1515,7 @@ export const fixtureDataClient: DataClient & {
     return sendChatTurn(contextThread(studyContextId).thread, userTurn);
   },
   getInsights(studyContextId: string) {
+    if (studyContextId === "ctx-histoire") return INSIGHTS_HISTOIRE_SUISSE;
     return {
       statistics: {
         studyContextId,
