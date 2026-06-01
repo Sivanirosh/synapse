@@ -25,6 +25,16 @@ import { ChevronDown } from "lucide-react";
 import { Icon } from "../components/Icon";
 import { RecoveryNotice } from "../components/UxState";
 import type { IconName } from "../components/Icon";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle
+} from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -125,6 +135,7 @@ export function SettingsScreen({
   const [resetConfirmation, setResetConfirmation] = useState("");
   const [runtimePort, setRuntimePort] = useState("8081");
   const [runtimeContextSize, setRuntimeContextSize] = useState("8192");
+  const [modelConfirm, setModelConfirm] = useState<{ readonly modelId: string; readonly displayName: string; readonly deleteFile: boolean } | null>(null);
 
   useEffect(() => {
     if (!modelConnection) return;
@@ -192,21 +203,14 @@ export function SettingsScreen({
     });
   }
 
-  function unregisterLocalModel(modelId: string, displayName: string) {
-    if (globalThis.confirm && !globalThis.confirm(`Remove "${displayName}" from Synapse? The GGUF file stays in the model folder.`)) {
-      return;
-    }
-    void onDeleteLocalModel(modelId, { deleteFile: false });
-  }
-
-  function deleteLocalModelFile(modelId: string, displayName: string) {
-    if (globalThis.confirm && !globalThis.confirm(`Delete "${displayName}" from disk? This removes the copied GGUF file.`)) {
-      return;
-    }
-    void onDeleteLocalModel(modelId, {
-      deleteFile: true,
-      confirmation: "DELETE LOCAL MODEL FILE"
-    });
+  function runModelConfirm() {
+    if (!modelConfirm) return;
+    const { modelId, deleteFile } = modelConfirm;
+    setModelConfirm(null);
+    void onDeleteLocalModel(
+      modelId,
+      deleteFile ? { deleteFile: true, confirmation: "DELETE LOCAL MODEL FILE" } : { deleteFile: false }
+    );
   }
 
   function submitRestore(event: FormEvent<HTMLFormElement>) {
@@ -527,7 +531,7 @@ export function SettingsScreen({
                       variant="outline"
                       type="button"
                       disabled={localModelLibraryBusy}
-                      onClick={() => unregisterLocalModel(profile.modelId, profile.displayName)}
+                      onClick={() => setModelConfirm({ modelId: profile.modelId, displayName: profile.displayName, deleteFile: false })}
                     >
                       Remove
                     </Button>
@@ -536,7 +540,7 @@ export function SettingsScreen({
                       variant="destructive"
                       type="button"
                       disabled={localModelLibraryBusy || profile.filePresent === false}
-                      onClick={() => deleteLocalModelFile(profile.modelId, profile.displayName)}
+                      onClick={() => setModelConfirm({ modelId: profile.modelId, displayName: profile.displayName, deleteFile: true })}
                     >
                       Delete file
                     </Button>
@@ -645,6 +649,32 @@ export function SettingsScreen({
           </CardDescription>
         </CardHeader>
       </Card>
+
+      <AlertDialog open={modelConfirm !== null} onOpenChange={(open) => { if (!open) setModelConfirm(null); }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {modelConfirm?.deleteFile
+                ? `Delete "${modelConfirm.displayName}" from disk?`
+                : `Remove "${modelConfirm?.displayName}" from Synapse?`}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {modelConfirm?.deleteFile
+                ? "This permanently deletes the copied GGUF file from the model folder. This cannot be undone."
+                : "The model is unregistered from Synapse. The GGUF file stays in the model folder."}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              variant={modelConfirm?.deleteFile ? "destructive" : "default"}
+              onClick={runModelConfirm}
+            >
+              {modelConfirm?.deleteFile ? "Delete file" : "Remove"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

@@ -3,6 +3,7 @@ import type { LocalModelHealthStatus } from "@synapse/contracts";
 import { translate, type InterfaceLocale, type ResolvedAppearanceMode } from "@synapse/ui-system";
 import { NAV, type Screen } from "../app/nav";
 import { Icon } from "./Icon";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
 export type ShellProps = {
   readonly screen: Screen;
@@ -55,23 +56,33 @@ export function Shell(props: ShellProps) {
             {formatLocalModelStatus(props.localModel, props.localModelChecking)}
           </span>
           <div className="row" style={{ marginLeft: "auto", gap: "var(--s2)" }}>
-            <button
-              type="button"
-              className="btn btn--ghost btn--sm"
-              aria-label={props.resolvedMode === "night" ? "Switch to light appearance" : "Switch to night appearance"}
-              onClick={props.onToggleMode}
-            >
-              <Icon name={props.resolvedMode === "night" ? "sun" : "moon"} size={18} />
-            </button>
-            <button
-              type="button"
-              className="btn btn--ghost btn--sm"
-              aria-current={props.screen === "settings" ? "page" : undefined}
-              aria-label={translate("settings", props.locale)}
-              onClick={() => props.onNavigate("settings")}
-            >
-              <Icon name="settings" size={18} />
-            </button>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <button
+                  type="button"
+                  className="btn btn--ghost btn--sm"
+                  aria-label={props.resolvedMode === "night" ? "Switch to light appearance" : "Switch to night appearance"}
+                  onClick={props.onToggleMode}
+                >
+                  <Icon name={props.resolvedMode === "night" ? "sun" : "moon"} size={18} />
+                </button>
+              </TooltipTrigger>
+              <TooltipContent>{props.resolvedMode === "night" ? "Switch to light appearance" : "Switch to night appearance"}</TooltipContent>
+            </Tooltip>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <button
+                  type="button"
+                  className="btn btn--ghost btn--sm"
+                  aria-current={props.screen === "settings" ? "page" : undefined}
+                  aria-label={translate("settings", props.locale)}
+                  onClick={() => props.onNavigate("settings")}
+                >
+                  <Icon name="settings" size={18} />
+                </button>
+              </TooltipTrigger>
+              <TooltipContent>{translate("settings", props.locale)}</TooltipContent>
+            </Tooltip>
           </div>
         </header>
 

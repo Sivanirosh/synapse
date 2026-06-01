@@ -1,12 +1,44 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { translate, type InterfaceLocale } from "@synapse/ui-system";
+import { toast } from "sonner";
 import { Icon } from "../components/Icon";
 import type { Dashboard, StudyContextSummary } from "../data/model";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle
+} from "@/components/ui/alert-dialog";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle
+} from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger
+} from "@/components/ui/dropdown-menu";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 
 // The study desk leads with one thing: the queue to pick up next. The lead
 // block is the only raised surface and the only ochre lamp (Study now). Other
 // queues and the evidence trail sit open on the canvas. Metrics live in
 // Insights, not here. (DESIGN.md: Public Reading Room, One Lamp Rule.)
+//
+// Deck management (create / rename / archive) uses shadcn Dialog + AlertDialog +
+// DropdownMenu so the flows are focus-trapped, keyboard-navigable, and themed.
 export function HomeScreen({
   dashboard,
   locale,
@@ -32,9 +64,11 @@ export function HomeScreen({
   const [deckName, setDeckName] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [actionDeckId, setActionDeckId] = useState<string | null>(null);
+  const [createOpen, setCreateOpen] = useState(false);
   const [renamingDeckId, setRenamingDeckId] = useState<string | null>(null);
   const [renameName, setRenameName] = useState("");
+  const [archivingDeck, setArchivingDeck] = useState<StudyContextSummary | null>(null);
+  const renamingDeck = renamingDeckId ? dashboard.contexts.find((context) => context.id === renamingDeckId) : undefined;
 
   // Power-user accelerator: Enter starts the lead queue. Skip it whenever a
   // control or field owns focus (the element handles Enter itself, so we would
@@ -60,39 +94,52 @@ export function HomeScreen({
     setPending(true);
     setError(null);
     try {
-      await onCreateDeck({ name: deckName, studyLanguage: "en" });
+      const name = deckName;
+      await onCreateDeck({ name, studyLanguage: "en" });
       setDeckName("");
+      setCreateOpen(false);
+      toast.success(`Deck "${name}" created`);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Deck could not be created");
+      const message = caught instanceof Error ? caught.message : "Deck could not be created";
+      setError(message);
+      toast.error(message);
     } finally {
       setPending(false);
     }
   }
 
-  async function saveRename(contextId: string) {
+  async function saveRename() {
+    if (!renamingDeckId) return;
     setPending(true);
     setError(null);
     try {
-      await onRenameDeck(contextId, renameName);
+      await onRenameDeck(renamingDeckId, renameName);
       setRenamingDeckId(null);
       setRenameName("");
+      toast.success("Deck renamed");
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Deck could not be renamed");
+      const message = caught instanceof Error ? caught.message : "Deck could not be renamed";
+      setError(message);
+      toast.error(message);
     } finally {
       setPending(false);
     }
   }
 
-  async function archiveDeck(context: StudyContextSummary) {
-    setActionDeckId(null);
-    if (!window.confirm(`Archive ${context.name}?`)) return;
+  async function confirmArchive() {
+    if (!archivingDeck) return;
+    const context = archivingDeck;
     setPending(true);
     setError(null);
     try {
       await onArchiveDeck(context.id);
+      toast.success(`Deck "${context.name}" archived`);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Deck could not be archived");
+      const message = caught instanceof Error ? caught.message : "Deck could not be archived";
+      setError(message);
+      toast.error(message);
     } finally {
+      setArchivingDeck(null);
       setPending(false);
     }
   }
@@ -161,54 +208,39 @@ export function HomeScreen({
             </form>
           </>
         )}
-        {error && <p className="authoring-error" role="alert">{error}</p>}
+        {error && !createOpen && renamingDeckId === null && <p className="authoring-error" role="alert">{error}</p>}
       </section>
 
       {queues.length > 0 && (
         <section className="desk-queues" aria-labelledby="desk-queues-title">
           <div className="desk-queues__head">
             <p className="t-label" id="desk-queues-title">{leadQueue ? "Other Decks" : "Your Decks"}</p>
-            <form
-              className="deck-create deck-create--compact"
-              onSubmit={(event) => {
-                event.preventDefault();
-                void createDeck();
+            <button
+              type="button"
+              className="btn btn--sm"
+              onClick={() => {
+                setDeckName("");
+                setError(null);
+                setCreateOpen(true);
               }}
             >
-              <label htmlFor="deck-name-compact">Deck name</label>
-              <input
-                id="deck-name-compact"
-                value={deckName}
-                onChange={(event) => setDeckName(event.target.value)}
-                placeholder="New Deck"
-              />
-              <button type="submit" className="btn btn--sm" disabled={pending}>Create Deck</button>
-            </form>
+              <Icon name="source" size={16} />
+              New Deck
+            </button>
           </div>
           <ul className="desk-queue-list">
             {queues.map((context) => (
               <QueueRow
                 key={context.id}
                 context={context}
-                actionDeckId={actionDeckId}
-                renamingDeckId={renamingDeckId}
-                renameName={renameName}
-                pending={pending}
                 onStartReview={onStartReview}
                 onOpenDeck={onOpenDeck}
-                onOpenActions={setActionDeckId}
                 onStartRename={(deck) => {
-                  setActionDeckId(null);
                   setRenamingDeckId(deck.id);
                   setRenameName(deck.name);
+                  setError(null);
                 }}
-                onRenameName={setRenameName}
-                onSaveRename={(contextId) => void saveRename(contextId)}
-                onCancelRename={() => {
-                  setRenamingDeckId(null);
-                  setRenameName("");
-                }}
-                onArchive={(deck) => void archiveDeck(deck)}
+                onArchive={(deck) => setArchivingDeck(deck)}
               />
             ))}
           </ul>
@@ -228,6 +260,102 @@ export function HomeScreen({
           </ul>
         </section>
       )}
+
+      <Dialog
+        open={createOpen}
+        onOpenChange={(open) => {
+          setCreateOpen(open);
+          if (!open) {
+            setDeckName("");
+            setError(null);
+          }
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>New Deck</DialogTitle>
+            <DialogDescription>Name your Deck, then add source material when you're ready to build review cards.</DialogDescription>
+          </DialogHeader>
+          <form
+            className="flex flex-col gap-2"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void createDeck();
+            }}
+          >
+            <Label htmlFor="new-deck-name">Deck name</Label>
+            <Input
+              id="new-deck-name"
+              value={deckName}
+              onChange={(event) => setDeckName(event.target.value)}
+              placeholder="New Deck"
+              autoFocus
+            />
+            {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
+            <DialogFooter className="mt-2">
+              <DialogClose asChild>
+                <Button type="button" variant="outline">Cancel</Button>
+              </DialogClose>
+              <Button type="submit" disabled={pending || deckName.trim().length === 0}>Create Deck</Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={renamingDeckId !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setRenamingDeckId(null);
+            setRenameName("");
+            setError(null);
+          }
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{renamingDeck ? `Rename "${renamingDeck.name}"` : "Rename your Deck"}</DialogTitle>
+            <DialogDescription>Give this Deck a new name. Its sources and cards are unaffected.</DialogDescription>
+          </DialogHeader>
+          <form
+            className="flex flex-col gap-2"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void saveRename();
+            }}
+          >
+            <Label htmlFor="rename-deck-input" className="sr-only">Rename Deck</Label>
+            <Input
+              id="rename-deck-input"
+              value={renameName}
+              onChange={(event) => setRenameName(event.target.value)}
+              autoFocus
+            />
+            {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
+            <DialogFooter className="mt-2">
+              <DialogClose asChild>
+                <Button type="button" variant="outline">Cancel</Button>
+              </DialogClose>
+              <Button type="submit" disabled={pending || renameName.trim().length === 0}>Save Deck name</Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      <AlertDialog open={archivingDeck !== null} onOpenChange={(open) => { if (!open) setArchivingDeck(null); }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Archive {archivingDeck?.name}?</AlertDialogTitle>
+            <AlertDialogDescription>
+              The Deck and its cards leave your study desk. You can restore it later from a backup.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction variant="destructive" onClick={() => void confirmArchive()}>Archive</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }
@@ -244,78 +372,31 @@ function formatRecentActivity(line: string): string {
 
 function QueueRow({
   context,
-  actionDeckId,
-  renamingDeckId,
-  renameName,
-  pending,
   onStartReview,
   onOpenDeck,
-  onOpenActions,
   onStartRename,
-  onRenameName,
-  onSaveRename,
-  onCancelRename,
   onArchive
 }: {
   readonly context: StudyContextSummary;
-  readonly actionDeckId: string | null;
-  readonly renamingDeckId: string | null;
-  readonly renameName: string;
-  readonly pending: boolean;
   readonly onStartReview: (contextId: string) => void;
   readonly onOpenDeck: (contextId: string) => void;
-  readonly onOpenActions: (contextId: string | null) => void;
   readonly onStartRename: (context: StudyContextSummary) => void;
-  readonly onRenameName: (name: string) => void;
-  readonly onSaveRename: (contextId: string) => void;
-  readonly onCancelRename: () => void;
   readonly onArchive: (context: StudyContextSummary) => void;
 }) {
-  const isRenaming = renamingDeckId === context.id;
-
-  if (isRenaming) {
-    return (
-      <li>
-        <form
-          className="desk-queue deck-rename"
-          onSubmit={(event) => {
-            event.preventDefault();
-            onSaveRename(context.id);
-          }}
-        >
-          <label htmlFor={`rename-${context.id}`}>Rename Deck</label>
-          <input
-            id={`rename-${context.id}`}
-            value={renameName}
-            onChange={(event) => onRenameName(event.target.value)}
-          />
-          <button type="submit" className="btn btn--sm" disabled={pending}>Save Deck name</button>
-          <button type="button" className="btn btn--ghost btn--sm" onClick={onCancelRename}>Cancel</button>
-        </form>
-      </li>
-    );
-  }
-
-  if (context.due > 0) {
-    return (
-      <li>
-        <DeckRowShell context={context} actionDeckId={actionDeckId} onOpenActions={onOpenActions} onStartRename={onStartRename} onArchive={onArchive}>
+  return (
+    <li>
+      <DeckRowShell context={context} onStartRename={onStartRename} onArchive={onArchive}>
+        {context.due > 0 ? (
           <button type="button" className="btn btn--sm" onClick={() => onStartReview(context.id)}>
             <Icon name="review" size={16} />
             Study now
           </button>
-        </DeckRowShell>
-      </li>
-    );
-  }
-
-  return (
-    <li>
-      <DeckRowShell context={context} actionDeckId={actionDeckId} onOpenActions={onOpenActions} onStartRename={onStartRename} onArchive={onArchive}>
-        <button type="button" className="btn btn--sm" aria-label={`Open ${context.name}`} onClick={() => onOpenDeck(context.id)}>
-          <Icon name="source" size={16} />
-          Open
-        </button>
+        ) : (
+          <button type="button" className="btn btn--sm" aria-label={`Open ${context.name}`} onClick={() => onOpenDeck(context.id)}>
+            <Icon name="source" size={16} />
+            Open
+          </button>
+        )}
       </DeckRowShell>
     </li>
   );
@@ -323,16 +404,12 @@ function QueueRow({
 
 function DeckRowShell({
   context,
-  actionDeckId,
   children,
-  onOpenActions,
   onStartRename,
   onArchive
 }: {
   readonly context: StudyContextSummary;
-  readonly actionDeckId: string | null;
   readonly children: ReactNode;
-  readonly onOpenActions: (contextId: string | null) => void;
   readonly onStartRename: (context: StudyContextSummary) => void;
   readonly onArchive: (context: StudyContextSummary) => void;
 }) {
@@ -348,22 +425,23 @@ function DeckRowShell({
       </div>
       <div className="deck-actions">
         {children}
-        <button
-          type="button"
-          className="btn btn--ghost btn--sm"
-          aria-label={`Deck actions for ${context.name}`}
-          aria-haspopup="menu"
-          aria-expanded={actionDeckId === context.id}
-          onClick={() => onOpenActions(actionDeckId === context.id ? null : context.id)}
-        >
-          <Icon name="more" size={18} />
-        </button>
-        {actionDeckId === context.id && (
-          <div className="deck-menu" role="menu">
-            <button type="button" role="menuitem" onClick={() => onStartRename(context)}>Rename</button>
-            <button type="button" role="menuitem" onClick={() => onArchive(context)}>Archive</button>
-          </div>
-        )}
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button
+              type="button"
+              className="btn btn--ghost btn--sm"
+              aria-label={`Deck actions for ${context.name}`}
+            >
+              <Icon name="more" size={18} />
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            {/* Defer one tick: lets the menu finish closing before the dialog
+                grabs focus, dodging the Radix menu→dialog focus/pointer race. */}
+            <DropdownMenuItem onSelect={() => setTimeout(() => onStartRename(context), 0)}>Rename</DropdownMenuItem>
+            <DropdownMenuItem variant="destructive" onSelect={() => setTimeout(() => onArchive(context), 0)}>Archive</DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
       </div>
     </div>
   );

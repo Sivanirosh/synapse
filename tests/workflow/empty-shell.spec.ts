@@ -35,8 +35,8 @@ test("empty Home creates, opens, renames, archives, and persists a learner Deck"
   await expect(page.getByText("Bayes exam prep").first()).toBeVisible();
 
   await page.getByRole("button", { name: "Deck actions for Bayes exam prep" }).click();
-  page.once("dialog", (dialog) => dialog.accept());
   await page.getByRole("menuitem", { name: "Archive" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Archive" }).click();
   await expect(page.getByRole("heading", { name: "Start your first Deck" })).toBeVisible();
   await expect(page.getByText("Bayes exam prep")).toHaveCount(0);
 });

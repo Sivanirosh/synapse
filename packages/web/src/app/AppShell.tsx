@@ -30,6 +30,9 @@ import { InsightsScreen } from "../screens/PlaceholderScreens";
 import { SettingsScreen } from "../screens/SettingsScreen";
 import type { Screen } from "./nav";
 import { loadModelConnectionSnapshot } from "./modelConnectionStatus";
+import { toast } from "sonner";
+import { Toaster } from "@/components/ui/sonner";
+import { TooltipProvider } from "@/components/ui/tooltip";
 
 export type AppShellProps = {
   readonly resolvedMode: ResolvedAppearanceMode;
@@ -130,8 +133,11 @@ export function AppShell(props: AppShellProps) {
       setLocalModelChecking(true);
       const nextModel = await dataClient.checkLocalModel();
       setLocalModel(nextModel);
+      toast.success("Model connection saved");
     } catch (error) {
-      setModelConnectionError(error instanceof Error ? error.message : "Model connection update failed");
+      const message = error instanceof Error ? error.message : "Model connection update failed";
+      setModelConnectionError(message);
+      toast.error(message);
     } finally {
       setLocalModelChecking(false);
       setModelConnectionSaving(false);
@@ -174,9 +180,12 @@ export function AppShell(props: AppShellProps) {
       setLocalModelChecking(true);
       const nextModel = await dataClient.checkLocalModel();
       setLocalModel(nextModel);
+      toast.success("Model imported");
       return result;
     } catch (error) {
-      setLocalModelLibraryError(error instanceof Error ? error.message : "Local model import failed");
+      const message = error instanceof Error ? error.message : "Local model import failed";
+      setLocalModelLibraryError(message);
+      toast.error(message);
       return undefined;
     } finally {
       setLocalModelChecking(false);
@@ -194,9 +203,12 @@ export function AppShell(props: AppShellProps) {
       setLocalModelChecking(true);
       const nextModel = await dataClient.checkLocalModel();
       setLocalModel(nextModel);
+      toast.success("Model selected");
       return result;
     } catch (error) {
-      setLocalModelLibraryError(error instanceof Error ? error.message : "Local model selection failed");
+      const message = error instanceof Error ? error.message : "Local model selection failed";
+      setLocalModelLibraryError(message);
+      toast.error(message);
       return undefined;
     } finally {
       setLocalModelChecking(false);
@@ -214,9 +226,12 @@ export function AppShell(props: AppShellProps) {
       setLocalModelChecking(true);
       const nextModel = await dataClient.checkLocalModel();
       setLocalModel(nextModel);
+      toast.success(`Scanned model folder · ${result.localModels.models.length} found`);
       return result;
     } catch (error) {
-      setLocalModelLibraryError(error instanceof Error ? error.message : "Local model scan failed");
+      const message = error instanceof Error ? error.message : "Local model scan failed";
+      setLocalModelLibraryError(message);
+      toast.error(message);
       return undefined;
     } finally {
       setLocalModelChecking(false);
@@ -234,9 +249,12 @@ export function AppShell(props: AppShellProps) {
       setLocalModelChecking(true);
       const nextModel = await dataClient.checkLocalModel();
       setLocalModel(nextModel);
+      toast.success(input.deleteFile ? "Model file deleted" : "Model removed");
       return result;
     } catch (error) {
-      setLocalModelLibraryError(error instanceof Error ? error.message : "Local model removal failed");
+      const message = error instanceof Error ? error.message : "Local model removal failed";
+      setLocalModelLibraryError(message);
+      toast.error(message);
       return undefined;
     } finally {
       setLocalModelChecking(false);
@@ -266,8 +284,11 @@ export function AppShell(props: AppShellProps) {
       ]);
       setModelConnection(connection);
       setLocalModel(nextModel);
+      toast.success(`llama.cpp runtime started${runtime.port ? ` · port ${runtime.port}` : ""}`);
     } catch (error) {
-      setLocalModelRuntimeError(error instanceof Error ? error.message : "llama.cpp could not be started");
+      const message = error instanceof Error ? error.message : "llama.cpp could not be started";
+      setLocalModelRuntimeError(message);
+      toast.error(message);
     } finally {
       setLocalModelChecking(false);
       setLocalModelRuntimeBusy(false);
@@ -279,8 +300,11 @@ export function AppShell(props: AppShellProps) {
     setLocalModelRuntimeError(null);
     try {
       setLocalModelRuntime(await dataClient.stopLocalModelRuntime());
+      toast.success("llama.cpp runtime stopped");
     } catch (error) {
-      setLocalModelRuntimeError(error instanceof Error ? error.message : "llama.cpp could not be stopped");
+      const message = error instanceof Error ? error.message : "llama.cpp could not be stopped";
+      setLocalModelRuntimeError(message);
+      toast.error(message);
     } finally {
       setLocalModelRuntimeBusy(false);
     }
@@ -292,8 +316,11 @@ export function AppShell(props: AppShellProps) {
     try {
       setLocalModelRuntime(await dataClient.checkLocalModelRuntime());
       await refreshModelHealth();
+      toast.success("Runtime check complete");
     } catch (error) {
-      setLocalModelRuntimeError(error instanceof Error ? error.message : "llama.cpp runtime check failed");
+      const message = error instanceof Error ? error.message : "llama.cpp runtime check failed";
+      setLocalModelRuntimeError(message);
+      toast.error(message);
     } finally {
       setLocalModelRuntimeBusy(false);
     }
@@ -306,8 +333,11 @@ export function AppShell(props: AppShellProps) {
       const backup = await dataClient.createStorageBackup();
       setLastBackup(backup);
       await refreshStorageInfo();
+      toast.success("Backup created");
     } catch (error) {
-      setStorageError(error instanceof Error ? error.message : "Backup failed");
+      const message = error instanceof Error ? error.message : "Backup failed";
+      setStorageError(message);
+      toast.error(message);
     } finally {
       setStorageBusy(false);
     }
@@ -321,8 +351,11 @@ export function AppShell(props: AppShellProps) {
       setLastBackup(backup);
       await refreshStorageInfo();
       await refreshDashboard();
+      toast.success("Backup restored");
     } catch (error) {
-      setStorageError(error instanceof Error ? error.message : "Restore failed");
+      const message = error instanceof Error ? error.message : "Restore failed";
+      setStorageError(message);
+      toast.error(message);
     } finally {
       setStorageBusy(false);
     }
@@ -336,8 +369,11 @@ export function AppShell(props: AppShellProps) {
       setLastBackup(null);
       await refreshStorageInfo();
       await refreshDashboard();
+      toast.success(input.mode === "demo" ? "Demo data reset" : "All local data reset");
     } catch (error) {
-      setStorageError(error instanceof Error ? error.message : "Reset failed");
+      const message = error instanceof Error ? error.message : "Reset failed";
+      setStorageError(message);
+      toast.error(message);
     } finally {
       setStorageBusy(false);
     }
@@ -374,7 +410,8 @@ export function AppShell(props: AppShellProps) {
   }
 
   return (
-    <Shell
+    <TooltipProvider delayDuration={200}>
+      <Shell
       screen={screen}
       onNavigate={setScreen}
       locale={props.locale}
@@ -481,7 +518,13 @@ export function AppShell(props: AppShellProps) {
           onResetStorage={resetStorage}
         />
       )}
-    </Shell>
+      </Shell>
+      <Toaster
+        theme={props.resolvedMode === "night" ? "dark" : "light"}
+        position="bottom-right"
+        closeButton
+      />
+    </TooltipProvider>
   );
 }
 
