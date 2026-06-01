@@ -96,7 +96,7 @@ test("local API backed review records response, feedback, memory outcome, and in
   await expect(page.getByText(/Grounded tutor/)).toBeVisible();
 
   await page.getByRole("button", { name: "Insights" }).click();
-  await expect(page.getByRole("heading", { name: "Insights" })).toBeVisible();
+  await expect(page.getByLabel("Deck Insights")).toBeVisible();
   await expect(page.getByLabel("Deck Insights")).toContainText("Reviews");
   await page.getByText("Developer Diagnostics").click();
   await expect(page.getByText("Semantic Memory Index")).toBeVisible();

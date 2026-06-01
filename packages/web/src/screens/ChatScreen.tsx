@@ -3,6 +3,8 @@ import type { ChatTurnEvent, LocalModelHealthStatus, LocalModelRuntimeStatus, Mo
 import { ChatMarkdown } from "../components/ChatMarkdown";
 import { Icon } from "../components/Icon";
 import { RecoveryNotice } from "../components/UxState";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { toLearnerFacingText } from "../components/InlineMessageText";
 import { dataClient } from "../data/client";
 import { classifyRecovery, errorMessage, type RecoveryKind } from "../data/recovery";
@@ -187,11 +189,11 @@ export function ChatScreen({
           <h2 className="t-headline">Study chat</h2>
         </div>
         <div className="chat-header-status">
-          <span className="chip"><Icon name="chat" size={14} /> Source-grounded</span>
-          <span className={`chip model-chip ${modelStatus.ready ? "chip--accent" : ""}`} aria-label="Chat model status">
+          <Badge variant="outline" className="gap-1.5"><Icon name="chat" size={13} /> Source-grounded</Badge>
+          <Badge variant={modelStatus.ready ? "secondary" : "outline"} className="gap-1.5" aria-label="Chat model status">
             <span className={`model-dot model-dot--${modelStatus.tone}`} aria-hidden="true" />
             {modelStatus.label}
-          </span>
+          </Badge>
         </div>
       </header>
 
@@ -227,9 +229,9 @@ export function ChatScreen({
         {!modelStatus.ready && (
           <div className={`chat-model-alert chat-model-alert--${modelStatus.tone}`} role="status">
             <span>{modelStatus.detail}</span>
-            <button type="button" className="btn btn--sm" onClick={() => void onCheckModel()} disabled={localModelChecking}>
+            <Button type="button" size="sm" variant="outline" onClick={() => void onCheckModel()} disabled={localModelChecking}>
               {localModelChecking ? "Checking" : "Check model"}
-            </button>
+            </Button>
           </div>
         )}
         <form className="chat-tab-composer" onSubmit={submit}>
@@ -250,17 +252,17 @@ export function ChatScreen({
             }}
           />
           <div className="chat-composer-actions">
-            <button type="button" className="icon-button" onClick={() => void routeVoice()} aria-label="Route voice transcript" disabled={sending}>
+            <Button type="button" variant="ghost" size="icon" onClick={() => void routeVoice()} aria-label="Route voice transcript" disabled={sending}>
               <Icon name="mic" size={16} />
-            </button>
-            <button type="submit" className="chat-send-button" aria-label="Send" disabled={!draft.trim() || sending}>
+            </Button>
+            <Button type="submit" size="icon" aria-label="Send" disabled={!draft.trim() || sending}>
               <Icon name="arrow-right" size={17} />
-            </button>
+            </Button>
           </div>
         </form>
         <div className="chat-composer-meta">
           <span>{modelStatus.meta}</span>
-          {voiceResult && <span className="chip chip--accent">Voice {voiceResult.status} to {voiceResult.target}</span>}
+          {voiceResult && <Badge variant="secondary">Voice {voiceResult.status} to {voiceResult.target}</Badge>}
         </div>
       </footer>
     </div>
@@ -330,12 +332,12 @@ function ChatMessage({
         <ChatMarkdown text={turn.text} />
         {turn.events && <ChatEventCards events={turn.events} />}
         <div className="chat-message-actions" aria-label="Assistant message actions">
-          <button type="button" className="btn btn--sm btn--ghost" onClick={onCopy} aria-label="Copy response">
+          <Button type="button" variant="ghost" size="sm" className="gap-1.5 text-muted-foreground" onClick={onCopy} aria-label="Copy response">
             <Icon name={copied ? "check" : "copy"} size={14} /> {copied ? "Copied" : "Copy"}
-          </button>
-          <button type="button" className="btn btn--sm btn--ghost" onClick={onRegenerate} disabled={sending} aria-label="Regenerate response">
+          </Button>
+          <Button type="button" variant="ghost" size="sm" className="gap-1.5 text-muted-foreground" onClick={onRegenerate} disabled={sending} aria-label="Regenerate response">
             <Icon name="refresh" size={14} /> Regenerate
-          </button>
+          </Button>
         </div>
       </div>
     </article>
@@ -386,7 +388,7 @@ function ChatEventCard({ event }: { readonly event: ChatTurnEvent }) {
           {view.meta && <span>{view.meta}</span>}
         </div>
       </div>
-      {view.notice && <span className="chip">{view.notice}</span>}
+      {view.notice && <Badge variant="secondary">{view.notice}</Badge>}
       {view.body && <p className="muted">{toLearnerFacingText(view.body)}</p>}
       {view.details && (
         <details className="developer-diagnostics developer-diagnostics--inline">

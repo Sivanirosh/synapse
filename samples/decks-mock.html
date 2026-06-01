@@ -1,0 +1,1291 @@
+<!--
+  Synapse Decks mock — balanced CRM + subtle geometry
+  Version: 0.4.1-pattern-accents
+  Date: 2026-06-01
+
+  Layout: v0.4 balanced three-column surface.
+  Pattern accents (screenshot placements only) —
+    · geo tick — header wayfinding
+    · pixel strip — retention in header meta
+    · geo corner — active deck + inspector title
+    · due-pressure strip — active deck only (5 cells)
+    · due-mark — due rows + scheduler (unchanged)
+-->
+<!DOCTYPE html>
+<html lang="en" data-appearance-mode="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Decks — Histoire suisse · Synapse mock</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@420;500;560;650;680;700;720;760&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 32px;
+
+      --syn-canvas: oklch(0.972 0.0025 264);
+      --syn-panel: oklch(0.995 0.0012 264);
+      --syn-sunken: oklch(0.955 0.0035 264);
+
+      --syn-ink: oklch(0.215 0.012 264);
+      --syn-muted: oklch(0.505 0.012 264);
+      --syn-faint: oklch(0.635 0.010 264);
+
+      --syn-border: oklch(0.916 0.004 264);
+      --syn-hairline: color-mix(in oklab, var(--syn-border) 70%, transparent);
+
+      --syn-primary: oklch(0.235 0.013 264);
+      --syn-primary-press: oklch(0.165 0.011 264);
+      --syn-on-primary: oklch(0.985 0.0015 264);
+      --syn-focus: oklch(0.55 0.165 264);
+
+      --syn-font: Inter, system-ui, sans-serif;
+      --syn-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+      --syn-r-panel: 14px;
+      --syn-r-control: 8px;
+
+      --pixel-empty: oklch(0.93 0.004 264);
+      --pixel-empty-border: oklch(0.885 0.006 264);
+      --pixel-filled: var(--syn-ink);
+      --pixel-hatch-line: oklch(1 0 0 / 0.38);
+      --pixel-hatch: repeating-linear-gradient(
+        -45deg, transparent 0, transparent 2px,
+        var(--pixel-hatch-line) 2px, var(--pixel-hatch-line) 3px
+      );
+
+      --syn-shadow:
+        0 1px 1px oklch(0.2 0.02 264 / 0.04),
+        0 8px 24px oklch(0.2 0.02 264 / 0.06);
+
+      --pad: var(--s4);
+      --rail-w: 240px;
+      --peek-w: 300px;
+      --row-h: 44px;
+
+      /* Card table columns — shared by head + rows */
+      --cols: 40px minmax(140px, 1.15fr) minmax(120px, 1fr) 72px 76px 88px 72px;
+    }
+
+    [data-appearance-mode="night"] {
+      --syn-canvas: oklch(0.155 0.008 264);
+      --syn-panel: oklch(0.205 0.009 264);
+      --syn-sunken: oklch(0.165 0.008 264);
+      --syn-ink: oklch(0.955 0.004 264);
+      --syn-muted: oklch(0.715 0.012 264);
+      --syn-faint: oklch(0.565 0.012 264);
+      --syn-border: oklch(0.305 0.010 264);
+      --syn-hairline: color-mix(in oklab, var(--syn-border) 55%, transparent);
+      --syn-primary: oklch(0.965 0.003 264);
+      --syn-primary-press: oklch(0.88 0.005 264);
+      --syn-on-primary: oklch(0.185 0.009 264);
+      --pixel-empty: oklch(0.225 0.008 264);
+      --pixel-empty-border: oklch(0.305 0.010 264);
+      --pixel-filled: oklch(0.92 0.004 264);
+      --pixel-hatch-line: oklch(0.155 0.008 264 / 0.4);
+      --syn-shadow:
+        0 1px 1px oklch(0 0 0 / 0.28),
+        0 12px 36px oklch(0 0 0 / 0.34);
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+
+    html {
+      color-scheme: light;
+      font-family: var(--syn-font);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    [data-appearance-mode="night"] { color-scheme: dark; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: var(--syn-canvas);
+      color: var(--syn-ink);
+      font-size: 14px;
+      line-height: 1.45;
+    }
+
+    .num { font-variant-numeric: tabular-nums lining-nums; }
+
+    .decks-app {
+      min-height: 100vh;
+      max-height: 100vh;
+      padding: var(--s4);
+      overflow: hidden;
+    }
+
+    .decks-surface {
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      background: var(--syn-panel);
+      border-radius: var(--syn-r-panel);
+      box-shadow: var(--syn-shadow);
+      overflow: hidden;
+    }
+
+    /* —— Header (full width) —— */
+    .decks-header {
+      flex: none;
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: var(--s4);
+      padding: var(--s5) var(--pad) var(--s4);
+      border-bottom: 1px solid var(--syn-hairline);
+    }
+
+    .decks-header__copy {
+      position: relative;
+      min-width: 0;
+      display: grid;
+      gap: var(--s2);
+      padding-left: calc(var(--s5) + 4px);
+    }
+
+    /* Geo marks — zone anchors (insights language) */
+    .geo-mark {
+      position: absolute;
+      left: 0;
+      display: grid;
+      gap: 2px;
+      pointer-events: none;
+    }
+
+    .geo-mark--tick {
+      top: 0.12em;
+      grid-template-columns: repeat(2, 6px);
+      grid-template-rows: repeat(3, 6px);
+    }
+
+    .geo-mark--corner {
+      top: 0.35em;
+      grid-template-columns: repeat(2, 7px);
+      grid-template-rows: repeat(2, 7px);
+    }
+
+    .geo-mark__cell {
+      border-radius: 1px;
+      background: transparent;
+    }
+
+    .geo-mark__cell.is-arm {
+      background: color-mix(in oklab, var(--syn-ink) 14%, transparent);
+    }
+
+    .geo-mark__cell.is-on {
+      background: var(--pixel-hatch), var(--pixel-filled);
+    }
+
+    /* Pixel strips — compact progress readouts */
+    .pixel-strip {
+      display: inline-grid;
+      vertical-align: middle;
+      gap: 2px;
+      flex: none;
+    }
+
+    .pixel-strip--meta {
+      grid-template-columns: repeat(5, 5px);
+      height: 8px;
+      margin-left: 8px;
+    }
+
+    .pixel-strip__cell {
+      border-radius: 1px;
+      background: var(--pixel-empty);
+      box-shadow: inset 0 0 0 1px var(--pixel-empty-border);
+    }
+
+    .pixel-strip__cell.is-filled {
+      background: var(--pixel-hatch), var(--pixel-filled);
+      box-shadow: none;
+    }
+
+    .decks-header__meta {
+      margin: 0;
+      font-size: 0.8rem;
+      color: var(--syn-muted);
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: var(--s1);
+    }
+
+    .decks-header__eyebrow {
+      margin: 0;
+      font-size: 0.68rem;
+      font-weight: 650;
+      letter-spacing: 0.07em;
+      text-transform: uppercase;
+      color: var(--syn-faint);
+    }
+
+    .decks-header__title {
+      margin: 0;
+      font-size: 1.5rem;
+      font-weight: 720;
+      letter-spacing: -0.03em;
+      line-height: 1.1;
+    }
+
+
+    .decks-header__actions {
+      display: flex;
+      gap: var(--s2);
+      flex: none;
+      padding-top: var(--s1);
+    }
+
+    .btn {
+      font: inherit;
+      font-size: 0.82rem;
+      font-weight: 560;
+      line-height: 1;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      border: none;
+      background: var(--syn-sunken);
+      color: var(--syn-ink);
+      border-radius: var(--syn-r-control);
+      padding: 9px 15px;
+      cursor: pointer;
+      transition: background 120ms ease;
+    }
+
+    .btn:hover { background: color-mix(in oklab, var(--syn-sunken) 60%, var(--syn-ink) 6%); }
+
+    .btn--primary {
+      background: var(--syn-primary);
+      color: var(--syn-on-primary);
+      font-weight: 650;
+    }
+
+    .btn--primary:hover { background: var(--syn-primary-press); }
+
+    .btn--ghost {
+      background: transparent;
+      color: var(--syn-muted);
+    }
+
+    .btn--ghost:hover { background: var(--syn-sunken); color: var(--syn-ink); }
+
+    /* —— Body: three equal-height columns —— */
+    .decks-body {
+      flex: 1;
+      min-height: 0;
+      display: grid;
+      grid-template-columns: var(--rail-w) minmax(0, 1fr) var(--peek-w);
+    }
+
+    .decks-col {
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .decks-col + .decks-col {
+      border-left: 1px solid var(--syn-hairline);
+    }
+
+    .col-label {
+      flex: none;
+      margin: 0;
+      padding: var(--s3) var(--pad) var(--s2);
+      font-size: 0.62rem;
+      font-weight: 680;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--syn-faint);
+    }
+
+    .col-body {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    /* Hatch dot — semantic marker for "due" only */
+    .due-mark {
+      display: inline-block;
+      width: 6px;
+      height: 6px;
+      border-radius: 1px;
+      background: var(--pixel-hatch), var(--pixel-filled);
+      vertical-align: 1px;
+      margin-right: 6px;
+      flex: none;
+    }
+
+    /* Due pressure strip — active deck with due cards only (5 cells per screenshot) */
+    .due-pressure {
+      display: grid;
+      grid-template-columns: repeat(5, 5px);
+      gap: 2px;
+      height: 6px;
+      flex: none;
+    }
+
+    .due-pressure__cell {
+      border-radius: 1px;
+      background: var(--pixel-empty);
+      box-shadow: inset 0 0 0 1px var(--pixel-empty-border);
+    }
+
+    .due-pressure__cell.is-filled {
+      background: var(--pixel-hatch), var(--pixel-filled);
+      box-shadow: none;
+    }
+
+    /* Active deck corner glyph — 2×2 diagonal emphasis */
+    .deck-item__head {
+      display: flex;
+      align-items: center;
+      gap: var(--s2);
+      min-width: 0;
+    }
+
+    .deck-glyph {
+      flex: none;
+      display: grid;
+      gap: 2px;
+    }
+
+    .deck-glyph--corner {
+      grid-template-columns: repeat(2, 7px);
+      grid-template-rows: repeat(2, 7px);
+    }
+
+    .deck-glyph__cell {
+      border-radius: 1px;
+      background: var(--pixel-empty);
+      box-shadow: inset 0 0 0 1px var(--pixel-empty-border);
+    }
+
+    .deck-glyph__cell.is-on {
+      background: var(--pixel-hatch), var(--pixel-filled);
+      box-shadow: none;
+    }
+
+    /* —— Rail —— */
+    .rail-search {
+      flex: none;
+      margin: 0 var(--pad) var(--s3);
+      position: relative;
+    }
+
+    .rail-search input {
+      width: 100%;
+      font: inherit;
+      font-size: 0.84rem;
+      padding: 9px 10px 9px 30px;
+      border: none;
+      border-radius: var(--syn-r-control);
+      background: var(--syn-sunken);
+      color: var(--syn-ink);
+    }
+
+    .rail-search input::placeholder { color: var(--syn-faint); }
+
+    .rail-search svg {
+      position: absolute;
+      left: 10px;
+      top: 50%;
+      transform: translateY(-50%);
+      width: 14px;
+      height: 14px;
+      color: var(--syn-faint);
+    }
+
+    .deck-list {
+      flex: 1;
+      margin: 0;
+      padding: 0 var(--s2) var(--pad);
+      list-style: none;
+      overflow-y: auto;
+    }
+
+    .deck-item {
+      display: block;
+      width: 100%;
+      padding: var(--s3) var(--s3) var(--s3) var(--pad);
+      border: none;
+      background: transparent;
+      font: inherit;
+      text-align: left;
+      color: var(--syn-ink);
+      cursor: pointer;
+      border-radius: var(--syn-r-control);
+      position: relative;
+      transition: background 120ms ease;
+    }
+
+    .deck-item:hover { background: var(--syn-sunken); }
+
+    .deck-item.is-active {
+      background: var(--syn-sunken);
+    }
+
+    .deck-item.is-active::before {
+      content: "";
+      position: absolute;
+      left: 0;
+      top: var(--s3);
+      bottom: var(--s3);
+      width: 2px;
+      border-radius: 1px;
+      background: var(--syn-ink);
+    }
+
+    .deck-item__name {
+      margin: 0;
+      flex: 1;
+      min-width: 0;
+      font-size: 0.88rem;
+      font-weight: 560;
+      letter-spacing: -0.01em;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .deck-item.is-active .deck-item__name { font-weight: 680; }
+
+    .deck-item__meta {
+      margin: var(--s1) 0 0;
+      font-size: 0.72rem;
+      color: var(--syn-muted);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--s2);
+    }
+
+    .deck-item__due-count {
+      font-weight: 650;
+      color: var(--syn-ink);
+    }
+
+    .deck-item:not(.has-due) .deck-item__due-count {
+      font-weight: 420;
+      color: var(--syn-faint);
+    }
+
+    /* —— Main column —— */
+    .main-toolbar {
+      flex: none;
+      padding: 0 var(--pad);
+      border-bottom: 1px solid var(--syn-hairline);
+    }
+
+    .view-tabs {
+      display: flex;
+      margin: 0;
+      padding: 0;
+      list-style: none;
+    }
+
+    .view-tab {
+      position: relative;
+      font: inherit;
+      font-size: 0.8rem;
+      font-weight: 560;
+      color: var(--syn-muted);
+      background: transparent;
+      border: none;
+      padding: 11px 14px;
+      cursor: pointer;
+    }
+
+    .view-tab:hover { color: var(--syn-ink); }
+
+    .view-tab.is-active {
+      color: var(--syn-ink);
+      font-weight: 680;
+    }
+
+    .view-tab.is-active::after {
+      content: "";
+      position: absolute;
+      left: 12px;
+      right: 12px;
+      bottom: 0;
+      height: 2px;
+      background: var(--syn-ink);
+    }
+
+    .view-tab .num {
+      margin-left: 4px;
+      font-size: 0.72rem;
+      color: var(--syn-faint);
+    }
+
+    .main-filters {
+      flex: none;
+      display: flex;
+      align-items: center;
+      gap: var(--s3);
+      padding: var(--s3) var(--pad);
+      flex-wrap: wrap;
+      border-bottom: 1px solid var(--syn-hairline);
+    }
+
+    .command-input {
+      flex: 1;
+      min-width: 160px;
+      display: flex;
+      align-items: center;
+      gap: var(--s2);
+      min-height: 36px;
+      padding: 0 var(--s3);
+      border-radius: var(--syn-r-control);
+      background: var(--syn-sunken);
+    }
+
+    .command-input kbd {
+      font: 0.66rem/1 var(--syn-mono);
+      color: var(--syn-faint);
+      flex: none;
+    }
+
+    .command-input input {
+      flex: 1;
+      border: 0;
+      background: transparent;
+      font: inherit;
+      font-size: 0.86rem;
+      color: var(--syn-ink);
+      min-width: 0;
+      padding: 8px 0;
+    }
+
+    .command-input input::placeholder { color: var(--syn-faint); }
+
+    .filter-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+
+    .filter-chip {
+      font: inherit;
+      font-size: 0.72rem;
+      font-weight: 560;
+      border: none;
+      border-radius: 999px;
+      padding: 6px 12px;
+      background: transparent;
+      color: var(--syn-muted);
+      cursor: pointer;
+    }
+
+    .filter-chip:hover { background: var(--syn-sunken); color: var(--syn-ink); }
+
+    .filter-chip.is-on {
+      background: var(--syn-sunken);
+      color: var(--syn-ink);
+      font-weight: 650;
+    }
+
+    /* Due filter when active — single hatch dot prefix */
+    .filter-chip.is-on[data-filter="due"]::before {
+      content: "";
+      display: inline-block;
+      width: 5px;
+      height: 5px;
+      border-radius: 1px;
+      margin-right: 6px;
+      vertical-align: 1px;
+      background: var(--pixel-hatch), var(--pixel-filled);
+    }
+
+    .card-table {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .card-table__head,
+    .card-row {
+      display: grid;
+      grid-template-columns: var(--cols);
+      gap: var(--s3);
+      align-items: center;
+      padding-left: var(--pad);
+      padding-right: var(--pad);
+    }
+
+    .card-table__head {
+      flex: none;
+      padding-top: var(--s2);
+      padding-bottom: var(--s2);
+      font-size: 0.62rem;
+      font-weight: 680;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--syn-faint);
+      border-bottom: 1px solid var(--syn-hairline);
+    }
+
+    .card-table__scroll {
+      flex: 1;
+      overflow-y: auto;
+      min-height: 0;
+    }
+
+    .card-list {
+      margin: 0;
+      padding: 0;
+      list-style: none;
+    }
+
+    .card-row {
+      width: 100%;
+      min-height: var(--row-h);
+      border: none;
+      background: transparent;
+      font: inherit;
+      text-align: left;
+      color: var(--syn-ink);
+      cursor: pointer;
+      position: relative;
+      transition: background 100ms ease;
+    }
+
+    .card-row::after {
+      content: "";
+      position: absolute;
+      left: var(--pad);
+      right: var(--pad);
+      bottom: 0;
+      height: 1px;
+      background: var(--syn-hairline);
+    }
+
+    .card-list li:last-child .card-row::after { display: none; }
+
+    .card-row:hover { background: color-mix(in oklab, var(--syn-sunken) 55%, transparent); }
+
+    .card-row.is-selected {
+      background: var(--syn-sunken);
+    }
+
+    .card-row.is-selected::before {
+      content: "";
+      position: absolute;
+      left: 0;
+      top: 6px;
+      bottom: 6px;
+      width: 2px;
+      background: var(--syn-ink);
+      border-radius: 0 1px 1px 0;
+    }
+
+    .card-row input[type="checkbox"] {
+      width: 15px;
+      height: 15px;
+      accent-color: var(--syn-ink);
+      justify-self: start;
+    }
+
+    .cell-concept {
+      font-weight: 560;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .card-row.is-selected .cell-concept { font-weight: 680; }
+
+    .cell-answer {
+      color: var(--syn-muted);
+      font-size: 0.8rem;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .cell-format {
+      font: 0.7rem/1 var(--syn-mono);
+      color: var(--syn-faint);
+      text-transform: uppercase;
+    }
+
+    .cell-state { font-size: 0.78rem; color: var(--syn-muted); }
+
+    .cell-due {
+      font-size: 0.78rem;
+      font-weight: 560;
+      color: var(--syn-muted);
+      display: flex;
+      align-items: center;
+    }
+
+    .cell-due.is-due {
+      color: var(--syn-ink);
+      font-weight: 650;
+    }
+
+    .row-actions {
+      display: flex;
+      justify-content: flex-end;
+      opacity: 0;
+      transition: opacity 100ms ease;
+    }
+
+    .card-row:hover .row-actions,
+    .card-row.is-selected .row-actions { opacity: 1; }
+
+    .row-action {
+      font: inherit;
+      font-size: 0.72rem;
+      font-weight: 560;
+      border: none;
+      background: var(--syn-primary);
+      color: var(--syn-on-primary);
+      border-radius: 6px;
+      padding: 5px 10px;
+      cursor: pointer;
+    }
+
+    .card-table__foot {
+      flex: none;
+      display: flex;
+      justify-content: space-between;
+      padding: var(--s3) var(--pad);
+      font-size: 0.72rem;
+      color: var(--syn-faint);
+      border-top: 1px solid var(--syn-hairline);
+    }
+
+    /* —— Peek —— */
+    .peek-content {
+      flex: 1;
+      overflow-y: auto;
+      padding: 0 var(--pad) var(--pad);
+    }
+
+    .peek-title-block {
+      position: relative;
+      padding: var(--s3) 0 var(--s4);
+      padding-left: calc(var(--s5) + 2px);
+      border-bottom: 1px solid var(--syn-hairline);
+    }
+
+    .peek-title-block .geo-mark--corner {
+      top: 0.5em;
+    }
+
+    .peek-kicker {
+      margin: 0;
+      font-size: 0.62rem;
+      font-weight: 680;
+      letter-spacing: 0.07em;
+      text-transform: uppercase;
+      color: var(--syn-faint);
+    }
+
+    .peek-title {
+      margin: var(--s2) 0 0;
+      font-size: 1rem;
+      font-weight: 720;
+      letter-spacing: -0.02em;
+      line-height: 1.3;
+    }
+
+    .peek-actions {
+      display: flex;
+      gap: var(--s2);
+      margin-top: var(--s3);
+    }
+
+    .peek-section {
+      padding: var(--s4) 0;
+      border-bottom: 1px solid var(--syn-hairline);
+    }
+
+    .peek-section:last-child { border-bottom: 0; }
+
+    .peek-section h3 {
+      margin: 0 0 var(--s2);
+      font-size: 0.62rem;
+      font-weight: 680;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--syn-faint);
+    }
+
+    .peek-section p {
+      margin: 0;
+      font-size: 0.84rem;
+      line-height: 1.5;
+    }
+
+    .peek-facts {
+      margin: 0;
+      padding: var(--s4) 0;
+      display: grid;
+      gap: var(--s3);
+      border-bottom: 1px solid var(--syn-hairline);
+    }
+
+    .peek-facts div {
+      display: grid;
+      grid-template-columns: 84px 1fr;
+      gap: var(--s2);
+      font-size: 0.82rem;
+    }
+
+    .peek-facts dt {
+      margin: 0;
+      font-size: 0.66rem;
+      font-weight: 650;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--syn-faint);
+    }
+
+    .peek-facts dd { margin: 0; font-weight: 560; }
+
+    .peek-facts dd.is-due-today {
+      display: flex;
+      align-items: center;
+    }
+
+    .anchor-list { display: flex; flex-wrap: wrap; gap: 6px; }
+
+    .anchor-chip {
+      font: 0.68rem/1 var(--syn-mono);
+      padding: 4px 8px;
+      border-radius: 6px;
+      background: var(--syn-sunken);
+      color: var(--syn-muted);
+    }
+
+    .mock-footnote {
+      position: fixed;
+      bottom: var(--s3);
+      left: 50%;
+      transform: translateX(-50%);
+      display: flex;
+      align-items: center;
+      gap: var(--s3);
+      padding: 6px 14px;
+      background: var(--syn-panel);
+      border-radius: 999px;
+      font-size: 0.7rem;
+      color: var(--syn-faint);
+      box-shadow: var(--syn-shadow);
+      z-index: 10;
+    }
+
+    .seg {
+      display: inline-flex;
+      background: var(--syn-sunken);
+      border-radius: 999px;
+      padding: 2px;
+    }
+
+    .seg button {
+      font: inherit;
+      font-size: 0.68rem;
+      border: 0;
+      background: transparent;
+      color: var(--syn-muted);
+      padding: 3px 9px;
+      border-radius: 999px;
+      cursor: pointer;
+    }
+
+    .seg button[aria-pressed="true"] {
+      background: var(--syn-primary);
+      color: var(--syn-on-primary);
+    }
+
+    :where(button, input):focus-visible {
+      outline: 2px solid var(--syn-focus);
+      outline-offset: 2px;
+    }
+
+    @media (max-width: 1024px) {
+      .decks-body { grid-template-columns: var(--rail-w) minmax(0, 1fr); }
+      .col-peek {
+        position: fixed;
+        right: var(--s4);
+        top: var(--s4);
+        bottom: var(--s4);
+        width: min(calc(100% - 32px), var(--peek-w));
+        z-index: 20;
+        background: var(--syn-panel);
+        border-radius: var(--syn-r-panel);
+        box-shadow: var(--syn-shadow);
+        border: 1px solid var(--syn-hairline);
+      }
+      .col-peek + .decks-col { border-left: 0; }
+    }
+
+    @media (max-width: 720px) {
+      .decks-body { grid-template-columns: 1fr; }
+      .col-rail {
+        max-height: 160px;
+        border-bottom: 1px solid var(--syn-hairline);
+      }
+      .col-rail + .decks-col { border-left: 0; }
+      .deck-list { display: flex; overflow-x: auto; gap: var(--s2); }
+      .deck-item { min-width: 200px; flex: none; }
+      :root { --cols: 36px minmax(0, 1fr) 72px 72px; }
+      .card-table__head span:nth-child(n+3):nth-child(-n+4),
+      .card-row > :nth-child(n+3):nth-child(-n+4) { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="decks-app">
+    <div class="decks-surface">
+      <header class="decks-header">
+        <div class="decks-header__copy">
+          <div class="geo-mark geo-mark--tick" aria-hidden="true">
+            <span class="geo-mark__cell is-on"></span>
+            <span class="geo-mark__cell is-arm"></span>
+            <span class="geo-mark__cell is-arm"></span>
+            <span class="geo-mark__cell"></span>
+            <span class="geo-mark__cell"></span>
+            <span class="geo-mark__cell is-arm"></span>
+          </div>
+          <p class="decks-header__eyebrow">Decks · Library</p>
+          <h1 class="decks-header__title">Histoire suisse</h1>
+          <p class="decks-header__meta num">
+            <span>19 cards · <strong>3 due</strong> · 87% retention</span>
+            <span class="pixel-strip pixel-strip--meta" data-pct="87" aria-hidden="true" title="87% retention"></span>
+          </p>
+        </div>
+        <div class="decks-header__actions">
+          <button type="button" class="btn btn--ghost">Add material</button>
+          <button type="button" class="btn btn--primary">Study now <span class="num">3</span></button>
+        </div>
+      </header>
+
+      <div class="decks-body">
+        <!-- Rail -->
+        <aside class="decks-col col-rail" aria-label="All Decks">
+          <p class="col-label">All Decks</p>
+          <div class="col-body">
+            <div class="rail-search">
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="6.5" cy="6.5" r="4"/><path d="M10 10l4 4"/></svg>
+              <input type="search" placeholder="Find deck…" aria-label="Search decks">
+            </div>
+            <ol class="deck-list">
+              <li>
+                <button type="button" class="deck-item is-active has-due" aria-pressed="true" data-due-pct="16">
+                  <div class="deck-item__head">
+                    <span class="deck-glyph deck-glyph--corner" data-pattern="corner-diag" aria-hidden="true"></span>
+                    <p class="deck-item__name">Histoire suisse</p>
+                  </div>
+                  <p class="deck-item__meta num">
+                    <span>19 cards · <span class="deck-item__due-count">3 due</span></span>
+                    <span class="due-pressure" data-pct="16" aria-label="16% of cards due"></span>
+                  </p>
+                </button>
+              </li>
+              <li>
+                <button type="button" class="deck-item has-due" aria-pressed="false" data-due-pct="10">
+                  <p class="deck-item__name">Bayes revision</p>
+                  <p class="deck-item__meta num">
+                    <span>48 cards · <span class="deck-item__due-count">5 due</span></span>
+                  </p>
+                </button>
+              </li>
+              <li>
+                <button type="button" class="deck-item" aria-pressed="false">
+                  <p class="deck-item__name">German A2</p>
+                  <p class="deck-item__meta num">
+                    <span>30 cards · <span class="deck-item__due-count">0 due</span></span>
+                  </p>
+                </button>
+              </li>
+            </ol>
+          </div>
+        </aside>
+
+        <!-- Main -->
+        <main class="decks-col col-main" aria-label="Review Cards">
+          <p class="col-label">Review Cards</p>
+          <div class="col-body">
+            <div class="main-toolbar">
+              <ul class="view-tabs" role="tablist">
+                <li role="presentation"><button type="button" class="view-tab" role="tab" aria-selected="false">All <span class="num">19</span></button></li>
+                <li role="presentation"><button type="button" class="view-tab is-active" role="tab" aria-selected="true">Due now <span class="num">3</span></button></li>
+                <li role="presentation"><button type="button" class="view-tab" role="tab" aria-selected="false">Not due <span class="num">16</span></button></li>
+              </ul>
+            </div>
+            <div class="main-filters">
+              <label class="command-input" aria-label="Search cards">
+                <kbd>⌘K</kbd>
+                <input type="search" placeholder="Search cards…" id="command-search">
+              </label>
+              <div class="filter-chips" role="group" aria-label="Filters">
+                <button type="button" class="filter-chip is-on" data-filter="due">Due</button>
+                <button type="button" class="filter-chip" data-filter="format">Recall</button>
+                <button type="button" class="filter-chip" data-filter="format">Cloze</button>
+                <button type="button" class="filter-chip" data-filter="state">Review</button>
+                <button type="button" class="filter-chip" data-filter="clear">Clear</button>
+              </div>
+            </div>
+            <div class="card-table">
+              <div class="card-table__head" aria-hidden="true">
+                <span></span>
+                <span>Concept</span>
+                <span>Answer</span>
+                <span>Format</span>
+                <span>State</span>
+                <span>Due</span>
+                <span></span>
+              </div>
+              <div class="card-table__scroll">
+                <ol class="card-list">
+                  <li>
+                    <button type="button" class="card-row is-selected is-due">
+                      <input type="checkbox" aria-label="Select" onclick="event.stopPropagation()">
+                      <span class="cell-concept">Réforme de Zwingli à Zurich</span>
+                      <span class="cell-answer">Zwingli leads Protestant reform in Zurich</span>
+                      <span class="cell-format">Recall</span>
+                      <span class="cell-state">Review</span>
+                      <span class="cell-due is-due"><span class="due-mark" aria-hidden="true"></span>Today</span>
+                      <span class="row-actions"><span class="row-action">Study</span></span>
+                    </button>
+                  </li>
+                  <li>
+                    <button type="button" class="card-row is-due">
+                      <input type="checkbox" onclick="event.stopPropagation()">
+                      <span class="cell-concept">Pacte fédéral de 1291</span>
+                      <span class="cell-answer">Three forest cantons renew federal pact</span>
+                      <span class="cell-format">Recall</span>
+                      <span class="cell-state">Learning</span>
+                      <span class="cell-due is-due"><span class="due-mark" aria-hidden="true"></span>Today</span>
+                      <span class="row-actions"><span class="row-action">Study</span></span>
+                    </button>
+                  </li>
+                  <li>
+                    <button type="button" class="card-row is-due">
+                      <input type="checkbox" onclick="event.stopPropagation()">
+                      <span class="cell-concept">Neutralité reconnue à Westphalie</span>
+                      <span class="cell-answer">1648 — Swiss neutrality in treaties</span>
+                      <span class="cell-format">Cloze</span>
+                      <span class="cell-state">Review</span>
+                      <span class="cell-due is-due"><span class="due-mark" aria-hidden="true"></span>Today</span>
+                      <span class="row-actions"><span class="row-action">Study</span></span>
+                    </button>
+                  </li>
+                </ol>
+              </div>
+              <div class="card-table__foot">
+                <span class="num">3 of 19 cards</span>
+                <span>↑↓ navigate · Enter open</span>
+              </div>
+            </div>
+          </div>
+        </main>
+
+        <!-- Peek -->
+        <aside class="decks-col col-peek" aria-label="Card detail">
+          <p class="col-label">Inspector</p>
+          <div class="col-body peek-content">
+            <div class="peek-title-block">
+              <div class="geo-mark geo-mark--corner" aria-hidden="true">
+                <span class="geo-mark__cell is-on"></span>
+                <span class="geo-mark__cell is-arm"></span>
+                <span class="geo-mark__cell"></span>
+                <span class="geo-mark__cell is-arm"></span>
+              </div>
+              <p class="peek-kicker">Review Card</p>
+              <h2 class="peek-title" id="peek-title">Réforme de Zwingli à Zurich</h2>
+              <div class="peek-actions">
+                <button type="button" class="btn btn--primary" style="padding:8px 14px;font-size:0.8rem">Study</button>
+                <button type="button" class="btn btn--ghost" style="padding:8px 10px" aria-label="Close">×</button>
+              </div>
+            </div>
+            <section class="peek-section">
+              <h3>Expected recall</h3>
+              <p>Which reform movement and city are linked in the early 16th century?</p>
+            </section>
+            <section class="peek-section">
+              <h3>Answer Key</h3>
+              <p>Zwingli leads Protestant reform in Zurich canton — iconoclasm and state church model.</p>
+            </section>
+            <dl class="peek-facts">
+              <div><dt>Format</dt><dd>Recall</dd></div>
+              <div><dt>Scheduler</dt><dd class="is-due-today num"><span class="due-mark" aria-hidden="true"></span>Review · due today</dd></div>
+              <div><dt>History</dt><dd class="num">6 reps · 1 lapse</dd></div>
+              <div><dt>Last review</dt><dd>May 28, 2026</dd></div>
+            </dl>
+            <section class="peek-section">
+              <h3>Sources</h3>
+              <div class="anchor-list">
+                <span class="anchor-chip">src-histoire-chroniques</span>
+                <span class="anchor-chip">src-histoire-reforme</span>
+              </div>
+            </section>
+          </div>
+        </aside>
+      </div>
+    </div>
+  </div>
+
+  <footer class="mock-footnote">
+    <span><strong>0.4.1-pattern-accents</strong></span>
+    <div class="seg" role="group" aria-label="Appearance">
+      <button type="button" id="mode-light" aria-pressed="true">Light</button>
+      <button type="button" id="mode-night" aria-pressed="false">Night</button>
+    </div>
+  </footer>
+
+  <script>
+    (function () {
+      var root = document.documentElement;
+
+      document.getElementById("mode-light").addEventListener("click", function () {
+        root.dataset.appearanceMode = "light";
+        this.setAttribute("aria-pressed", "true");
+        document.getElementById("mode-night").setAttribute("aria-pressed", "false");
+      });
+      document.getElementById("mode-night").addEventListener("click", function () {
+        root.dataset.appearanceMode = "night";
+        this.setAttribute("aria-pressed", "true");
+        document.getElementById("mode-light").setAttribute("aria-pressed", "false");
+      });
+
+      function fillStrip(container, pct, count, cellClass, filledClass) {
+        if (!container) return;
+        container.innerHTML = "";
+        count = count || 5;
+        filledClass = filledClass || "is-filled";
+        var cellPct = 100 / count;
+        var k = Math.floor(pct / cellPct);
+        var rem = pct - k * cellPct;
+        for (var i = 0; i < count; i++) {
+          var cell = document.createElement("span");
+          cell.className = cellClass;
+          var index = i + 1;
+          if (index <= k) cell.classList.add(filledClass);
+          else if (rem > 0 && index === k + 1) {
+            cell.classList.add(filledClass);
+            cell.style.opacity = String(rem / cellPct);
+          }
+          container.appendChild(cell);
+        }
+      }
+
+      function buildDeckGlyph(glyph) {
+        if (!glyph || glyph.dataset.built) return;
+        var pattern = [1, 0, 0, 1];
+        pattern.forEach(function (on) {
+          var cell = document.createElement("span");
+          cell.className = "deck-glyph__cell" + (on ? " is-on" : "");
+          glyph.appendChild(cell);
+        });
+        glyph.dataset.built = "1";
+      }
+
+      document.querySelectorAll(".pixel-strip[data-pct]").forEach(function (strip) {
+        fillStrip(strip, Number(strip.getAttribute("data-pct")), 5, "pixel-strip__cell", "is-filled");
+      });
+
+      function refreshActiveDeckPatterns() {
+        document.querySelectorAll(".deck-item .deck-glyph").forEach(function (g) {
+          g.remove();
+          delete g.dataset.built;
+        });
+        document.querySelectorAll(".deck-item .due-pressure").forEach(function (s) {
+          s.innerHTML = "";
+        });
+        var active = document.querySelector(".deck-item.is-active");
+        if (!active) return;
+        var head = active.querySelector(".deck-item__head");
+        var nameEl = active.querySelector(".deck-item__name");
+        if (!head && nameEl) {
+          head = document.createElement("div");
+          head.className = "deck-item__head";
+          nameEl.parentNode.insertBefore(head, nameEl);
+          head.appendChild(nameEl);
+        }
+        if (head && !head.querySelector(".deck-glyph")) {
+          var glyph = document.createElement("span");
+          glyph.className = "deck-glyph deck-glyph--corner";
+          glyph.setAttribute("aria-hidden", "true");
+          head.insertBefore(glyph, head.firstChild);
+          buildDeckGlyph(glyph);
+        }
+        if (!active.querySelector(".due-pressure") && active.classList.contains("has-due")) {
+          var meta = active.querySelector(".deck-item__meta");
+          if (meta) {
+            var pressure = document.createElement("span");
+            pressure.className = "due-pressure";
+            pressure.setAttribute("data-pct", active.getAttribute("data-due-pct") || "0");
+            meta.appendChild(pressure);
+          }
+        }
+        var pressure = active.querySelector(".due-pressure");
+        if (pressure && active.classList.contains("has-due")) {
+          fillStrip(pressure, Number(active.getAttribute("data-due-pct")) || 0, 5, "due-pressure__cell", "is-filled");
+        }
+      }
+
+      refreshActiveDeckPatterns();
+
+      document.querySelectorAll(".deck-item").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          document.querySelectorAll(".deck-item").forEach(function (b) {
+            b.classList.remove("is-active");
+            b.setAttribute("aria-pressed", "false");
+          });
+          btn.classList.add("is-active");
+          btn.setAttribute("aria-pressed", "true");
+          refreshActiveDeckPatterns();
+        });
+      });
+
+      document.querySelectorAll(".view-tab").forEach(function (tab) {
+        tab.addEventListener("click", function () {
+          document.querySelectorAll(".view-tab").forEach(function (t) {
+            t.classList.remove("is-active");
+            t.setAttribute("aria-selected", "false");
+          });
+          tab.classList.add("is-active");
+          tab.setAttribute("aria-selected", "true");
+        });
+      });
+
+      document.querySelectorAll(".filter-chip").forEach(function (chip) {
+        chip.addEventListener("click", function () {
+          if (chip.dataset.filter === "clear") {
+            document.querySelectorAll(".filter-chip").forEach(function (c) { c.classList.remove("is-on"); });
+            return;
+          }
+          chip.classList.toggle("is-on");
+        });
+      });
+
+      document.querySelectorAll(".card-row").forEach(function (row) {
+        row.addEventListener("click", function (e) {
+          if (e.target.matches("input, button")) return;
+          document.querySelectorAll(".card-row").forEach(function (r) { r.classList.remove("is-selected"); });
+          row.classList.add("is-selected");
+          var t = row.querySelector(".cell-concept");
+          if (t) document.getElementById("peek-title").textContent = t.textContent;
+        });
+      });
+
+      document.addEventListener("keydown", function (e) {
+        if ((e.metaKey || e.ctrlKey) && e.key === "k") {
+          e.preventDefault();
+          document.getElementById("command-search").focus();
+        }
+      });
+    })();
+  </script>
+</body>
+</html>

@@ -8,6 +8,8 @@ import type {
 } from "@synapse/contracts";
 import { Icon } from "../components/Icon";
 import { EmptyState, LoadingState, RecoveryNotice } from "../components/UxState";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { dataClient } from "../data/client";
 import type { AuthoringWorkspaceState } from "../data/model";
 import { classifyRecovery, errorMessage, type RecoveryKind } from "../data/recovery";
@@ -324,8 +326,8 @@ export function AuthoringScreen({
           <p className="muted measure">Generated Draft Cards stay outside Review until you approve them.</p>
         </div>
         <div className="authoring-hero__chips" aria-label="Authoring safeguards">
-          <span className="chip"><Icon name="source" size={14} /> Source-backed</span>
-          <span className="chip chip--accent">Approval required</span>
+          <Badge variant="outline" className="gap-1.5"><Icon name="source" size={13} /> Source-backed</Badge>
+          <Badge variant="secondary">Approval required</Badge>
         </div>
       </header>
 
@@ -336,7 +338,7 @@ export function AuthoringScreen({
               <p className="t-label">1 Material</p>
               <h3 className="t-title">Sources</h3>
             </div>
-            <span className="chip num">{selectedSourceIds.length} selected</span>
+            <Badge variant="outline" className="tabular-nums">{selectedSourceIds.length} selected</Badge>
           </div>
 
           <div className="source-list">
@@ -362,7 +364,7 @@ export function AuthoringScreen({
                       {source.status === "normalized" ? "Ready" : "Needs attention"} · {source.sourceLanguage.toUpperCase()}
                     </span>
                   </span>
-                  <span className="chip num">{source.chunkCount}</span>
+                  <Badge variant="outline" className="tabular-nums">{source.chunkCount}</Badge>
                 </button>
               );
             })}
@@ -371,7 +373,7 @@ export function AuthoringScreen({
           <div className="source-ingest-form" aria-label="Add source material">
             <div className="source-ingest-form__head">
               <p className="t-body">Add material</p>
-              <span className="chip">Markdown</span>
+              <Badge variant="outline">Markdown</Badge>
             </div>
             <label>
               <span>Title</span>
@@ -390,9 +392,9 @@ export function AuthoringScreen({
                 onChange={(event) => setSourceBody(event.target.value)}
               />
             </label>
-            <button type="button" className="btn btn--block" disabled={!sourceBody.trim()} onClick={() => void addSource()}>
+            <Button type="button" variant="outline" className="w-full" disabled={!sourceBody.trim()} onClick={() => void addSource()}>
               Add source
-            </button>
+            </Button>
           </div>
         </section>
 
@@ -402,7 +404,7 @@ export function AuthoringScreen({
               <p className="t-label">2 Question types</p>
               <h3 className="t-title">Card types</h3>
             </div>
-            <span className="chip num">{selectedSkillIds.length} selected</span>
+            <Badge variant="outline" className="tabular-nums">{selectedSkillIds.length} selected</Badge>
           </div>
           <div className="recipe-grid" aria-label="Card types">
             {workspace.skillAssets.map((asset) => {
@@ -420,7 +422,7 @@ export function AuthoringScreen({
                     <span className="t-title">{asset.title}</span>
                     <span className="muted">{asset.description}</span>
                   </span>
-                  <span className="chip">{asset.version}</span>
+                  <Badge variant="outline">{asset.version}</Badge>
                 </button>
               );
             })}
@@ -433,7 +435,7 @@ export function AuthoringScreen({
               <p className="t-label">3 Generate</p>
               <h3 className="t-title">Preview and run</h3>
             </div>
-            <span className="chip">{phase === "running" ? "Running" : phase === "completed" ? "Run complete" : "Ready"}</span>
+            <Badge variant={phase === "running" ? "secondary" : "outline"}>{phase === "running" ? "Running" : phase === "completed" ? "Run complete" : "Ready"}</Badge>
           </div>
 
           <div className="authoring-run-layout">
@@ -499,7 +501,7 @@ export function AuthoringScreen({
                           {provider.execution} · {provider.license.spdx}
                         </p>
                       </div>
-                      <span className="chip chip--accent">{provider.availability.status}</span>
+                      <Badge variant="secondary">{provider.availability.status}</Badge>
                     </div>
                   ))}
                   <div className="provider-row provider-row--empty">
@@ -509,12 +511,12 @@ export function AuthoringScreen({
               </details>
 
               <div className="authoring-run-actions">
-                <button type="button" className="btn" onClick={() => void previewRun()} disabled={!canPreview || phase === "running"}>
+                <Button type="button" variant="outline" onClick={() => void previewRun()} disabled={!canPreview || phase === "running"}>
                   Preview
-                </button>
-                <button type="button" className="btn btn--accent" onClick={() => void startRun()} disabled={!canPreview || phase === "running"}>
+                </Button>
+                <Button type="button" onClick={() => void startRun()} disabled={!canPreview || phase === "running"}>
                   {phase === "running" ? "Generating" : "Generate Draft Cards"}
-                </button>
+                </Button>
               </div>
             </div>
           </div>
@@ -543,9 +545,9 @@ export function AuthoringScreen({
             <h3 className="t-title">Draft Cards</h3>
           </div>
           <div className="row">
-            <span className="chip num">{validCandidates.length} ready</span>
-            <span className="chip num">{rejectedCandidates.length} rejected</span>
-            {discardedCandidates.length > 0 && <span className="chip num">{discardedCandidates.length} discarded</span>}
+            <Badge variant="secondary" className="tabular-nums">{validCandidates.length} ready</Badge>
+            <Badge variant="outline" className="tabular-nums">{rejectedCandidates.length} rejected</Badge>
+            {discardedCandidates.length > 0 && <Badge variant="outline" className="tabular-nums">{discardedCandidates.length} discarded</Badge>}
           </div>
         </div>
 
@@ -632,8 +634,8 @@ function CandidateRow({
   return (
     <article className="candidate-row" data-status={candidate.status}>
       <div className="candidate-row__head">
-        <span className={`chip ${rejected ? "" : "chip--accent"}`}>{candidateStatusLabel(candidate.status)}</span>
-        <span className="chip">{formatPromptKind(candidate.promptFormatPolicy?.primary ?? "recall")}</span>
+        <Badge variant={rejected ? "outline" : "secondary"}>{candidateStatusLabel(candidate.status)}</Badge>
+        <Badge variant="outline">{formatPromptKind(candidate.promptFormatPolicy?.primary ?? "recall")}</Badge>
       </div>
       <div className="candidate-row__body">
         {editing ? (
@@ -689,24 +691,24 @@ function CandidateRow({
         )}
       </div>
       <div className="candidate-row__actions">
-        <button type="button" className="btn btn--sm" onClick={onToggleEdit}>
+        <Button type="button" variant="outline" size="sm" onClick={onToggleEdit}>
           {editing ? "Save changes" : "Edit Draft Card"}
-        </button>
+        </Button>
         {rejected && (
-          <button type="button" className="btn btn--sm" onClick={onRegenerate}>
+          <Button type="button" variant="outline" size="sm" onClick={onRegenerate}>
             Repair Draft Card
-          </button>
+          </Button>
         )}
-        <button type="button" className="btn btn--sm" onClick={onDiscard} disabled={locked}>
+        <Button type="button" variant="outline" size="sm" onClick={onDiscard} disabled={locked}>
           Discard Draft Card
-        </button>
-        <button type="button" className="btn btn--sm btn--accent" onClick={onSend} disabled={rejected || locked}>
+        </Button>
+        <Button type="button" size="sm" onClick={onSend} disabled={rejected || locked}>
           {queued || ratified ? "Ready for Review approval" : "Approve for Review"}
-        </button>
+        </Button>
         {(queued || ratified) && (
-          <button type="button" className="btn btn--sm btn--accent" onClick={onRatify} disabled={ratified}>
+          <Button type="button" size="sm" onClick={onRatify} disabled={ratified}>
             {ratified ? "Review Card ready" : "Add to Review"}
-          </button>
+          </Button>
         )}
       </div>
     </article>
@@ -744,8 +746,8 @@ function GenerationProgress({
           <p className="muted">{stage}</p>
         </div>
         <div className="generation-progress__meta">
-          <span className="chip num">{taskCount} atomic tasks</span>
-          <span className="chip num">{formatElapsedSeconds(elapsedSeconds)}</span>
+          <Badge variant="outline" className="tabular-nums">{taskCount} atomic tasks</Badge>
+          <Badge variant="outline" className="tabular-nums">{formatElapsedSeconds(elapsedSeconds)}</Badge>
         </div>
       </div>
       <div className="generation-progress__track" aria-hidden="true">
@@ -790,7 +792,7 @@ function CandidateEvidence({ candidate }: { readonly candidate: AuthoringCandida
               <p className="t-body">Source chunks</p>
               <p className="muted num">{sourceChunkIds.join(", ")}</p>
             </div>
-            <span className="chip num">{sourceChunkIds.length}</span>
+            <Badge variant="outline" className="tabular-nums">{sourceChunkIds.length}</Badge>
           </div>
         )}
         {hasTraceMetadata && (

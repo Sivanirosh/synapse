@@ -1,91 +1,147 @@
 import { useEffect, useState } from "react";
 import type { CSSProperties } from "react";
-import { ChevronDown } from "lucide-react";
 import { EmptyState, LoadingState, RecoveryNotice } from "../components/UxState";
 import { dataClient } from "../data/client";
 import { classifyRecovery, errorMessage, type RecoveryKind } from "../data/recovery";
 import type { InsightsView } from "../data/types";
-import { Button } from "@/components/ui/button";
 import {
+  buildRatingsCells,
   buildVerdictLine,
   classifyCell,
   computeOverallMastery,
   fmtPct,
-  getRankGlyphPattern,
+  getRankGlyphSpec,
+  severityTier,
+  severityTierLabel,
+  trendLabel,
+  trendSymbol,
+  type RatingTier,
 } from "./insightsUtils";
 
-// ─── Pixel language mini-components ─────────────────────────────────────────
+// ─── Pixel primitives ────────────────────────────────────────────────────────
 
-// 3×3 decorative geo-mark. All pixels are aria-hidden — purely visual accent.
-const GEO_CROSS: readonly (0 | 1)[] = [0, 1, 0, 1, 1, 1, 0, 1, 0];
-const GEO_CORNER: readonly (0 | 1)[] = [1, 1, 0, 1, 0, 0, 0, 0, 0];
+type GeoCell = 0 | "arm" | "on";
 
-function GeoMark({ pattern }: { readonly pattern: readonly (0 | 1)[] }) {
+function GeoMark({
+  variant,
+  cells,
+}: {
+  readonly variant: "tick" | "corner" | "rail";
+  readonly cells: readonly GeoCell[];
+}) {
   return (
-    <div className="geo-mark" aria-hidden>
-      {pattern.map((filled, i) => (
+    <span className={`geo-mark geo-mark--${variant}`} aria-hidden>
+      {cells.map((cell, i) => (
         <span
           key={i}
-          className={`geo-mark__cell ${
-            filled ? "geo-mark__cell--filled" : "geo-mark__cell--empty"
-          }`}
+          className={`geo-mark__cell${cell === "on" ? " is-on" : cell === "arm" ? " is-arm" : ""}`}
         />
       ))}
-    </div>
+    </span>
   );
 }
 
-// 10×10 hero mastery matrix. `pct` is 0–100 (integer percent).
+const GEO_TICK: readonly GeoCell[] = ["on", "arm", "arm", 0, 0, "arm"];
+const GEO_CORNER_A: readonly GeoCell[] = ["on", "arm", 0, "arm", 0, 0, 0, 0, "arm"];
+const GEO_CORNER_B: readonly GeoCell[] = ["on", "arm", "arm", "arm", 0, 0, 0, 0, "on"];
+const GEO_TICK_B: readonly GeoCell[] = ["arm", "on", "arm", "arm", 0, "on"];
+const GEO_RAIL: readonly GeoCell[] = ["on", 0, "arm", 0, "arm", "on", 0, 0];
+
+const HERO_BRACKET: readonly ("corner" | "arm" | 0)[] = [
+  "corner", "arm", "arm", 0,
+  "arm", 0, 0, 0,
+  "arm", 0, 0, 0,
+  "arm", 0, 0, 0,
+];
+
+// 10×10 hero mastery matrix; `pct` is 0–100.
 function HeroMatrix({ pct }: { readonly pct: number }) {
-  const filled = Math.min(100, Math.round(pct));
+  const filled = Math.min(100, Math.max(0, Math.round(pct)));
   return (
-    <div
-      className="grid flex-shrink-0 gap-0.5"
-      style={{ gridTemplateColumns: "repeat(10, minmax(0, 1fr))", width: "min(100%, 220px)" }}
-      aria-label={`${pct}% mastery — pixel matrix`}
-    >
-      {Array.from({ length: 100 }, (_, i) => (
-        <span
-          key={i}
-          className={`block aspect-square rounded-sm insights-cell${i < filled ? " is-filled" : ""}`}
-          style={{ "--cell-i": String(i) } as CSSProperties}
-          aria-hidden
-        />
-      ))}
+    <div className="metrics-hero__field">
+      <div
+        className="metrics-hero__matrix"
+        role="progressbar"
+        aria-valuenow={filled}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-label={`Overall deck mastery — ${filled} percent`}
+      >
+        {Array.from({ length: 100 }, (_, i) => (
+          <span
+            key={i}
+            className={`metrics-hero__cell${i < filled ? " is-filled" : ""}`}
+            style={{ "--cell-i": String(i) } as CSSProperties}
+            aria-hidden
+          />
+        ))}
+      </div>
     </div>
   );
 }
 
-// 20-cell hatch strip. `pct` is 0–100.
-function PixelStrip({ pct }: { readonly pct: number }) {
-  const CELLS = 20;
+// 20-cell mastery hatch strip; `pct` is 0–100.
+function MasteryStrip({ pct, label }: { readonly pct: number; readonly label: string }) {
   return (
-    <div
-      className="grid w-full gap-0.5"
-      style={{ gridTemplateColumns: `repeat(${CELLS}, minmax(0, 1fr))` }}
-      aria-label={`${Math.round(pct)}% mastery`}
-    >
-      {Array.from({ length: CELLS }, (_, i) => {
-        const fill = classifyCell(i + 1, pct);
+    <div className="mastery-row__plot">
+      <div
+        className="mastery-row__pixels"
+        role="progressbar"
+        aria-valuenow={Math.round(pct)}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-label={label}
+      >
+        {Array.from({ length: 20 }, (_, i) => {
+          const fill = classifyCell(i + 1, pct);
+          return (
+            <span
+              key={i}
+              className={[
+                "mastery-row__pixel",
+                fill.state === "full" ? "is-filled" : "",
+                fill.state === "partial" ? "is-partial" : "",
+              ]
+                .filter(Boolean)
+                .join(" ")}
+              style={
+                {
+                  "--pixel-i": String(i),
+                  ...(fill.state === "partial"
+                    ? { "--pixel-fill-frac": String(fill.fraction) }
+                    : {}),
+                } as CSSProperties
+              }
+              aria-hidden
+            />
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+// 8-cell micro severity strip; `pct` is 0–100.
+function MicroStrip({ pct }: { readonly pct: number }) {
+  return (
+    <div className="weakness-item__score" aria-hidden>
+      {Array.from({ length: 8 }, (_, i) => {
+        const fill = classifyCell(i + 1, pct, 8);
         return (
           <span
             key={i}
             className={[
-              "block h-3 rounded-sm insights-cell",
+              "pixel-cell",
               fill.state === "full" ? "is-filled" : "",
               fill.state === "partial" ? "is-partial" : "",
             ]
               .filter(Boolean)
               .join(" ")}
             style={
-              {
-                "--cell-i": String(i),
-                ...(fill.state === "partial"
-                  ? { "--pixel-fill-frac": String(fill.fraction) }
-                  : {}),
-              } as CSSProperties
+              fill.state === "partial"
+                ? ({ "--pixel-fill-frac": String(fill.fraction) } as CSSProperties)
+                : undefined
             }
-            aria-hidden
           />
         );
       })}
@@ -93,133 +149,32 @@ function PixelStrip({ pct }: { readonly pct: number }) {
   );
 }
 
-// 3×3 glyph: rank N → N filled cells in a distinctive pattern.
 function RankGlyph({ rank }: { readonly rank: number }) {
-  const pattern = getRankGlyphPattern(rank);
+  const spec = getRankGlyphSpec(rank);
   return (
-    <div
-      className="grid flex-shrink-0 gap-0.5"
-      style={{ gridTemplateColumns: "repeat(3, minmax(0, 1fr))", width: 22 }}
-      aria-hidden
-    >
-      {pattern.map((filled, i) => (
-        <span
-          key={i}
-          className={`block aspect-square rounded-sm insights-cell${filled ? " is-filled" : ""}`}
-        />
+    <span className={`weakness-item__glyph weakness-item__glyph--${spec.kind}`} aria-label={`Rank ${rank}`}>
+      {spec.cells.map((on, i) => (
+        <span key={i} className={`weakness-item__glyph-cell${on ? " is-on" : ""}`} aria-hidden />
       ))}
-    </div>
+    </span>
   );
 }
 
-// Single KPI stat box.
-function StatBox({
-  label,
-  value,
-}: {
-  readonly label: string;
-  readonly value: number | string;
-}) {
-  return (
-    <div className="rounded-xl border bg-card p-4">
-      <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{label}</p>
-      <p className="mt-1.5 font-mono text-2xl font-semibold tabular-nums text-foreground">
-        {value}
-      </p>
-    </div>
-  );
-}
-
-// Signal-mix box (critical / declining / improving).
-function SignalBox({
-  label,
-  value,
-  active = false,
-  positive = false,
-}: {
-  readonly label: string;
-  readonly value: number;
-  readonly active?: boolean;
-  readonly positive?: boolean;
-}) {
-  return (
-    <div
-      className={[
-        "rounded-xl border p-4 transition-colors",
-        active && !positive ? "border-destructive/40 bg-destructive/5" : "",
-        positive && value > 0 ? "border-emerald-500/30 bg-emerald-500/5" : "",
-        !active && !positive ? "bg-card" : "",
-        active && positive ? "bg-card" : "",
-      ]
-        .filter(Boolean)
-        .join(" ")}
-    >
-      <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{label}</p>
-      <p
-        className={[
-          "mt-1.5 font-mono text-2xl font-semibold tabular-nums",
-          active && !positive ? "text-destructive" : "",
-          positive && value > 0 ? "text-emerald-600 dark:text-emerald-400" : "",
-          !active && !positive ? "text-foreground" : "",
-          active && positive ? "text-foreground" : "",
-        ]
-          .filter(Boolean)
-          .join(" ")}
-      >
-        {value}
-      </p>
-    </div>
-  );
-}
-
-// 20-cell memory ratings hatch strip.
-type MemRatings = {
-  readonly total: number;
-  readonly again: { readonly count: number; readonly pct: number };
-  readonly hard:  { readonly count: number; readonly pct: number };
-  readonly good:  { readonly count: number; readonly pct: number };
-  readonly easy:  { readonly count: number; readonly pct: number };
-};
-
-const RATING_LABELS: Array<{ key: keyof Omit<MemRatings, "total">; label: string; color: string }> = [
-  { key: "again", label: "Again", color: "bg-destructive/80" },
-  { key: "hard",  label: "Hard",  color: "bg-amber-500/80" },
-  { key: "good",  label: "Good",  color: "bg-foreground/70" },
-  { key: "easy",  label: "Easy",  color: "bg-foreground/30" },
+const RATING_KEY: ReadonlyArray<{ readonly tier: RatingTier; readonly label: string }> = [
+  { tier: "again", label: "Again" },
+  { tier: "hard", label: "Hard" },
+  { tier: "good", label: "Good" },
+  { tier: "easy", label: "Easy" },
 ];
-
-function RatingsStrip({ ratings }: { readonly ratings: MemRatings }) {
-  return (
-    <div className="flex flex-col gap-2">
-      {RATING_LABELS.map(({ key, label, color }) => {
-        const { count, pct } = ratings[key];
-        return (
-          <div key={key} className="flex items-center gap-3">
-            <span className="w-10 shrink-0 text-right text-xs tabular-nums text-muted-foreground">
-              {pct}%
-            </span>
-            <div className="h-2.5 flex-1 overflow-hidden rounded-sm bg-muted">
-              <div
-                className={`h-full rounded-sm transition-all ${color}`}
-                style={{ width: `${pct}%` }}
-              />
-            </div>
-            <span className="w-16 shrink-0 text-xs text-muted-foreground">
-              {label} · {count}
-            </span>
-          </div>
-        );
-      })}
-    </div>
-  );
-}
 
 // ─── Main screen ─────────────────────────────────────────────────────────────
 
 export function InsightsScreen({
   studyContextId,
+  onReviewNow,
 }: {
   readonly studyContextId: string;
+  readonly onReviewNow?: () => void;
 }) {
   const [insights, setInsights] = useState<InsightsView | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -272,170 +227,255 @@ export function InsightsScreen({
   if (error && !insights)
     return <RecoveryNotice kind={errorKind} detail={error} onRetry={() => void rebuild()} />;
 
-  const concepts = insights?.openLearnerModel.concepts ?? [];
-  const weakFacets = insights?.statistics.weakRetrievalFacets ?? [];
+  const stats = insights!.statistics;
+  const concepts = insights!.openLearnerModel.concepts;
+  const semanticIndex = insights!.semanticIndex;
+  const weakFacets = stats.weakRetrievalFacets;
   const overallMastery = computeOverallMastery(concepts);
   const verdictLine = buildVerdictLine(weakFacets.length);
 
   const sortedConcepts = [...concepts].sort(
     (a, b) => (a.masteryScore ?? 0) - (b.masteryScore ?? 0)
   );
-  const topWeak = weakFacets.slice(0, 5);
+  const sortedWeak = [...weakFacets].sort((a, b) => b.severityScore - a.severityScore);
+  const topWeak = sortedWeak.slice(0, 5);
+  const moreWeak = sortedWeak.length - topWeak.length;
+  const ratings = stats.memoryRatings;
+  const ratingCells = ratings ? buildRatingsCells(ratings) : [];
 
   return (
-    <div className="mx-auto flex w-full max-w-[900px] flex-col gap-10 px-4 py-8">
-
-      {/* ── Page header ── */}
-      <header>
-        <p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">
-          Learning signals
-        </p>
-        <h2 className="mt-1 text-3xl font-black tracking-tight text-foreground">{verdictLine}</h2>
-      </header>
-
-      {error && (
-        <RecoveryNotice
-          kind={errorKind}
-          detail={error}
-          compact
-          onRetry={() => void rebuild()}
-        />
-      )}
-
-      {insights && (
-        <>
-          {/* ── Hero: mastery value + 10×10 matrix ── */}
-          <section
-            className="relative pl-7"
-            aria-label="Overall mastery"
-          >
-            <div className="absolute left-0 top-0">
-              <GeoMark pattern={GEO_CORNER} />
+    <div className="insights" aria-label="Deck Insights">
+      <div className="insights-surface">
+        {/* ── View chrome ── */}
+        <div className="view-chrome">
+          <header>
+            <div className="header__top">
+              <div className="header__copy">
+                <p className="header__kicker">Learning signals</p>
+                <h2 className="header__headline">{verdictLine}</h2>
+              </div>
+              {onReviewNow && (
+                <button type="button" className="btn btn--accent" onClick={onReviewNow}>
+                  Review now
+                </button>
+              )}
             </div>
-            <div className="flex flex-col gap-8 sm:flex-row sm:items-start sm:justify-between">
-              <div className="flex flex-col gap-3">
-                <p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">
-                  Overall mastery
-                </p>
-                <div className="flex items-start gap-0.5">
-                  <span className="font-mono text-7xl font-black leading-none tabular-nums text-foreground">
-                    {overallMastery}
-                  </span>
-                  <span className="mt-3 text-2xl font-bold text-muted-foreground">%</span>
+          </header>
+
+          <nav aria-label="Insights views">
+            <ul className="insights-tabs" role="tablist">
+              <li role="presentation">
+                <button type="button" className="insights-tab is-active" role="tab" aria-selected>
+                  Overview
+                </button>
+              </li>
+              <li role="presentation">
+                <button type="button" className="insights-tab is-ghost" role="tab" aria-selected={false} disabled>
+                  Weak signals
+                </button>
+              </li>
+              <li role="presentation">
+                <button type="button" className="insights-tab is-ghost" role="tab" aria-selected={false} disabled>
+                  Progress
+                </button>
+              </li>
+              <li role="presentation">
+                <button type="button" className="insights-tab is-ghost" role="tab" aria-selected={false} disabled>
+                  Diagnostics
+                </button>
+              </li>
+            </ul>
+          </nav>
+        </div>
+
+        {error && (
+          <RecoveryNotice kind={errorKind} detail={error} compact onRetry={() => void rebuild()} />
+        )}
+
+        {/* ── Metrics band ── */}
+        <section className="metrics-band" aria-label="Deck metrics">
+          {/* Hero */}
+          <div className="metrics-hero">
+            <div className="metrics-hero__canvas">
+              <div className="metrics-hero__figure">
+                <div className="metrics-hero__bracket" aria-hidden>
+                  {HERO_BRACKET.map((cell, i) => (
+                    <span
+                      key={i}
+                      className={`metrics-hero__bracket-cell${
+                        cell === "corner" ? " is-corner" : cell === "arm" ? " is-arm" : ""
+                      }`}
+                    />
+                  ))}
                 </div>
-                <p className="max-w-xs text-sm leading-relaxed text-muted-foreground">
-                  Open Learner Model across {concepts.length} concept
-                  {concepts.length !== 1 ? "s" : ""} in this deck.
-                  {" "}{verdictLine}
+                <p className="t-label">Overall mastery</p>
+                <div className="metrics-hero__value-row">
+                  <p className="metrics-hero__value num">{overallMastery}</p>
+                  <span className="metrics-hero__pct">%</span>
+                </div>
+                <div className="metrics-hero__frame">
+                  <span className="metrics-hero__frame-kicker">Concept coverage</span>
+                  <p className="metrics-hero__frame-copy">
+                    Open Learner Model across <span className="num">{concepts.length}</span> concept
+                    {concepts.length !== 1 ? "s" : ""} in this deck.
+                  </p>
+                  <p className="metrics-hero__verdict">{verdictLine}</p>
+                </div>
+              </div>
+              <div className="metrics-hero__viz">
+                <HeroMatrix pct={overallMastery} />
+              </div>
+              <div className="metrics-hero__footer">
+                <p className="metrics-hero__hint num">
+                  {weakFacets.length} weak retrieval signal{weakFacets.length !== 1 ? "s" : ""} flagged
+                </p>
+                <p className="metrics-hero__legend" aria-hidden>
+                  <span className="metrics-hero__legend-swatch" /> mastered
+                  <span className="metrics-hero__legend-empty" /> remaining
                 </p>
               </div>
-              <HeroMatrix pct={overallMastery} />
             </div>
-          </section>
+          </div>
 
-          {/* ── Deck stat strip ── */}
-          <section
-            className="grid grid-cols-2 gap-3 sm:grid-cols-4"
-            aria-label="Deck statistics"
-          >
-            <StatBox label="Due" value={insights.statistics.dueCount} />
-            <StatBox label="Reviews" value={insights.statistics.reviewVolume} />
-            <StatBox
-              label="Retention"
-              value={fmtPct(insights.statistics.observedRetention.rate)}
-            />
-            <StatBox
-              label="Calibration"
-              value={fmtPct(insights.statistics.calibrationRate.rate)}
-            />
-          </section>
-
-          {/* ── Signal mix ── */}
-          <section aria-label="Signal overview">
-            <div className="mb-4 flex items-start gap-3">
-              <GeoMark pattern={GEO_CROSS} />
-              <p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">
-                Signal overview
+          {/* Deck activity */}
+          <div className="zone-panel">
+            <GeoMark variant="tick" cells={GEO_TICK} />
+            <div className="zone-panel__intro">
+              <span className="zone-panel__kicker">Deck activity</span>
+              <p className="zone-panel__frame">
+                <span className="num">{stats.reviewVolume}</span> review
+                {stats.reviewVolume !== 1 ? "s" : ""} logged — <span className="num">{stats.dueCount}</span>{" "}
+                card{stats.dueCount !== 1 ? "s" : ""} due now.
               </p>
             </div>
-            <div className="grid grid-cols-3 gap-3">
-              <SignalBox
-                label="Critical"
-                value={insights.statistics.signalCounts.critical}
-                active={insights.statistics.signalCounts.critical > 0}
-              />
-              <SignalBox
-                label="Declining"
-                value={insights.statistics.signalCounts.declining}
-                active={insights.statistics.signalCounts.declining > 0}
-              />
-              <SignalBox
-                label="Improving"
-                value={insights.statistics.signalCounts.improving}
-                positive
-              />
+            <div className="metrics-deck">
+              <div className="metrics-stat">
+                <p className="t-label">Due</p>
+                <p className="metrics-stat__value num">{stats.dueCount}</p>
+                <p className="metrics-stat__hint">ready now</p>
+              </div>
+              <div className="metrics-stat">
+                <p className="t-label">Reviews</p>
+                <p className="metrics-stat__value num">{stats.reviewVolume}</p>
+                <p className="metrics-stat__hint">this deck</p>
+              </div>
+              <div className="metrics-stat">
+                <p className="t-label">Retention</p>
+                <p className="metrics-stat__value num">
+                  {Math.round(stats.observedRetention.rate * 100)}
+                  <span className="metrics-stat__suffix">%</span>
+                </p>
+                <p className="metrics-stat__hint num">
+                  {stats.observedRetention.remembered}/{stats.observedRetention.total} remembered
+                </p>
+              </div>
+              <div className="metrics-stat">
+                <p className="t-label">Calibration</p>
+                <p className="metrics-stat__value num">
+                  {Math.round(stats.calibrationRate.rate * 100)}
+                  <span className="metrics-stat__suffix">%</span>
+                </p>
+                <p className="metrics-stat__hint num">
+                  {stats.calibrationRate.calibrationOutcomes}/{stats.calibrationRate.totalReviewOutcomes} flagged
+                </p>
+              </div>
             </div>
-          </section>
+          </div>
 
-          {/* ── Memory ratings strip ── */}
-          {insights.statistics.memoryRatings && (
-            <section aria-label="Memory rating distribution">
-              <div className="mb-4 flex items-start gap-3">
-                <GeoMark pattern={GEO_CORNER} />
-                <div>
-                  <p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">
-                    Memory ratings
+          {/* Signal mix */}
+          <div className="zone-panel">
+            <GeoMark variant="corner" cells={GEO_CORNER_A} />
+            <div className="zone-panel__intro">
+              <span className="zone-panel__kicker">Signal mix</span>
+              <p className="zone-panel__frame">
+                <span className="num">{weakFacets.length}</span> weak retrieval signal
+                {weakFacets.length !== 1 ? "s" : ""} — severity read by hatch pattern, not colour.
+              </p>
+            </div>
+            <div className="metrics-signals">
+              <div className="metrics-signal">
+                <div className="metrics-signal__glyph metrics-signal__glyph--critical" aria-hidden />
+                <div className="metrics-signal__body">
+                  <p className="t-label">Critical</p>
+                  <p className="metrics-signal__value num">
+                    {stats.signalCounts.critical}
+                    {weakFacets.length > 0 && (
+                      <span className="metrics-signal__suffix">/{weakFacets.length}</span>
+                    )}
                   </p>
-                  <p className="mt-0.5 text-sm text-muted-foreground">
-                    Distribution across {insights.statistics.memoryRatings.total} reviews.
-                  </p>
+                  <p className="metrics-signal__hint">severe</p>
                 </div>
               </div>
-              <RatingsStrip ratings={insights.statistics.memoryRatings} />
-            </section>
-          )}
+              <div className="metrics-signal">
+                <div className="metrics-signal__glyph metrics-signal__glyph--declining" aria-hidden />
+                <div className="metrics-signal__body">
+                  <p className="t-label">Declining</p>
+                  <p className="metrics-signal__value num">{stats.signalCounts.declining}</p>
+                  <p className="metrics-signal__hint">trending down</p>
+                </div>
+              </div>
+              <div className="metrics-signal">
+                <div className="metrics-signal__glyph metrics-signal__glyph--improving" aria-hidden />
+                <div className="metrics-signal__body">
+                  <p className="t-label">Improving</p>
+                  <p className="metrics-signal__value num">{stats.signalCounts.improving}</p>
+                  <p className="metrics-signal__hint">recovering</p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
 
-          {/* ── Learning progress (OLM concept bars) ── */}
+        {/* ── Overview ── */}
+        <section className="dash-overview" role="tabpanel" aria-label="Overview">
+          {/* Learning progress */}
           {sortedConcepts.length > 0 ? (
-            <section aria-label="Learning progress">
-              <div className="mb-5 flex items-start gap-3">
-                <GeoMark pattern={GEO_CROSS} />
-                <div>
-                  <p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">
-                    Learning progress
-                  </p>
-                  <p className="mt-0.5 text-sm text-muted-foreground">
-                    {sortedConcepts.length} concept{sortedConcepts.length !== 1 ? "s" : ""}, weakest
-                    first.
-                  </p>
-                </div>
+            <section className="zone zone--progress zone-panel" aria-labelledby="learning-progress-heading">
+              <GeoMark variant="corner" cells={GEO_CORNER_B} />
+              <div className="zone-panel__intro">
+                <span className="zone-panel__kicker">Concept mastery</span>
+                <p className="zone-panel__frame">
+                  Weakest concepts first — each strip is <span className="num">20</span> cells at{" "}
+                  <span className="num">5</span>% precision.
+                </p>
               </div>
-              <div className="flex flex-col gap-5">
-                {sortedConcepts.map((concept) => {
-                  const pct =
-                    concept.masteryScore == null
-                      ? 0
-                      : Math.round(concept.masteryScore * 100);
+              <div className="zone__head">
+                <h3 className="zone__title" id="learning-progress-heading">
+                  Learning progress
+                </h3>
+                <p className="zone__meta num">
+                  {sortedConcepts.length} concept{sortedConcepts.length !== 1 ? "s" : ""} · weakest first
+                </p>
+              </div>
+              <ol className="mastery-list">
+                {sortedConcepts.map((concept, idx) => {
+                  const pct = concept.masteryScore == null ? 0 : Math.round(concept.masteryScore * 100);
                   return (
-                    <article key={concept.conceptId} className="flex flex-col gap-2">
-                      <div className="flex items-baseline justify-between gap-3">
-                        <h3 className="text-sm font-semibold text-foreground">
-                          {concept.label}
-                        </h3>
-                        <span className="shrink-0 font-mono text-sm tabular-nums text-muted-foreground">
-                          {concept.masteryScore == null ? "—" : `${pct}%`}
+                    <li className="mastery-row" key={concept.conceptId}>
+                      <div className="mastery-row__meta">
+                        <span className="mastery-row__rank num" aria-hidden>
+                          {String(idx + 1).padStart(2, "0")}
                         </span>
+                        <p className="mastery-row__caption">{concept.label}</p>
                       </div>
-                      <PixelStrip pct={pct} />
-                      <p className="text-xs text-muted-foreground">
-                        {concept.ratifiedFacetCount} review card
-                        {concept.ratifiedFacetCount !== 1 ? "s" : ""} ·{" "}
-                        {concept.evidenceTraceIds.memory.length} memory ratings
+                      <div className="mastery-row__hero" aria-hidden>
+                        <span className="mastery-row__pct num">
+                          {concept.masteryScore == null ? "—" : pct}
+                        </span>
+                        {concept.masteryScore != null && (
+                          <span className="mastery-row__pct-suffix">%</span>
+                        )}
+                      </div>
+                      <MasteryStrip pct={pct} label={`${concept.label} — ${pct} percent mastery`} />
+                      <p className="mastery-row__evidence">
+                        {concept.ratifiedFacetCount} card{concept.ratifiedFacetCount !== 1 ? "s" : ""} ·{" "}
+                        {concept.evidenceTraceIds.memory.length} rating
+                        {concept.evidenceTraceIds.memory.length !== 1 ? "s" : ""}
                       </p>
-                    </article>
+                    </li>
                   );
                 })}
-              </div>
+              </ol>
             </section>
           ) : (
             <EmptyState
@@ -444,89 +484,175 @@ export function InsightsScreen({
             />
           )}
 
-          {/* ── Top weak signals ── */}
-          {topWeak.length > 0 && (
-            <section aria-label="Weak signals">
-              <div className="mb-5 flex items-start gap-3">
-                <GeoMark pattern={GEO_CORNER} />
-                <div>
-                  <p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">
-                    Weak signals
-                  </p>
-                  <p className="mt-0.5 text-sm text-muted-foreground">
-                    Top {topWeak.length} facet{topWeak.length !== 1 ? "s" : ""} with weak
-                    retrieval.
-                  </p>
-                </div>
+          {/* Detail: weak signals + memory ratings */}
+          <div className="dash-detail">
+            <div className="dash-weaknesses zone-panel">
+              <GeoMark variant="tick" cells={GEO_TICK_B} />
+              <div className="zone-panel__intro">
+                <span className="zone-panel__kicker">Weak retrieval</span>
+                <p className="zone-panel__frame">
+                  Top facets by severity score — <span className="num">8</span>-cell micro-strips show
+                  relative weakness.
+                </p>
               </div>
-              <div className="flex flex-col gap-2">
-                {topWeak.map((facet, idx) => (
-                  <div
-                    key={facet.retrievalFacetId}
-                    className="flex items-start gap-3 rounded-lg border bg-card px-4 py-3"
-                  >
-                    <RankGlyph rank={idx + 1} />
-                    <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                      <div className="flex items-center gap-2">
-                        <p className="min-w-0 flex-1 truncate text-sm font-medium leading-snug text-foreground">
-                          {facet.reasons[0] ?? facet.retrievalFacetId}
-                        </p>
-                        {facet.trend !== "stable" && (
+              <div className="zone__head">
+                <h3 className="zone__title">Top weak signals</h3>
+                <p className="zone__meta num">{topWeak.length} shown</p>
+              </div>
+              {topWeak.length > 0 ? (
+                <>
+                  <ol className="weakness-list">
+                    {topWeak.map((facet, idx) => {
+                      const tier = severityTier(facet.severityScore);
+                      const trend = facet.trend;
+                      return (
+                        <li className="weakness-item" key={facet.retrievalFacetId}>
+                          <RankGlyph rank={idx + 1} />
+                          <div className="weakness-item__copy">
+                            <p className="weakness-item__name">
+                              {facet.reasons[0] ?? facet.retrievalFacetId}
+                            </p>
+                            {facet.conceptLabel && (
+                              <p className="weakness-item__concept">{facet.conceptLabel}</p>
+                            )}
+                          </div>
                           <span
-                            className={`shrink-0 text-xs font-medium ${
-                              facet.trend === "improving"
-                                ? "text-emerald-600 dark:text-emerald-400"
-                                : "text-destructive"
-                            }`}
+                            className="weakness-item__trend"
+                            aria-label={trendLabel(trend)}
                           >
-                            {facet.trend === "improving" ? "↑" : "↓"}
+                            {trendSymbol(trend)}
                           </span>
-                        )}
-                        {facet.severityScore >= 70 && (
-                          <span className="shrink-0 rounded-sm bg-destructive/10 px-1.5 py-0.5 text-xs font-semibold text-destructive">
-                            critical
+                          <span className={`severity-badge severity-badge--${tier}`}>
+                            {severityTierLabel(tier)} <span className="num">{Math.round(facet.severityScore)}</span>
                           </span>
-                        )}
-                      </div>
-                      {facet.conceptLabel && (
-                        <p className="text-xs text-muted-foreground">{facet.conceptLabel}</p>
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </section>
-          )}
+                          <MicroStrip pct={facet.severityScore} />
+                        </li>
+                      );
+                    })}
+                  </ol>
+                  {moreWeak > 0 && (
+                    <p className="attention-more">
+                      +{moreWeak} more weak signal{moreWeak !== 1 ? "s" : ""}
+                    </p>
+                  )}
+                </>
+              ) : (
+                <p className="ratings-empty">
+                  No weak signals yet — keep reviewing to populate this view.
+                </p>
+              )}
+            </div>
 
-          {/* ── Developer diagnostics ── */}
-          <details className="group rounded-xl border bg-card">
-            <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-5 py-4 text-sm font-semibold text-foreground">
-              Developer Diagnostics
-              <ChevronDown className="size-4 text-muted-foreground transition-transform group-open:rotate-180" />
-            </summary>
-            <div className="flex flex-wrap items-center justify-between gap-3 px-5 pb-5">
-              <div>
-                <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                  Semantic Memory Index
-                </p>
-                <p className="mt-1 font-medium text-foreground">
-                  {insights.semanticIndex.status} ·{" "}
-                  <span className="tabular-nums">{insights.semanticIndex.recordCount}</span>{" "}
-                  records
+            <section className="dash-ratings zone-panel" aria-labelledby="memory-ratings-heading">
+              <div className="zone-panel__intro">
+                <span className="zone-panel__kicker">Recall judgment</span>
+                <p className="zone-panel__frame">
+                  {ratings ? (
+                    <>
+                      <span className="num">{ratings.total}</span> self-rating
+                      {ratings.total !== 1 ? "s" : ""} — composition as a single{" "}
+                      <span className="num">20</span>-cell strip.
+                    </>
+                  ) : (
+                    <>Rate a few cards to see how you judge recall.</>
+                  )}
                 </p>
               </div>
-              <Button
-                variant="outline"
+              <h3 className="zone__title" id="memory-ratings-heading">
+                Memory ratings
+              </h3>
+              {ratings ? (
+                <div className="ratings-composition">
+                  <p className="ratings-hero">
+                    <span className="ratings-hero__value num">{ratings.total}</span>
+                    <span className="ratings-hero__unit">ratings</span>
+                  </p>
+                  <div
+                    className="ratings-pixel-row"
+                    role="img"
+                    aria-label={`Memory rating distribution: Again ${ratings.again.pct} percent, Hard ${ratings.hard.pct} percent, Good ${ratings.good.pct} percent, Easy ${ratings.easy.pct} percent.`}
+                  >
+                    {ratingCells.map((tier, i) => (
+                      <span
+                        key={i}
+                        className={`ratings-pixel${tier === "easy" ? "" : ` is-${tier}`}`}
+                        style={{ "--pixel-i": String(i) } as CSSProperties}
+                        aria-hidden
+                      />
+                    ))}
+                  </div>
+                  <div className="ratings-key">
+                    {RATING_KEY.map(({ tier, label }) => (
+                      <div className="ratings-key__item" key={tier}>
+                        <span className={`ratings-key__swatch ratings-key__swatch--${tier}`} aria-hidden />
+                        <span className="ratings-key__label">{label}</span>
+                        <span className="ratings-key__stat num">{ratings[tier].count}</span>
+                        <span className="ratings-key__pct num">{ratings[tier].pct}%</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                <p className="ratings-empty">Rate a few cards to see how you judge recall.</p>
+              )}
+            </section>
+          </div>
+        </section>
+
+        {/* ── Developer diagnostics ── */}
+        <details className="developer-diagnostics">
+          <summary>
+            <GeoMark variant="rail" cells={GEO_RAIL} />
+            Developer Diagnostics
+          </summary>
+          <div className="developer-diagnostics__body" style={{ display: "grid", gap: "var(--s4)" }}>
+            <div className="developer-diagnostics__row">
+              <div>
+                <p className="t-label">Semantic Memory Index</p>
+                <p className="t-title" style={{ marginTop: 4 }}>
+                  <span className="num">
+                    {semanticIndex.status} · {semanticIndex.recordCount} records
+                  </span>
+                </p>
+              </div>
+              <button
                 type="button"
+                className="btn btn--outline"
                 onClick={() => void rebuild()}
                 disabled={rebuilding}
               >
                 {rebuilding ? "Rebuilding…" : "Rebuild index"}
-              </Button>
+              </button>
             </div>
-          </details>
-        </>
-      )}
+            <dl className="diag-grid">
+              <div>
+                <dt>Study context</dt>
+                <dd className="num">{semanticIndex.studyContextId}</dd>
+              </div>
+              <div>
+                <dt>Last sequence</dt>
+                <dd className="num">{semanticIndex.lastSequence}</dd>
+              </div>
+              <div>
+                <dt>Rebuilt at</dt>
+                <dd>{semanticIndex.rebuiltAt ? new Date(semanticIndex.rebuiltAt).toLocaleString() : "—"}</dd>
+              </div>
+              <div>
+                <dt>Weak facets</dt>
+                <dd className="num">{weakFacets.length}</dd>
+              </div>
+              <div>
+                <dt>OLM concepts</dt>
+                <dd className="num">{concepts.length}</dd>
+              </div>
+              <div>
+                <dt>Index status</dt>
+                <dd>{semanticIndex.status}</dd>
+              </div>
+            </dl>
+          </div>
+        </details>
+      </div>
     </div>
   );
 }

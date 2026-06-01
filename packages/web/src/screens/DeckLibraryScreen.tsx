@@ -9,6 +9,8 @@ import type {
 } from "@synapse/contracts";
 import { EmptyState, LoadingState, RecoveryNotice } from "../components/UxState";
 import { Icon } from "../components/Icon";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { dataClient } from "../data/client";
 import { classifyRecovery, errorMessage, type RecoveryKind } from "../data/recovery";
 import type { StudyContextSummary } from "../data/model";
@@ -164,14 +166,14 @@ export function DeckLibraryScreen({
         </div>
         {selectedDeck && (
           <div className="deck-library__header-actions">
-            <button type="button" className="btn" onClick={() => onAddMaterial(selectedDeck.id)}>
-              <Icon name="source" size={18} />
+            <Button variant="outline" type="button" className="gap-1.5" onClick={() => onAddMaterial(selectedDeck.id)}>
+              <Icon name="source" size={16} />
               Add material
-            </button>
-            <button type="button" className="btn btn--accent" disabled={deckDueCount(selectedDeck) <= 0} onClick={() => onStartReview(selectedDeck.id)}>
-              <Icon name="review" size={18} />
+            </Button>
+            <Button type="button" className="gap-1.5" disabled={deckDueCount(selectedDeck) <= 0} onClick={() => onStartReview(selectedDeck.id)}>
+              <Icon name="review" size={16} />
               Study now
-            </button>
+            </Button>
           </div>
         )}
       </header>
@@ -198,9 +200,9 @@ export function DeckLibraryScreen({
                     <span className="num">{deckCardCount(deck)}</span> cards
                   </span>
                 </span>
-                <span className={deckDueCount(deck) > 0 ? "chip chip--accent" : "chip"}>
-                  <span className="num">{deckDueCount(deck)}</span> due
-                </span>
+                <Badge variant={deckDueCount(deck) > 0 ? "secondary" : "outline"} className="shrink-0 tabular-nums">
+                  {deckDueCount(deck)} due
+                </Badge>
               </button>
             ))}
           </div>
@@ -256,10 +258,10 @@ export function DeckLibraryScreen({
                 ? "Add source material and approve Draft Cards before this Deck has Review Cards."
                 : "Clear the filters or search for another Concept, Answer Key, or source anchor."}
               action={response.total === 0 && selectedDeck ? (
-                <button type="button" className="btn" onClick={() => onAddMaterial(selectedDeck.id)}>
-                  <Icon name="source" size={18} />
+                <Button variant="outline" type="button" className="gap-1.5" onClick={() => onAddMaterial(selectedDeck.id)}>
+                  <Icon name="source" size={16} />
                   Add material
-                </button>
+                </Button>
               ) : undefined}
             />
           )}
@@ -278,8 +280,8 @@ export function DeckLibraryScreen({
                     <span className="review-card-row__answer">{card.answerKeySummary}</span>
                   </span>
                   <span className="review-card-row__meta">
-                    <span className="chip">{formatPromptFormat(card.primaryPromptFormat)}</span>
-                    <span className={isCardDue(card) ? "chip chip--accent" : "chip"}>{isCardDue(card) ? "Due" : "Not due"}</span>
+                    <Badge variant="outline">{formatPromptFormat(card.primaryPromptFormat)}</Badge>
+                    <Badge variant={isCardDue(card) ? "secondary" : "outline"}>{isCardDue(card) ? "Due" : "Not due"}</Badge>
                   </span>
                 </button>
               ))}
@@ -351,7 +353,7 @@ function CardDetail({ card, loading }: { readonly card: ReviewCardSummary | null
         {card.sourceAnchorIds.length > 0 ? (
           <div className="source-anchor-list">
             {card.sourceAnchorIds.map((sourceAnchorId) => (
-              <span key={sourceAnchorId} className="chip">{sourceAnchorId}</span>
+              <Badge key={sourceAnchorId} variant="outline" className="font-mono text-xs font-normal">{sourceAnchorId}</Badge>
             ))}
           </div>
         ) : (

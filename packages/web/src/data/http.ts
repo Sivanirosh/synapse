@@ -37,6 +37,7 @@ import type {
   ReviewSessionView,
   VoiceTranscriptRouteResult
 } from "./types";
+import { normalizeInsightsView } from "./normalizeInsightsView";
 
 export function createHttpDataClient(baseUrl: string): DataClient {
   const api = baseUrl.replace(/\/+$/, "");
@@ -263,7 +264,10 @@ export function createHttpDataClient(baseUrl: string): DataClient {
       );
     },
     async getInsights(studyContextId: string): Promise<InsightsView> {
-      return getJson(`${api}/contexts/${studyContextId}/insights`);
+      const raw = await getJson<Parameters<typeof normalizeInsightsView>[0]>(
+        `${api}/contexts/${studyContextId}/insights`
+      );
+      return normalizeInsightsView(raw);
     },
     async rebuildSemanticMemory(studyContextId: string) {
       return postJson(`${api}/contexts/${studyContextId}/semantic-memory/rebuild`, {});

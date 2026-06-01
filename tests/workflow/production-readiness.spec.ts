@@ -113,7 +113,7 @@ test("persistent fixture-disabled runtime survives reload and restart through ra
   await expect(page.getByText(/Nothing Due here/i)).toBeVisible();
 
   await page.getByRole("button", { name: "Insights" }).click();
-  await expect(page.getByRole("heading", { name: "Insights" })).toBeVisible();
+  await expect(page.getByLabel("Deck Insights")).toBeVisible();
   await expect(page.getByLabel("Deck Insights")).toContainText("Reviews");
   await expect(page.getByLabel("Deck Insights")).toContainText("1");
   await expect(page.getByText("Review history: 1 memory ratings, 0 prompt flags.")).toBeVisible();

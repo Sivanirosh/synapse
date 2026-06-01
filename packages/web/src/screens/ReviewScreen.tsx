@@ -13,6 +13,9 @@ import {
 import { Icon } from "../components/Icon";
 import { InlineMessageText } from "../components/InlineMessageText";
 import { EmptyState, LoadingState, RecoveryNotice } from "../components/UxState";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
 import { classifyRecovery } from "../data/recovery";
 import {
   isOpenResponsePayload,
@@ -82,24 +85,26 @@ export function ReviewScreen({
       <EmptyState
         title="Nothing Due here"
         body="This Deck has no Review Cards ready right now. Add Source material, or come back when the next review opens."
-        action={<button type="button" className="btn btn--accent" onClick={onExit}>Back to Home</button>}
+        action={<Button type="button" onClick={onExit}>Back to Home</Button>}
       />
     );
   }
 
   if (done) {
     return (
-      <div className="panel panel--raised lift" style={{ padding: "var(--s7)", textAlign: "center", maxWidth: "560px", margin: "var(--s7) auto" }}>
-        <span className="chip chip--accent"><Icon name="check" size={14} /> Session complete</span>
-        <h2 className="t-headline" style={{ marginTop: "var(--s3)" }}>
-          <span className="num">{reviewedCount}</span> {reviewedCount === 1 ? "card" : "cards"} reviewed
-        </h2>
-        <p className="muted measure" style={{ margin: "10px auto 0" }}>
-          Your schedule updates after each memory rating. Insights refresh on the next sync.
-        </p>
-        <button type="button" className="btn btn--accent" style={{ marginTop: "var(--s4)" }} onClick={onExit}>
-          Back to Home
-        </button>
+      <div className="mx-auto mt-12 w-full max-w-[480px]">
+        <Card>
+          <CardContent className="flex flex-col items-center gap-3 py-10 text-center">
+            <Badge variant="secondary" className="gap-1.5"><Icon name="check" size={13} /> Session complete</Badge>
+            <h2 className="text-2xl font-semibold tracking-tight text-foreground">
+              <span className="tabular-nums">{reviewedCount}</span> {reviewedCount === 1 ? "card" : "cards"} reviewed
+            </h2>
+            <p className="max-w-prose text-muted-foreground">
+              Your schedule updates after each memory rating. Insights refresh on the next sync.
+            </p>
+            <Button type="button" className="mt-2" onClick={onExit}>Back to Home</Button>
+          </CardContent>
+        </Card>
       </div>
     );
   }
@@ -118,11 +123,11 @@ export function ReviewScreen({
       <div className="va-progress" style={{ width: `${(reviewedCount / total) * 100}%` }} aria-hidden="true" />
 
       <div className="review-session-bar between">
-        <button type="button" className="btn btn--ghost btn--sm" onClick={onExit}>
+        <Button type="button" variant="ghost" size="sm" className="gap-1.5" onClick={onExit}>
           <Icon name="close" size={16} /> Exit session
-        </button>
+        </Button>
         <div className="row" style={{ gap: "var(--s2)", justifyContent: "flex-end", flexWrap: "wrap" }}>
-          <span className="chip review-phase">{phase}</span>
+          <Badge variant="outline" className="review-phase">{phase}</Badge>
           <span className="faint num" style={{ fontSize: "0.84rem" }}>{reviewedCount + 1} / {total} · {contextName}</span>
         </div>
       </div>
@@ -144,9 +149,9 @@ export function ReviewScreen({
                   onDraftChange={commands.setDraft}
                 />
                 <div className="review-action-row">
-                  <button type="submit" className="btn btn--accent" disabled={!canSubmit}>
+                  <Button type="submit" className="gap-1.5" disabled={!canSubmit}>
                     Submit answer <Icon name="arrow-right" size={16} />
-                  </button>
+                  </Button>
                   {validation && <p className="faint review-validation" role="status">{validation}</p>}
                 </div>
               </form>
@@ -245,9 +250,9 @@ export function ReviewScreen({
 
             <div className="review-note">
               <span className="review-note-k">Source</span>
-              <span className={`chip ${reviewCard.classification === "Authority Set" ? "chip--accent" : ""}`}>
-                <Icon name="source" size={14} /> {reviewCard.classification}
-              </span>
+              <Badge variant={reviewCard.classification === "Authority Set" ? "secondary" : "outline"} className="w-fit gap-1.5">
+                <Icon name="source" size={13} /> {reviewCard.classification}
+              </Badge>
               <p className="review-note-sub">{reviewCard.source}</p>
             </div>
 
@@ -300,9 +305,9 @@ function ScaffoldNote({
         </div>
       )}
       {scaffoldStep < steps.length && (
-        <button type="button" className="btn btn--block btn--sm" onClick={onAdvanceScaffold}>
+        <Button type="button" variant="outline" size="sm" className="w-full" onClick={onAdvanceScaffold}>
           {scaffoldStep === 0 ? "Get a hint" : "Go one step deeper"}
-        </button>
+        </Button>
       )}
     </div>
   );
@@ -358,9 +363,9 @@ function MemoryOutcomeDock({
           )}
         </div>
         {agentCall && (
-          <button type="button" className="btn btn--sm" aria-expanded={overrideOpen} onClick={onToggleOverride}>
+          <Button type="button" variant="outline" size="sm" aria-expanded={overrideOpen} onClick={onToggleOverride}>
             {overrideOpen ? "Hide override" : "Override"}
-          </button>
+          </Button>
         )}
       </div>
 
@@ -421,9 +426,9 @@ function MemoryOutcomeDock({
                 ? `${rating} · next in ${card.intervals[rating]}`
               : `${calibration} · schedule unchanged`}
           </span>
-          <button type="button" className="btn btn--accent" onClick={onAdvance}>
+          <Button type="button" className="gap-1.5" onClick={onAdvance}>
             {submitLabel} <Icon name="arrow-right" size={16} />
-          </button>
+          </Button>
         </div>
       )}
     </div>
@@ -495,16 +500,16 @@ function VerdictBody({ verdict, late = false }: { readonly verdict: FeedbackVerd
         <div className="review-verdict-section">
           <p className="review-sublabel">Misconceptions</p>
           <div className="review-tags">
-            {verdict.misconceptionTags.map((tag) => <span key={tag} className="chip">{tag}</span>)}
+            {verdict.misconceptionTags.map((tag) => <Badge key={tag} variant="outline">{tag}</Badge>)}
           </div>
         </div>
       )}
       <div className="review-tags review-evidence">
-        <span className="chip">Feedback saved</span>
+        <Badge variant="secondary">Feedback saved</Badge>
         <details className="developer-diagnostics developer-diagnostics--inline">
           <summary>Developer Diagnostics</summary>
-          <span className="chip">Model: {verdict.model.model}</span>
-          {verdict.sourceAnchorIds.length > 0 && <span className="chip">{verdict.sourceAnchorIds.length} source anchors</span>}
+          <Badge variant="outline">Model: {verdict.model.model}</Badge>
+          {verdict.sourceAnchorIds.length > 0 && <Badge variant="outline">{verdict.sourceAnchorIds.length} source anchors</Badge>}
         </details>
       </div>
       {late && <p className="faint">This feedback arrived after your memory rating and was saved.</p>}
@@ -574,7 +579,7 @@ function ChatEventChips({ events }: { readonly events: readonly ChatTurnEvent[] 
 
   return (
     <div className="review-tags review-turn-events">
-      {labels.map((label, index) => <span key={`${label}_${index}`} className="chip">{label}</span>)}
+      {labels.map((label, index) => <Badge key={`${label}_${index}`} variant="outline">{label}</Badge>)}
     </div>
   );
 }

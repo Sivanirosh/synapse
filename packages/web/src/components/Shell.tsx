@@ -39,13 +39,13 @@ export function Shell(props: ShellProps) {
   return (
     <div className="shell">
       <nav className="rail" aria-label="Primary">
-        <span className="rail-brand" aria-hidden="true">Sy</span>
+        <img className="rail-brand" src="/logo.jpg" alt="" aria-hidden="true" />
         {navButtons("rail")}
       </nav>
 
       <div className="content">
         <header className="topbar">
-          <span className="topbar-brand" aria-hidden="true">Sy</span>
+          <img className="topbar-brand" src="/logo.jpg" alt="" aria-hidden="true" />
           <h1 className="sr-only">Synapse</h1>
           <span
             className="chip model-chip"

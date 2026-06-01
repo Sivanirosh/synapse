@@ -76,9 +76,11 @@ export type TranslationKey =
 const APPEARANCE_STORAGE_KEY = "synapse.appearance";
 const INTERFACE_LOCALE_STORAGE_KEY = "synapse.interfaceLocale";
 
-// Public Reading Room (DESIGN.md): committed warm-graphite surface, single warm
-// ochre accent, neo-grotesque type, flat tonal depth. Light = warm paper by day,
-// Night = warm slate by night. Never #000/#fff; every neutral tinted warm.
+// Palette (DESIGN.md, 2026 refresh): one disciplined indigo lamp, hairline depth,
+// high contrast, near-neutral surfaces. Light reads like Notion / Stripe —
+// clean, calm, professional for non-technical users. Night reads like
+// Vercel / Linear — cool near-black graphite, crisp, technical. The accent is
+// reserved for the primary action, the current selection, and focus only.
 const FONT_STACK =
   "Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif";
 
@@ -86,47 +88,47 @@ const tokenSets: Record<ResolvedAppearanceMode, AppearanceTokens> = {
   light: {
     mode: "light",
     color: {
-      surfaceCanvas: "#f3efe7",
-      surfacePanel: "#fbf8f2",
-      surfaceRaised: "#fdfbf6",
-      surfaceSunken: "#ece6da",
-      textPrimary: "#2a2722",
-      textMuted: "#6b6457",
-      textFaint: "#978e7d",
-      accent: "#b8761f",
-      accentPress: "#9c631a",
-      accentSoft: "rgba(184, 118, 31, 0.12)",
-      onAccent: "#fbf8f2",
-      borderSubtle: "#ded7c9",
-      borderStrong: "#c8bfac",
-      danger: "#b8432d",
-      focus: "#b8761f"
+      surfaceCanvas: "#f7f7f8",
+      surfacePanel: "#ffffff",
+      surfaceRaised: "#ffffff",
+      surfaceSunken: "#eeeef1",
+      textPrimary: "#1a1b1f",
+      textMuted: "#5b5d67",
+      textFaint: "#8a8c97",
+      accent: "#5b5bd6",
+      accentPress: "#4b49c4",
+      accentSoft: "rgba(91, 91, 214, 0.10)",
+      onAccent: "#ffffff",
+      borderSubtle: "#e7e7ec",
+      borderStrong: "#d6d7de",
+      danger: "#d92d20",
+      focus: "#5b5bd6"
     },
     spacing: { page: "32px", stack: "16px" },
-    radius: { control: "9px", panel: "14px" },
+    radius: { control: "10px", panel: "14px" },
     typography: { fontFamily: FONT_STACK }
   },
   night: {
     mode: "night",
     color: {
-      surfaceCanvas: "#1a1814",
-      surfacePanel: "#221f19",
-      surfaceRaised: "#2c2820",
-      surfaceSunken: "#14120f",
-      textPrimary: "#ece6da",
-      textMuted: "#a59c8b",
-      textFaint: "#7c7464",
-      accent: "#e0a33c",
-      accentPress: "#c98e2c",
-      accentSoft: "rgba(224, 163, 60, 0.16)",
-      onAccent: "#1a1814",
-      borderSubtle: "#34302a",
-      borderStrong: "#443f35",
-      danger: "#e5675a",
-      focus: "#e0a33c"
+      surfaceCanvas: "#0b0b0e",
+      surfacePanel: "#131318",
+      surfaceRaised: "#1a1a20",
+      surfaceSunken: "#08080a",
+      textPrimary: "#f4f4f7",
+      textMuted: "#9e9fab",
+      textFaint: "#6b6c78",
+      accent: "#6e66e0",
+      accentPress: "#5d55d4",
+      accentSoft: "rgba(124, 119, 232, 0.18)",
+      onAccent: "#ffffff",
+      borderSubtle: "#23232a",
+      borderStrong: "#313139",
+      danger: "#f26b5e",
+      focus: "#7c77e8"
     },
     spacing: { page: "32px", stack: "16px" },
-    radius: { control: "9px", panel: "14px" },
+    radius: { control: "10px", panel: "14px" },
     typography: { fontFamily: FONT_STACK }
   }
 };
