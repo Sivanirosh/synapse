@@ -12,7 +12,13 @@ import type { AuthoringWorkspaceState } from "../data/model";
 
 type CandidateDrafts = Record<string, { readonly conceptLabel: string; readonly expectedRecall: string }>;
 
-export function AuthoringScreen({ studyContextId }: { readonly studyContextId: string }) {
+export function AuthoringScreen({
+  studyContextId,
+  onLearningStateChanged
+}: {
+  readonly studyContextId: string;
+  readonly onLearningStateChanged?: () => void | Promise<void>;
+}) {
   const [workspace, setWorkspace] = useState<AuthoringWorkspaceState | null>(null);
   const [selectedSourceIds, setSelectedSourceIds] = useState<readonly string[]>([]);
   const [selectedSkillIds, setSelectedSkillIds] = useState<readonly string[]>([]);
@@ -26,6 +32,7 @@ export function AuthoringScreen({ studyContextId }: { readonly studyContextId: s
   const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState<readonly string[]>([]);
   const [sentToRatification, setSentToRatification] = useState<readonly string[]>([]);
+  const [ratifiedCandidates, setRatifiedCandidates] = useState<readonly string[]>([]);
   const [drafts, setDrafts] = useState<CandidateDrafts>({});
   const [candidateOverrides, setCandidateOverrides] = useState<Record<string, AuthoringCandidate>>({});
   const [sourceTitle, setSourceTitle] = useState("");
@@ -136,6 +143,7 @@ export function AuthoringScreen({ studyContextId }: { readonly studyContextId: s
       setRunResult(result);
       setCandidateOverrides({});
       setSentToRatification([]);
+      setRatifiedCandidates([]);
       setPreview({
         studyContextId,
         sourceIds: result.run.sourceIds,
@@ -181,13 +189,26 @@ export function AuthoringScreen({ studyContextId }: { readonly studyContextId: s
 
   async function sendToRatification(candidateId: string) {
     try {
-      const candidate = await dataClient.sendAuthoringCandidateToRatification(candidateId);
-      if (candidate.ratificationCandidateId) {
-        await dataClient.ratifyRetrievalFacet(candidate.ratificationCandidateId);
-      }
+      await dataClient.sendAuthoringCandidateToRatification(candidateId);
       setSentToRatification((current) => (current.includes(candidateId) ? current : [...current, candidateId]));
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Ratification handoff failed");
+    }
+  }
+
+  async function ratifyCandidate(candidate: AuthoringCandidate) {
+    if (!candidate.ratificationCandidateId) {
+      setError("Candidate must be sent to Ratification before it can be ratified");
+      return;
+    }
+
+    try {
+      await dataClient.ratifyRetrievalFacet(candidate.ratificationCandidateId);
+      setSentToRatification((current) => (current.includes(candidate.id) ? current : [...current, candidate.id]));
+      setRatifiedCandidates((current) => (current.includes(candidate.id) ? current : [...current, candidate.id]));
+      await onLearningStateChanged?.();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Flashcard Ratification failed");
     }
   }
 
@@ -433,10 +454,12 @@ export function AuthoringScreen({ studyContextId }: { readonly studyContextId: s
                 draft={drafts[candidate.id]}
                 editing={editing.includes(candidate.id)}
                 sent={sentToRatification.includes(candidate.id)}
+                ratified={ratifiedCandidates.includes(candidate.id)}
                 onToggleEdit={() => toggleEdit(candidate)}
                 onChangeDraft={(key, value) => updateDraft(candidate.id, key, value)}
                 onRegenerate={() => regenerateCandidate(candidate)}
                 onSend={() => void sendToRatification(candidate.id)}
+                onRatify={() => void ratifyCandidate(candidate)}
               />
             ))}
           </div>
@@ -460,19 +483,23 @@ function CandidateRow({
   draft,
   editing,
   sent,
+  ratified,
   onToggleEdit,
   onChangeDraft,
   onRegenerate,
-  onSend
+  onSend,
+  onRatify
 }: {
   readonly candidate: AuthoringCandidate;
   readonly draft: { readonly conceptLabel: string; readonly expectedRecall: string } | undefined;
   readonly editing: boolean;
   readonly sent: boolean;
+  readonly ratified: boolean;
   readonly onToggleEdit: () => void;
   readonly onChangeDraft: (key: "conceptLabel" | "expectedRecall", value: string) => void;
   readonly onRegenerate: () => void;
   readonly onSend: () => void;
+  readonly onRatify: () => void;
 }) {
   const display = draft ?? candidate;
   const rejected = candidate.status === "rejected";
@@ -528,6 +555,11 @@ function CandidateRow({
         <button type="button" className="btn btn--sm btn--accent" onClick={onSend} disabled={rejected || sent}>
           {sent ? "In Ratification queue" : "Send to Ratification"}
         </button>
+        {sent && (
+          <button type="button" className="btn btn--sm btn--accent" onClick={onRatify} disabled={ratified}>
+            {ratified ? "Ratified" : "Ratify card"}
+          </button>
+        )}
       </div>
     </article>
   );

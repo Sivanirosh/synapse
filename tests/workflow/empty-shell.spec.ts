@@ -115,6 +115,8 @@ test("authoring ingests source, generates candidates, and ratifies before schedu
 
   await page.getByRole("button", { name: "Send to Ratification" }).first().click();
   await expect(page.getByRole("button", { name: "In Ratification queue" })).toBeVisible();
+  await page.getByRole("button", { name: "Ratify card" }).first().click();
+  await expect(page.getByRole("button", { name: "Ratified" })).toBeVisible();
 
   await page.getByRole("button", { name: "Review", exact: true }).click();
   await expect(page.getByText(/Write the answer from memory|Fill the missing span|Choose the best answer/)).toBeVisible();

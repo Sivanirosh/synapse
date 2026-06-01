@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { LocalModelHealthStatus, ModelConnectionConfig, UpdateModelConnectionRequest } from "@synapse/contracts";
 import type { AppearanceMode, InterfaceLocale, ResolvedAppearanceMode } from "@synapse/ui-system";
 import { Shell } from "../components/Shell";
@@ -31,27 +31,33 @@ export function AppShell(props: AppShellProps) {
   const [modelConnectionSaving, setModelConnectionSaving] = useState(false);
   const [modelConnectionError, setModelConnectionError] = useState<string | null>(null);
   const activeContext = resolveActiveContext(dashboard, reviewContextId);
+  const hasLoadedDashboard = useRef(false);
+
+  const refreshDashboard = useCallback(async () => {
+    try {
+      const nextDashboard = await dataClient.getDashboard();
+      setDashboard(nextDashboard);
+      setReviewContextId((current) => current ?? nextDashboard.primaryContextId);
+      setDashboardError(null);
+    } catch (error) {
+      setDashboardError(error instanceof Error ? error.message : "Dashboard failed to load");
+    }
+  }, []);
 
   useEffect(() => {
-    let cancelled = false;
+    void refreshDashboard();
+  }, [refreshDashboard]);
 
-    async function loadDashboard() {
-      try {
-        const nextDashboard = await dataClient.getDashboard();
-        if (cancelled) return;
-        setDashboard(nextDashboard);
-        setReviewContextId((current) => current ?? nextDashboard.primaryContextId);
-        setDashboardError(null);
-      } catch (error) {
-        if (!cancelled) setDashboardError(error instanceof Error ? error.message : "Dashboard failed to load");
-      }
+  useEffect(() => {
+    if (!hasLoadedDashboard.current) {
+      hasLoadedDashboard.current = true;
+      return;
     }
 
-    void loadDashboard();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+    if (screen === "home") {
+      void refreshDashboard();
+    }
+  }, [screen, refreshDashboard]);
 
   useEffect(() => {
     let cancelled = false;
@@ -126,7 +132,9 @@ export function AppShell(props: AppShellProps) {
       {!dashboard && !dashboardError && <div className="panel loading-panel">Loading local learning state...</div>}
       {dashboardError && <div className="panel error-panel" role="alert">{dashboardError}</div>}
       {dashboard && screen === "home" && <HomeScreen dashboard={dashboard} locale={props.locale} onStartReview={startReview} />}
-      {dashboard && activeContext && screen === "authoring" && <AuthoringScreen studyContextId={activeContext.id} />}
+      {dashboard && activeContext && screen === "authoring" && (
+        <AuthoringScreen studyContextId={activeContext.id} onLearningStateChanged={refreshDashboard} />
+      )}
       {screen === "review" && (
         <ReviewScreen
           contextId={reviewContextId ?? dashboard?.primaryContextId ?? ""}

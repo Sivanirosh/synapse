@@ -243,10 +243,14 @@ export function createSynapseLocalApi(options: SynapseLocalApiOptions = {}): Syn
         }
 
         if (request.method === "POST" && parts.length === 4 && parts[0] === "ratification" && parts[1] === "candidates" && parts[3] === "ratify") {
+          const body = await optionalJson<{ readonly ratifiedAt?: string }>(request);
           const response = ratifyRetrievalFacetRoute({
             store,
             candidateId: parts[2]!,
-            body: await optionalJson(request)
+            body: {
+              ...body,
+              ratifiedAt: body.ratifiedAt ?? now
+            }
           });
           return routeResponse(response);
         }
