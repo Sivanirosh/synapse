@@ -269,4 +269,61 @@ describe("Native Authoring pipeline", () => {
       })
     ]);
   });
+
+  it("keeps recall candidates valid when a model incorrectly puts selected skills in alternates", async () => {
+    const { store, context, source } = createAuthoringSource();
+    const modelGateway = createDeterministicModelGateway({
+      id: "authoring-alternate-invalid-1",
+      model: "local-authoring",
+      text: JSON.stringify({
+        candidates: [
+          {
+            conceptLabel: "Bayes theorem",
+            expectedRecall: "Posterior is proportional to likelihood times prior.",
+            answerKey: {
+              expected: "Posterior is proportional to likelihood times prior."
+            },
+            promptFormatPolicy: {
+              primary: "recall",
+              alternates: ["cloze", "choice"]
+            },
+            sourceAnchorIds: [source.id]
+          }
+        ]
+      })
+    });
+
+    const result = await store.startAuthoringRun({
+      modelGateway,
+      studyContextId: context.id,
+      sourceIds: [source.id],
+      skillAssetIds: ["builtin.recall-from-source", "builtin.cloze-from-source", "builtin.choice-from-source"],
+      languagePolicy: {
+        sourceLanguage: "en",
+        outputLanguage: "en"
+      },
+      requestedAt: "2026-01-02T08:30:00.000Z"
+    });
+
+    expect(result.run.status).toBe("completed");
+    expect(result.candidates).toEqual([
+      expect.objectContaining({
+        status: "queued_for_ratification",
+        promptFormatPolicy: {
+          primary: "recall",
+          alternates: []
+        },
+        validationIssues: []
+      })
+    ]);
+    expect(store.listFacetCandidates(result.createdConceptIds[0]!)).toEqual([
+      expect.objectContaining({
+        status: "candidate",
+        promptFormatPolicy: {
+          primary: "recall",
+          alternates: []
+        }
+      })
+    ]);
+  });
 });

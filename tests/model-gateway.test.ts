@@ -353,7 +353,7 @@ describe("Model Gateway seam", () => {
       model: "local-authoring",
       sourceText: "Posterior is proportional to likelihood times prior.",
       languagePolicy: { sourceLanguage: "en", outputLanguage: "en" },
-      skillAssets: [{ id: "builtin.recall-from-source", version: "2026-05-31.1" }],
+      skillAssets: [{ id: "builtin.recall-from-source", version: "2026-05-31.1", promptKind: "recall" }],
       metadata: {
         studyContextId: "ctx-1",
         sourceIds: ["source-1"]
@@ -374,6 +374,7 @@ describe("Model Gateway seam", () => {
       (message) => message.role === "user"
     );
     expect(JSON.parse(userMessage!.content)).toMatchObject({
+      requestedPromptFormats: ["recall"],
       allowedSourceAnchorIds: ["source-1"]
     });
     expect(response.value.candidates[0]).toMatchObject({

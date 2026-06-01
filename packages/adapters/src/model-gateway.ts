@@ -436,13 +436,14 @@ async function runAuthoringCandidatesRequest(
     : [];
   const authoringSchema = createAuthoringCandidatesResponseSchema(allowedSourceAnchorIds);
   const repair = readOptionalJsonObject(input.metadata?.repair);
+  const requestedPromptFormats = uniquePromptFormats(input.skillAssets.map((asset) => asset.promptKind));
   const response = await run({
     model: input.model ?? "local-authoring",
     messages: [
       {
         role: "system",
         content:
-          "Return only an AuthoringCandidates JSON object matching the provided JSON Schema. Each candidate must include conceptLabel, expectedRecall, answerKey, promptFormatPolicy, and sourceAnchorIds. Use only allowed sourceAnchorIds. Generate recall, cloze, and choice when requested. If repair context is present, correct the invalid candidates and return the full candidates array."
+          "Return only an AuthoringCandidates JSON object matching the provided JSON Schema. Each candidate must include conceptLabel, expectedRecall, answerKey, promptFormatPolicy, and sourceAnchorIds. Use only allowed sourceAnchorIds. Treat requestedPromptFormats as requested primary card forms: create separate candidates whose promptFormatPolicy.primary is recall, cloze, or choice as requested. Do not put requested forms in alternates; use alternates: [] unless the alternate is fully specified. If repair context is present, correct the invalid candidates and return the full candidates array."
       },
       {
         role: "user",
@@ -450,6 +451,7 @@ async function runAuthoringCandidatesRequest(
           sourceText: input.sourceText,
           languagePolicy: input.languagePolicy,
           skillAssets: input.skillAssets,
+          requestedPromptFormats,
           allowedSourceAnchorIds,
           ...(repair ? { repair } : {})
         })
@@ -651,6 +653,10 @@ function createSourceAnchorIdSchema(allowedSourceAnchorIds: readonly string[]) {
   if (unique.length === 0) return z.string().trim().min(1);
 
   return z.enum(unique as [string, ...string[]]);
+}
+
+function uniquePromptFormats(values: readonly ModelGatewayJsonValue[]): readonly string[] {
+  return [...new Set(values.filter((value): value is string => ["recall", "cloze", "choice"].includes(String(value))))];
 }
 
 function parseJsonObject(text: string, label: string): ModelGatewayJsonObject {

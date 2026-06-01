@@ -2645,7 +2645,7 @@ class SqliteLearningEvidenceStore implements SynapsePersistenceStore {
       model: input.model ?? "local-authoring",
       sourceText,
       languagePolicy: preview.languagePolicy as unknown as JsonObject,
-      skillAssets: preview.skillAssets.map((asset) => ({ id: asset.id, version: asset.version })),
+      skillAssets: toAuthoringModelSkillAssets(preview.skillAssets),
       metadata: {
         studyContextId: input.studyContextId,
         sourceIds: input.sourceIds
@@ -2662,7 +2662,7 @@ class SqliteLearningEvidenceStore implements SynapsePersistenceStore {
       model: input.model ?? "local-authoring",
       sourceText,
       languagePolicy: preview.languagePolicy as unknown as JsonObject,
-      skillAssets: preview.skillAssets.map((asset) => ({ id: asset.id, version: asset.version })),
+      skillAssets: toAuthoringModelSkillAssets(preview.skillAssets),
       studyContextId: input.studyContextId,
       sourceIds: input.sourceIds,
       candidates: response.value.candidates as readonly ParsedAuthoringCandidate[]
@@ -2671,7 +2671,8 @@ class SqliteLearningEvidenceStore implements SynapsePersistenceStore {
     const createdConceptIds: string[] = [];
     const candidates: AuthoringCandidate[] = [];
 
-    for (const parsed of parsedCandidates) {
+    for (const rawParsed of parsedCandidates) {
+      const parsed = normalizeGeneratedAuthoringCandidate(rawParsed);
       const validationIssues = validateGeneratedAuthoringCandidate(parsed, input.sourceIds);
 
       if (validationIssues.length > 0) {
@@ -4928,17 +4929,41 @@ type RepairGeneratedAuthoringCandidatesInput = {
   readonly candidates: readonly ParsedAuthoringCandidate[];
 };
 
+function toAuthoringModelSkillAssets(skillAssets: readonly AuthoringSkillAsset[]): readonly JsonObject[] {
+  return skillAssets.map((asset) => ({
+    id: asset.id,
+    version: asset.version,
+    promptKind: asset.promptKind,
+    title: asset.title
+  }));
+}
+
+function normalizeGeneratedAuthoringCandidate(candidate: ParsedAuthoringCandidate): ParsedAuthoringCandidate {
+  if (!candidate.promptFormatPolicy) return candidate;
+
+  return {
+    ...candidate,
+    promptFormatPolicy: {
+      ...candidate.promptFormatPolicy,
+      // Authoring skill selection requests separate primary prompt forms. Do not
+      // let model-invented alternates make an otherwise valid recall card invalid.
+      alternates: []
+    }
+  };
+}
+
 async function repairGeneratedAuthoringCandidatesIfNeeded(
   input: RepairGeneratedAuthoringCandidatesInput
 ): Promise<readonly ParsedAuthoringCandidate[]> {
-  const firstPass = input.candidates.map((candidate, index) => ({
+  const normalizedCandidates = input.candidates.map(normalizeGeneratedAuthoringCandidate);
+  const firstPass = normalizedCandidates.map((candidate, index) => ({
     index,
     candidate,
     issues: validateGeneratedAuthoringCandidate(candidate, input.sourceIds)
   }));
   const invalidFirstPass = firstPass.filter((result) => result.issues.length > 0);
 
-  if (invalidFirstPass.length === 0) return input.candidates;
+  if (invalidFirstPass.length === 0) return normalizedCandidates;
 
   logAuthoringModelDebug("authoring.validation_errors", {
     studyContextId: input.studyContextId,
@@ -4960,7 +4985,7 @@ async function repairGeneratedAuthoringCandidatesIfNeeded(
         studyContextId: input.studyContextId,
         sourceIds: input.sourceIds,
         repair: {
-          previousCandidates: input.candidates as unknown as JsonValue,
+          previousCandidates: normalizedCandidates as unknown as JsonValue,
           validationIssues: invalidFirstPass.map((result) => ({
             candidateIndex: result.index,
             issues: result.issues.map((issue) => ({
@@ -4987,7 +5012,7 @@ async function repairGeneratedAuthoringCandidatesIfNeeded(
     return input.candidates;
   }
 
-  return input.candidates.map((candidate, index) => {
+  return normalizedCandidates.map((candidate, index) => {
     if (firstPass[index]?.issues.length === 0) return candidate;
 
     const repaired = repairedCandidates[index];
@@ -5121,8 +5146,10 @@ function validateGeneratedAuthoringCandidate(
   }
 
   const policy = candidate.promptFormatPolicy;
-  if (policy?.primary === "choice") {
-    const options = policy.choice?.options ?? [];
+  const primary = policy && isPromptFormat(policy.primary) ? policy.primary : undefined;
+
+  if (primary === "choice") {
+    const options = policy?.choice?.options ?? [];
     const hasCorrect = options.some((option) => option.isCorrect);
     const distractorsHaveRationales = options
       .filter((option) => !option.isCorrect)
@@ -5137,8 +5164,8 @@ function validateGeneratedAuthoringCandidate(
     }
   }
 
-  if (policy?.primary === "cloze") {
-    const cloze = policy.cloze;
+  if (primary === "cloze") {
+    const cloze = policy?.cloze;
     const validSpans = cloze?.spans.every(
       (span) =>
         Number.isInteger(span.start) &&
