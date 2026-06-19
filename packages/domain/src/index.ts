@@ -578,10 +578,20 @@ export type StartTeachBackAttemptResult = {
   readonly attempt: TeachBackAttempt;
 };
 
+export type SubmitTeachBackQuestionSource = {
+  readonly text: string;
+  readonly answerWithheld: true;
+  readonly fallback: boolean;
+  readonly fallbackReason?: string;
+  readonly modelResponseId?: string;
+  readonly model?: string;
+};
+
 export type SubmitTeachBackExplanationInput = {
   readonly attemptId: string;
   readonly explanation: string;
   readonly submittedAt?: string;
+  readonly questionSource?: SubmitTeachBackQuestionSource;
 };
 
 export type SubmitTeachBackExplanationResult = {

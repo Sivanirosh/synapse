@@ -19,6 +19,8 @@ import {
   type ModelGatewayJsonValue,
   type ModelGatewayQuestionCandidateInput,
   type ModelGatewayQuestionCandidateValue,
+  type ModelGatewayTeachBackQuestionInput,
+  type ModelGatewayTeachBackQuestionValue,
   type ModelGatewayRequest,
   type ModelGatewayResponse,
   type ModelGatewayStructuredResult
@@ -305,6 +307,17 @@ export async function generateQuestionCandidateWithModelGateway(
   return generateQuestionCandidateWithRun(gateway.run, input);
 }
 
+export async function generateTeachBackQuestionWithModelGateway(
+  gateway: ModelGateway,
+  input: ModelGatewayTeachBackQuestionInput
+) {
+  if (gateway.generateTeachBackQuestion) {
+    return gateway.generateTeachBackQuestion(input);
+  }
+
+  return generateTeachBackQuestionWithRun(gateway.run, input);
+}
+
 export async function streamAgentTurnWithModelGateway(gateway: ModelGateway, input: ModelGatewayAgentTurnInput) {
   if (gateway.streamAgentTurn) {
     return gateway.streamAgentTurn(input);
@@ -325,6 +338,9 @@ function createTaskShapedModelGateway(run: ModelGateway["run"]): ModelGateway {
     generateQuestionCandidate(input) {
       return generateQuestionCandidateWithRun(run, input);
     },
+    generateTeachBackQuestion(input) {
+      return generateTeachBackQuestionWithRun(run, input);
+    },
     streamAgentTurn(input) {
       return streamAgentTurnWithRun(run, input);
     },
@@ -333,6 +349,20 @@ function createTaskShapedModelGateway(run: ModelGateway["run"]): ModelGateway {
     }
   };
 }
+
+const TEACH_BACK_QUESTION_RESPONSE_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  properties: {
+    question: {
+      type: "string"
+    },
+    answerWithheld: {
+      const: true
+    }
+  },
+  required: ["question", "answerWithheld"]
+} as const;
 
 const FEEDBACK_VERDICT_RESPONSE_SCHEMA = {
   type: "object",
@@ -514,6 +544,46 @@ async function generateQuestionCandidateWithRun(
   return toQuestionCandidateResult(response, input.promptKind);
 }
 
+async function generateTeachBackQuestionWithRun(
+  run: ModelGateway["run"],
+  input: ModelGatewayTeachBackQuestionInput
+) {
+  const response = await run({
+    model: input.model ?? "local-learning-copilot-teach-back-question",
+    messages: [
+      {
+        role: "system",
+        content:
+          "Return only a TeachBackQuestion JSON object matching the provided JSON Schema. Act externally like a curious beginner: ask exactly one candid question about the learner's explanation. Internally use the Retrieval Facet, Answer Key, and permitted source context to spot what is unclear. Do not reveal, restate, paraphrase, or complete the answer. Do not include any answer field. Set answerWithheld to true."
+      },
+      {
+        role: "user",
+        content: JSON.stringify({
+          attemptId: input.attemptId,
+          retrievalFacetId: input.retrievalFacetId,
+          answerKey: input.answerKey,
+          learnerExplanation: input.learnerExplanation,
+          sourceContext: input.sourceContext
+        })
+      }
+    ],
+    responseFormat: "json",
+    responseJsonSchema: TEACH_BACK_QUESTION_RESPONSE_SCHEMA,
+    responseJsonName: "TeachBackQuestion",
+    responseJsonDescription:
+      "One answer-withholding candid question for Synapse Teach-back mode. It is grounded internally but reads like a curious beginner question.",
+    toolCallPolicy: "none",
+    timeoutMs: input.timeoutMs ?? 20_000,
+    metadata: {
+      ...(input.metadata ?? {}),
+      attemptId: input.attemptId,
+      retrievalFacetId: input.retrievalFacetId
+    }
+  });
+
+  return toTeachBackQuestionResult(response);
+}
+
 async function runAuthoringCandidatesRequest(
   run: ModelGateway["run"],
   input: ModelGatewayAuthoringCandidatesInput
@@ -577,6 +647,19 @@ function toQuestionCandidateResult(
     id: response.id,
     model: response.model,
     value: parseQuestionCandidateValue(response.text, promptKind),
+    text: response.text,
+    chunks: response.chunks,
+    finishReason: response.finishReason
+  };
+}
+
+function toTeachBackQuestionResult(
+  response: ModelGatewayResponse
+): ModelGatewayStructuredResult<ModelGatewayTeachBackQuestionValue> {
+  return {
+    id: response.id,
+    model: response.model,
+    value: parseTeachBackQuestionValue(response.text),
     text: response.text,
     chunks: response.chunks,
     finishReason: response.finishReason
@@ -707,6 +790,28 @@ function parseQuestionCandidateValue(
       sourceChunkIds: parsed.data.candidate.sourceChunkIds,
       sourceQuotes: parsed.data.candidate.sourceQuotes
     }) as ModelGatewayAuthoringCandidate
+  };
+}
+
+function parseTeachBackQuestionValue(text: string): ModelGatewayTeachBackQuestionValue {
+  const value = parseJsonObject(text, "Teach-back question");
+  const question = readRequiredString(value.question);
+
+  if (!question) {
+    throw new ModelGatewayError("structured_output_invalid", "Teach-back question text is required");
+  }
+
+  if (value.answerWithheld !== true) {
+    throw new ModelGatewayError("structured_output_invalid", "Teach-back question must withhold the answer");
+  }
+
+  if (Object.prototype.hasOwnProperty.call(value, "answer") || Object.prototype.hasOwnProperty.call(value, "expectedAnswer")) {
+    throw new ModelGatewayError("structured_output_invalid", "Teach-back question output must not include an answer field");
+  }
+
+  return {
+    question,
+    answerWithheld: true
   };
 }
 

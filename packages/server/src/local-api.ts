@@ -392,8 +392,9 @@ export function createSynapseLocalApi(options: SynapseLocalApiOptions = {}): Syn
 
         if (request.method === "POST" && parts.length === 4 && parts[0] === "teach-back" && parts[1] === "attempts" && parts[3] === "explanation") {
           return routeResponse(
-            submitTeachBackExplanationRoute({
+            await submitTeachBackExplanationRoute({
               store,
+              modelGateway,
               attemptId: parts[2]!,
               now,
               body: await requiredJson(request)
@@ -1143,6 +1144,17 @@ function createDeterministicSynapseModelGateway(): ModelGateway {
         const candidate = candidates.find((item) => item.promptFormatPolicy.primary === requestedPromptKind) ?? candidates[0]!;
         const text = JSON.stringify(requestedPromptKind ? { candidate } : { candidates });
         return modelResponse({ id, model: request.model, text });
+      }
+
+      if (request.model.includes("teach-back")) {
+        return modelResponse({
+          id,
+          model: request.model,
+          text: JSON.stringify({
+            question: "Can you give a concrete example where new evidence changes a prior belief?",
+            answerWithheld: true
+          })
+        });
       }
 
       if (request.model.includes("feedback")) {

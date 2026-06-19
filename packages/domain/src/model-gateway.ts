@@ -132,6 +132,28 @@ export type ModelGatewayQuestionCandidateInput = {
   readonly metadata?: ModelGatewayJsonObject;
 };
 
+export type ModelGatewayTeachBackSourceContext = ModelGatewayJsonObject & {
+  readonly sourceId: string;
+  readonly title?: string;
+  readonly text: string;
+};
+
+export type ModelGatewayTeachBackQuestionValue = ModelGatewayJsonObject & {
+  readonly question: string;
+  readonly answerWithheld: true;
+};
+
+export type ModelGatewayTeachBackQuestionInput = {
+  readonly model?: string;
+  readonly attemptId: string;
+  readonly retrievalFacetId: string;
+  readonly answerKey: ModelGatewayJsonValue;
+  readonly learnerExplanation: string;
+  readonly sourceContext: readonly ModelGatewayTeachBackSourceContext[];
+  readonly timeoutMs?: number;
+  readonly metadata?: ModelGatewayJsonObject;
+};
+
 export type ModelGatewayAgentTurnInput = {
   readonly model?: string;
   readonly system: string;
@@ -175,6 +197,9 @@ export type ModelGateway = {
   readonly generateQuestionCandidate?: (
     input: ModelGatewayQuestionCandidateInput
   ) => Promise<ModelGatewayStructuredResult<ModelGatewayQuestionCandidateValue>>;
+  readonly generateTeachBackQuestion?: (
+    input: ModelGatewayTeachBackQuestionInput
+  ) => Promise<ModelGatewayStructuredResult<ModelGatewayTeachBackQuestionValue>>;
   readonly streamAgentTurn?: (input: ModelGatewayAgentTurnInput) => Promise<ModelGatewayAgentTurnResult>;
   readonly embedTexts?: (input: ModelGatewayEmbeddingInput) => Promise<ModelGatewayEmbeddingResult>;
 };

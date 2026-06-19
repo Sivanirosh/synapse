@@ -106,6 +106,7 @@ import type {
   StartFeedbackJobInput,
   SubmitTeachBackExplanationInput,
   SubmitTeachBackExplanationResult,
+  SubmitTeachBackQuestionSource,
   TeachBackAttempt,
   TeachBackTurn,
   SubmitLearnerResponseInput,
@@ -2478,11 +2479,12 @@ class SqliteLearningEvidenceStore implements SynapsePersistenceStore {
       createdAt: submittedAt
     };
     const questionAt = submittedAt;
+    const questionSource = normalizeTeachBackQuestionSource(input.questionSource, attempt);
     const assistantQuestion: TeachBackTurn = {
       id: randomUUID(),
       role: "assistant",
       kind: "candid_question",
-      text: deterministicTeachBackQuestion(attempt),
+      text: questionSource.text,
       createdAt: questionAt
     };
 
@@ -2510,6 +2512,7 @@ class SqliteLearningEvidenceStore implements SynapsePersistenceStore {
           attemptId: attempt.id,
           retrievalFacetId: attempt.retrievalFacetId,
           answerWithheld: true,
+          questionSource: teachBackQuestionSourcePayload(questionSource),
           turn: assistantQuestion as unknown as JsonObject
         },
         occurredAt: assistantQuestion.createdAt
@@ -2526,6 +2529,11 @@ class SqliteLearningEvidenceStore implements SynapsePersistenceStore {
           retrievalFacetId: attempt.retrievalFacetId,
           learnerExplainedFirst: true,
           answerWithheld: true,
+          questionAsked: true,
+          fallback: questionSource.fallback,
+          ...(questionSource.fallbackReason ? { fallbackReason: questionSource.fallbackReason } : {}),
+          ...(questionSource.modelResponseId ? { modelResponseId: questionSource.modelResponseId } : {}),
+          ...(questionSource.model ? { model: questionSource.model } : {}),
           message: assistantQuestion.text
         },
         occurredAt: assistantQuestion.createdAt
@@ -5028,6 +5036,51 @@ function assertTeachBackUuid(value: string, field: string): void {
 
 function deterministicTeachBackQuestion(_attempt: TeachBackAttempt): string {
   return "Can you give a concrete example and explain why your explanation would still work there?";
+}
+
+function normalizeTeachBackQuestionSource(
+  value: SubmitTeachBackQuestionSource | undefined,
+  attempt: TeachBackAttempt
+): SubmitTeachBackQuestionSource {
+  if (!value) {
+    return {
+      text: deterministicTeachBackQuestion(attempt),
+      answerWithheld: true,
+      fallback: true,
+      fallbackReason: "deterministic_default"
+    };
+  }
+
+  const text = normalizeTeachBackText(value.text, "questionSource.text");
+
+  if (value.answerWithheld !== true) {
+    throw new TeachBackError([
+      {
+        field: "questionSource.answerWithheld",
+        code: "answer_not_withheld",
+        message: "Teach-back questions must withhold the answer"
+      }
+    ]);
+  }
+
+  return {
+    text,
+    answerWithheld: true,
+    fallback: Boolean(value.fallback),
+    ...(value.fallbackReason ? { fallbackReason: value.fallbackReason } : {}),
+    ...(value.modelResponseId ? { modelResponseId: value.modelResponseId } : {}),
+    ...(value.model ? { model: value.model } : {})
+  };
+}
+
+function teachBackQuestionSourcePayload(value: SubmitTeachBackQuestionSource): JsonObject {
+  return {
+    answerWithheld: true,
+    fallback: value.fallback,
+    ...(value.fallbackReason ? { fallbackReason: value.fallbackReason } : {}),
+    ...(value.modelResponseId ? { modelResponseId: value.modelResponseId } : {}),
+    ...(value.model ? { model: value.model } : {})
+  };
 }
 
 function removeUndefinedObjectFields<T extends Record<string, unknown>>(value: T): Partial<T> {

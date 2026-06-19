@@ -1,9 +1,10 @@
-import { TeachBackError, type SynapsePersistenceStore } from "@synapse/adapters";
+import { LearningCopilotTutorError, TeachBackError, generateTeachBackQuestion, type SynapsePersistenceStore } from "@synapse/adapters";
 import type {
   StartTeachBackAttemptResult,
   SubmitTeachBackExplanationRequest,
   SubmitTeachBackExplanationResult
 } from "@synapse/contracts";
+import type { ModelGateway } from "@synapse/domain/model-gateway";
 import type { RouteResult } from "./study-contexts.ts";
 
 type RouteErrorBody = {
@@ -34,19 +35,42 @@ export function startTeachBackAttemptRoute(request: {
   }
 }
 
-export function submitTeachBackExplanationRoute(request: {
+export async function submitTeachBackExplanationRoute(request: {
   readonly store: SynapsePersistenceStore;
+  readonly modelGateway: ModelGateway;
   readonly attemptId: string;
   readonly now: string;
   readonly body: SubmitTeachBackExplanationRequest;
-}): RouteResult<SubmitTeachBackExplanationResult | { readonly error: RouteErrorBody }> {
+}): Promise<RouteResult<SubmitTeachBackExplanationResult | { readonly error: RouteErrorBody }>> {
   try {
+    const attempt = request.store.getTeachBackAttempt(request.attemptId);
+    const explanation = typeof request.body.explanation === "string" ? request.body.explanation.trim() : "";
+    const question = attempt && attempt.turns.length === 0 && explanation.length > 0
+      ? await generateTeachBackQuestion({
+        store: request.store,
+        modelGateway: request.modelGateway,
+        attempt,
+        learnerExplanation: explanation,
+        requestedAt: request.now
+      })
+      : undefined;
+
     return {
       status: 201,
       body: request.store.submitTeachBackExplanation({
         attemptId: request.attemptId,
-        explanation: request.body.explanation,
-        submittedAt: request.now
+        explanation,
+        submittedAt: request.now,
+        ...(question ? {
+          questionSource: {
+            text: question.question,
+            answerWithheld: question.answerWithheld,
+            fallback: question.fallback,
+            ...(question.fallbackReason ? { fallbackReason: question.fallbackReason } : {}),
+            ...(question.modelResponseId ? { modelResponseId: question.modelResponseId } : {}),
+            ...(question.model ? { model: question.model } : {})
+          }
+        } : {})
       })
     };
   } catch (error) {
@@ -55,7 +79,7 @@ export function submitTeachBackExplanationRoute(request: {
 }
 
 function teachBackRouteError(error: unknown): RouteResult<{ readonly error: RouteErrorBody }> {
-  if (error instanceof TeachBackError) {
+  if (error instanceof TeachBackError || error instanceof LearningCopilotTutorError) {
     const first = error.issues[0];
     const status = first?.code === "not_found" ? 404 : 422;
     return {

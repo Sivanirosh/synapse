@@ -6,6 +6,7 @@ import {
   createLlamaCppModelGateway,
   createLocalModelGateway,
   createOllamaModelGateway,
+  generateTeachBackQuestionWithModelGateway,
   type ModelGatewayHttpFetch
 } from "@synapse/adapters";
 import { ModelGatewayError, type ModelGateway, type ModelGatewayRequest } from "@synapse/domain/model-gateway";
@@ -580,6 +581,74 @@ describe("Model Gateway seam", () => {
           conceptLabel: "Bayes posterior update",
           sourceAnchorIds: ["source-1"]
         })
+      }
+    });
+  });
+
+  it("generates a schema-validated Teach-back candid question through the task-shaped gateway", async () => {
+    const requests: ModelGatewayRequest[] = [];
+    const gateway: ModelGateway = {
+      async run(request) {
+        requests.push(request);
+        const text = JSON.stringify({
+          question: "Why does the prior need to change after seeing evidence?",
+          answerWithheld: true
+        });
+
+        return {
+          id: "teach-back-question-1",
+          model: request.model,
+          text,
+          chunks: [
+            { type: "text-delta", text },
+            { type: "finish", finishReason: "stop" }
+          ],
+          finishReason: "stop"
+        };
+      }
+    };
+
+    const result = await generateTeachBackQuestionWithModelGateway(gateway, {
+      model: "local-learning-copilot-teach-back-question",
+      attemptId: "teach_back_1",
+      retrievalFacetId: "facet_1",
+      answerKey: { expected: "Posterior is proportional to likelihood times prior.", acceptedVariants: [], sourceAnchorIds: ["source-1"] },
+      learnerExplanation: "Bayes updates a prior after evidence arrives.",
+      sourceContext: [
+        {
+          sourceId: "source-1",
+          title: "Bayes notes",
+          text: "Posterior is proportional to likelihood times prior."
+        }
+      ],
+      metadata: {
+        studyContextId: "ctx-1"
+      }
+    });
+
+    expect(requests).toHaveLength(1);
+    expect(requests[0]).toMatchObject({
+      responseFormat: "json",
+      responseJsonName: "TeachBackQuestion",
+      toolCallPolicy: "none",
+      metadata: expect.objectContaining({
+        studyContextId: "ctx-1",
+        attemptId: "teach_back_1",
+        retrievalFacetId: "facet_1"
+      })
+    });
+    expect(requests[0]!.messages[0]!.content).toContain("curious beginner");
+    expect(JSON.parse(requests[0]!.messages.find((message) => message.role === "user")!.content)).toMatchObject({
+      attemptId: "teach_back_1",
+      retrievalFacetId: "facet_1",
+      learnerExplanation: "Bayes updates a prior after evidence arrives.",
+      sourceContext: [expect.objectContaining({ sourceId: "source-1" })]
+    });
+    expect(result).toMatchObject({
+      id: "teach-back-question-1",
+      value: {
+        question: "Why does the prior need to change after seeing evidence?",
+        answerWithheld: true
       }
     });
   });

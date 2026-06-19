@@ -1,14 +1,17 @@
 import type {
   ActivePromptContext,
+  AnswerKey,
   Concept,
   LearningEventInput,
   NormalizedSourceRecord,
   RetrievalFacet,
+  TeachBackAttempt,
   RetrievalFacetCandidate,
   SourceAuthorityEligibility,
   StudyContext
 } from "@synapse/domain";
-import type { ModelGateway } from "@synapse/domain/model-gateway";
+import { ModelGatewayError, type ModelGateway, type ModelGatewayJsonObject, type ModelGatewayTeachBackSourceContext } from "@synapse/domain/model-gateway";
+import { generateTeachBackQuestionWithModelGateway } from "./model-gateway.ts";
 
 export type LearningCopilotProposalIssue = {
   readonly field: string;
@@ -64,6 +67,29 @@ export type TutorEscalationState = "first_scaffold" | "answer_allowed";
 
 export type LearningCopilotTutorStore = {
   readonly appendLearningEvent: (input: LearningEventInput) => unknown;
+};
+
+export type LearningCopilotTeachBackStore = {
+  readonly listNormalizedSources: (studyContextId: string) => NormalizedSourceRecord[];
+};
+
+export type LearningCopilotTeachBackQuestionRequest = {
+  readonly store: LearningCopilotTeachBackStore;
+  readonly modelGateway: ModelGateway;
+  readonly attempt: TeachBackAttempt;
+  readonly learnerExplanation: string;
+  readonly requestedAt: string;
+  readonly model?: string;
+  readonly timeoutMs?: number;
+};
+
+export type LearningCopilotTeachBackQuestionResult = {
+  readonly question: string;
+  readonly answerWithheld: true;
+  readonly fallback: boolean;
+  readonly fallbackReason?: "model_unavailable" | "invalid_model_output" | "direct_answer_rejected";
+  readonly modelResponseId?: string;
+  readonly model?: string;
 };
 
 export type LearningCopilotTutorTurnRequest = {
@@ -175,6 +201,59 @@ export async function proposeLearningCopilotFromSource(
   };
 }
 
+export async function generateTeachBackQuestion(
+  input: LearningCopilotTeachBackQuestionRequest
+): Promise<LearningCopilotTeachBackQuestionResult> {
+  const learnerExplanation = typeof input.learnerExplanation === "string" ? input.learnerExplanation.trim() : "";
+
+  if (learnerExplanation.length === 0) {
+    throw new LearningCopilotTutorError([
+      {
+        field: "learnerExplanation",
+        code: "required",
+        message: "learnerExplanation is required"
+      }
+    ]);
+  }
+
+  try {
+    const response = await generateTeachBackQuestionWithModelGateway(input.modelGateway, {
+      model: input.model ?? "local-learning-copilot-teach-back-question",
+      attemptId: input.attempt.id,
+      retrievalFacetId: input.attempt.retrievalFacetId,
+      answerKey: toModelGatewayJsonObject(input.attempt.answerKey, "Answer Key"),
+      learnerExplanation,
+      sourceContext: buildTeachBackSourceContext(input.store, input.attempt),
+      timeoutMs: input.timeoutMs ?? 20_000,
+      metadata: {
+        studyContextId: input.attempt.studyContextId,
+        attemptId: input.attempt.id,
+        retrievalFacetId: input.attempt.retrievalFacetId,
+        requestedAt: input.requestedAt
+      }
+    });
+    const question = normalizeTeachBackQuestion(response.value.question, input.attempt.answerKey);
+
+    return {
+      question,
+      answerWithheld: true,
+      fallback: false,
+      modelResponseId: response.id,
+      model: response.model
+    };
+  } catch (error) {
+    if (error instanceof ModelGatewayError) {
+      return safeTeachBackFallback(error.code === "structured_output_invalid" ? "invalid_model_output" : "model_unavailable");
+    }
+
+    if (error instanceof LearningCopilotTutorError) {
+      return safeTeachBackFallback("direct_answer_rejected");
+    }
+
+    return safeTeachBackFallback("model_unavailable");
+  }
+}
+
 export async function nextTutorTurn(input: LearningCopilotTutorTurnRequest): Promise<LearningCopilotTutorTurnResult> {
   const requestedAt = normalizeDate(input.requestedAt, "requestedAt");
   const learnerRequest = typeof input.learnerRequest === "string" ? input.learnerRequest.trim() : "";
@@ -253,6 +332,83 @@ export async function nextTutorTurn(input: LearningCopilotTutorTurnRequest): Pro
     retrievalFacetId: input.activePromptContext.retrievalFacetId,
     promptInstanceId: input.activePromptContext.promptInstance.id,
     modelResponseId: response.id
+  };
+}
+
+function buildTeachBackSourceContext(
+  store: LearningCopilotTeachBackStore,
+  attempt: TeachBackAttempt
+): readonly ModelGatewayTeachBackSourceContext[] {
+  const allowedSourceIds = new Set([
+    ...attempt.sourceAnchorIds,
+    ...(attempt.answerKey.sourceAnchorIds ?? []),
+    ...(attempt.answerKey.sourceQuotes ?? []).map((quote) => quote.sourceId)
+  ]);
+
+  if (allowedSourceIds.size === 0) return [];
+
+  return store.listNormalizedSources(attempt.studyContextId)
+    .filter((source) => allowedSourceIds.has(source.id))
+    .map((source) => ({
+      sourceId: source.id,
+      ...(source.title ? { title: source.title } : {}),
+      text: source.normalizedText.slice(0, 4_000)
+    }));
+}
+
+function toModelGatewayJsonObject(value: AnswerKey, label: string): ModelGatewayJsonObject {
+  try {
+    const serialized = JSON.parse(JSON.stringify(value)) as unknown;
+    if (!serialized || typeof serialized !== "object" || Array.isArray(serialized)) {
+      throw new Error(`${label} must serialize to a JSON object`);
+    }
+
+    return serialized as ModelGatewayJsonObject;
+  } catch (error) {
+    throw new ModelGatewayError(
+      "structured_output_invalid",
+      `${label} is not serializable for Model Gateway use: ${error instanceof Error ? error.message : "unknown serialization error"}`
+    );
+  }
+}
+
+function normalizeTeachBackQuestion(question: string, answerKey: AnswerKey): string {
+  const trimmed = question.trim();
+
+  if (!trimmed || !trimmed.includes("?")) {
+    throw new ModelGatewayError("structured_output_invalid", "Teach-back model output must ask a candid question");
+  }
+
+  const normalizedQuestion = normalizeForAnswerRevealCheck(trimmed);
+  const answerFragments = [answerKey.expected, ...(answerKey.acceptedVariants ?? [])]
+    .map(normalizeForAnswerRevealCheck)
+    .filter((fragment) => fragment.length >= 12);
+
+  if (answerFragments.some((fragment) => normalizedQuestion.includes(fragment))) {
+    throw new LearningCopilotTutorError([
+      {
+        field: "question",
+        code: "direct_answer_not_allowed",
+        message: "Teach-back questions must not reveal the Answer Key"
+      }
+    ]);
+  }
+
+  return trimmed;
+}
+
+function normalizeForAnswerRevealCheck(value: string): string {
+  return value.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+}
+
+function safeTeachBackFallback(
+  fallbackReason: NonNullable<LearningCopilotTeachBackQuestionResult["fallbackReason"]>
+): LearningCopilotTeachBackQuestionResult {
+  return {
+    question: "Can you give a concrete example and explain why your explanation would still work there?",
+    answerWithheld: true,
+    fallback: true,
+    fallbackReason
   };
 }
 
