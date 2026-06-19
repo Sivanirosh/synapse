@@ -292,11 +292,14 @@ export function ReviewScreen({
                   starting={state.teachBackStarting}
                   submitting={state.teachBackSubmitting}
                   summarizing={state.teachBackSummarizing}
+                  gapProposing={state.teachBackGapProposing}
+                  gapProposal={state.teachBackGapProposal}
                   error={state.teachBackError}
                   onStart={() => void commands.startTeachBack()}
                   onDraftChange={commands.setTeachBackDraft}
                   onSubmit={submitTeachBack}
                   onComplete={() => void commands.completeTeachBackAttempt()}
+                  onProposeGap={() => void commands.proposeTeachBackGapCandidate()}
                 />
                 <form className="review-answer" onSubmit={submitResponse}>
                   <PromptResponseControl
@@ -604,26 +607,33 @@ function TeachBackPanel({
   starting,
   submitting,
   summarizing,
+  gapProposing,
+  gapProposal,
   error,
   onStart,
   onDraftChange,
   onSubmit,
-  onComplete
+  onComplete,
+  onProposeGap
 }: {
   readonly attempt: TeachBackAttempt | null;
   readonly draft: string;
   readonly starting: boolean;
   readonly submitting: boolean;
   readonly summarizing: boolean;
+  readonly gapProposing: boolean;
+  readonly gapProposal: { readonly candidate: { readonly id: string; readonly expectedRecall: string }; readonly reason: string } | null;
   readonly error: string | null;
   readonly onStart: () => void;
   readonly onDraftChange: (draft: string) => void;
   readonly onSubmit: (event: FormEvent<HTMLFormElement>) => void;
   readonly onComplete: () => void;
+  readonly onProposeGap: () => void;
 }) {
   const text = useInterfaceText();
   const canRespond = attempt && attempt.status !== "turn_cap_reached" && attempt.status !== "completed" && attempt.turns.at(-1)?.role !== "learner";
   const canComplete = attempt && !attempt.summary && attempt.status === "turn_cap_reached";
+  const canProposeGap = attempt?.summary && attempt.summary.missingPieces.length > 0 && !gapProposal;
   return (
     <section className="review-teach-back" aria-label={text.message("review.teachBackMode")}>
       {!attempt ? (
@@ -701,6 +711,16 @@ function TeachBackPanel({
                     </>
                   )}
                 </dl>
+                {canProposeGap && (
+                  <Button type="button" variant="outline" onClick={onProposeGap} disabled={gapProposing}>
+                    {gapProposing ? text.message("review.teachBackGapProposing") : text.message("review.teachBackGapPropose")}
+                  </Button>
+                )}
+                {gapProposal && (
+                  <p className="review-validation" role="status">
+                    {text.message("review.teachBackGapProposed", { expectedRecall: gapProposal.candidate.expectedRecall })}
+                  </p>
+                )}
               </div>
             </article>
           )}

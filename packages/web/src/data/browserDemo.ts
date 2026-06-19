@@ -716,6 +716,34 @@ export function createBrowserDemoDataClient(options: BrowserDemoDataClientOption
       }));
       return { attempt: completedAttempt, summary };
     },
+    proposeTeachBackGapCandidate(attemptId: string) {
+      const attempt = state.teachBackAttempts[attemptId];
+      if (!attempt?.summary) throw new Error("Teach-back summary required before proposing a gap card");
+      const missingPiece = attempt.summary.missingPieces[0] ?? "Review the missing Teach-back gap.";
+      return {
+        attempt,
+        candidate: {
+          id: `${attemptId}_gap_candidate`,
+          conceptId: `concept_${attempt.retrievalFacetId}`,
+          studyContextId: attempt.studyContextId,
+          expectedRecall: missingPiece,
+          answerKey: {
+            expected: missingPiece,
+            sourceAnchorIds: attempt.summary.sourceAnchorIds
+          },
+          promptFormatPolicy: {
+            primary: "recall" as const,
+            alternates: [],
+            recall: { promptText: "What gap did Teach-back identify for this Review Card?" }
+          },
+          sourceAnchorIds: attempt.summary.sourceAnchorIds,
+          status: "candidate" as const,
+          createdAt: now()
+        },
+        reason: "gap found during Teach-back",
+        readyForRatification: true
+      };
+    },
     getAuthoringWorkspace(studyContextId: string): AuthoringWorkspaceState {
       return buildAuthoringWorkspace(state, studyContextId);
     },

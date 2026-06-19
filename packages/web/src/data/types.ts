@@ -32,6 +32,7 @@ import type {
   CompleteTeachBackAttemptResult,
   SubmitTeachBackExplanationResult,
   TeachBackAttempt,
+  TeachBackGapCandidateResult,
   StorageBackupRequest,
   StorageBackupResult,
   StorageInfo,
@@ -183,6 +184,7 @@ export type DataClient = {
     explanation: string
   ) => MaybePromise<SubmitTeachBackExplanationResult>;
   readonly completeTeachBackAttempt: (attemptId: string) => MaybePromise<CompleteTeachBackAttemptResult>;
+  readonly proposeTeachBackGapCandidate: (attemptId: string) => MaybePromise<TeachBackGapCandidateResult>;
   readonly getAuthoringWorkspace: (studyContextId: string) => MaybePromise<AuthoringWorkspaceState>;
   readonly addSourceToInbox: (
     studyContextId: string,

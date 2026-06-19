@@ -542,6 +542,25 @@ export type SubmitTeachBackExplanationResult = {
   readonly assistantQuestion: TeachBackTurn;
 };
 
+export type TeachBackGapCandidate = {
+  readonly id: string;
+  readonly conceptId: string;
+  readonly studyContextId: string;
+  readonly expectedRecall: string;
+  readonly answerKey?: AnswerKey;
+  readonly promptFormatPolicy: PromptFormatPolicy;
+  readonly sourceAnchorIds: readonly string[];
+  readonly status: "candidate" | "ratified";
+  readonly createdAt: string;
+};
+
+export type TeachBackGapCandidateResult = {
+  readonly attempt: TeachBackAttempt;
+  readonly candidate: TeachBackGapCandidate;
+  readonly reason: string;
+  readonly readyForRatification: boolean;
+};
+
 export type CompleteTeachBackAttemptResult = {
   readonly attempt: TeachBackAttempt;
   readonly summary: TeachBackSummary;

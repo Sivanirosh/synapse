@@ -9,7 +9,8 @@ import type {
   FeedbackVerdict,
   LearnerResponsePayload,
   PromptInstance,
-  TeachBackAttempt
+  TeachBackAttempt,
+  TeachBackGapCandidateResult
 } from "@synapse/contracts";
 import {
   MEMORY_RATINGS,
@@ -74,6 +75,8 @@ export type ReviewInteractionState = {
   readonly teachBackStarting: boolean;
   readonly teachBackSubmitting: boolean;
   readonly teachBackSummarizing: boolean;
+  readonly teachBackGapProposing: boolean;
+  readonly teachBackGapProposal: TeachBackGapCandidateResult | null;
   readonly teachBackError: string | null;
 };
 
@@ -151,6 +154,8 @@ export type ReviewInteractionAction =
   | { readonly type: "teachBackSubmitted"; readonly attempt: TeachBackAttempt }
   | { readonly type: "teachBackSummarizing" }
   | { readonly type: "teachBackSummarized"; readonly attempt: TeachBackAttempt }
+  | { readonly type: "teachBackGapProposing" }
+  | { readonly type: "teachBackGapProposed"; readonly proposal: TeachBackGapCandidateResult }
   | { readonly type: "teachBackFailed"; readonly message: string };
 
 export function createInitialReviewInteractionState(contextId: string): ReviewInteractionState {
@@ -189,6 +194,8 @@ export function createInitialReviewInteractionState(contextId: string): ReviewIn
     teachBackStarting: false,
     teachBackSubmitting: false,
     teachBackSummarizing: false,
+    teachBackGapProposing: false,
+    teachBackGapProposal: null,
     teachBackError: null
   };
 }
@@ -451,12 +458,26 @@ export function reviewInteractionReducer(
         teachBackSummarizing: false,
         teachBackError: null
       };
+    case "teachBackGapProposing":
+      return {
+        ...state,
+        teachBackGapProposing: true,
+        teachBackError: null
+      };
+    case "teachBackGapProposed":
+      return {
+        ...state,
+        teachBackGapProposing: false,
+        teachBackGapProposal: action.proposal,
+        teachBackError: null
+      };
     case "teachBackFailed":
       return {
         ...state,
         teachBackStarting: false,
         teachBackSubmitting: false,
         teachBackSummarizing: false,
+        teachBackGapProposing: false,
         teachBackError: action.message
       };
   }
@@ -649,6 +670,8 @@ function resetCardInteraction(state: ReviewInteractionState, card: ReviewCard): 
     teachBackStarting: false,
     teachBackSubmitting: false,
     teachBackSummarizing: false,
+    teachBackGapProposing: false,
+    teachBackGapProposal: null,
     teachBackError: null,
     draft: createDraft(card.promptInstance)
   };

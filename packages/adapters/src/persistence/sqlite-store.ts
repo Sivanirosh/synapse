@@ -77,6 +77,8 @@ import type {
   RecordFeedbackVerdictInput,
   RebuildSemanticMemoryIndexInput,
   PreviewAuthoringRunInput,
+  ProposeTeachBackGapCandidateInput,
+  ProposeTeachBackGapCandidateResult,
   RatifyRetrievalFacetInput,
   RetrievalFacet,
   RetrievalFacetCandidate,
@@ -319,6 +321,7 @@ export type TeachBackStore = {
   readonly getLatestTeachBackAttemptForRetrievalFacet: (retrievalFacetId: string) => TeachBackAttempt | undefined;
   readonly submitTeachBackExplanation: (input: SubmitTeachBackExplanationInput) => SubmitTeachBackExplanationResult;
   readonly completeTeachBackAttempt: (input: CompleteTeachBackAttemptInput) => CompleteTeachBackAttemptResult;
+  readonly proposeTeachBackGapCandidate: (input: ProposeTeachBackGapCandidateInput) => ProposeTeachBackGapCandidateResult;
 };
 
 export type StatisticsStore = {
@@ -2661,6 +2664,114 @@ class SqliteLearningEvidenceStore implements SynapsePersistenceStore {
     return {
       attempt: this.getTeachBackAttempt(attempt.id)!,
       summary
+    };
+  }
+
+  proposeTeachBackGapCandidate(input: ProposeTeachBackGapCandidateInput): ProposeTeachBackGapCandidateResult {
+    const attempt = this.getTeachBackAttempt(input.attemptId);
+    const proposedAt = normalizeTeachBackDate(input.proposedAt ?? new Date().toISOString(), "proposedAt");
+
+    if (!attempt) {
+      throw new TeachBackError([
+        {
+          field: "attemptId",
+          code: "not_found",
+          message: "Teach-back attempt does not exist"
+        }
+      ]);
+    }
+
+    if (!attempt.summary) {
+      throw new TeachBackError([
+        {
+          field: "attemptId",
+          code: "summary_required",
+          message: "Teach-back gap proposals require a completed summary"
+        }
+      ]);
+    }
+
+    const existingEvent = this.readLearningEvents({ aggregateId: attempt.id })
+      .find((event) => event.type === "TeachBackGapCandidateProposed");
+    const existingCandidateId = existingEvent && typeof existingEvent.payload.candidateId === "string"
+      ? existingEvent.payload.candidateId
+      : undefined;
+    const existingCandidate = existingCandidateId ? this.getRetrievalFacetCandidate(existingCandidateId) : undefined;
+    if (existingCandidate) {
+      return {
+        attempt,
+        candidate: existingCandidate,
+        reason: readStringPayload(existingEvent!.payload.reason, "reason"),
+        readyForRatification: Boolean(existingCandidate.answerKey)
+      };
+    }
+
+    const facet = this.getRetrievalFacet(attempt.retrievalFacetId);
+    if (!facet) {
+      throw new TeachBackError([
+        {
+          field: "retrievalFacetId",
+          code: "not_found",
+          message: "Review Card does not exist"
+        }
+      ]);
+    }
+
+    const gap = attempt.summary.missingPieces[0]?.trim();
+    if (!gap) {
+      throw new TeachBackError([
+        {
+          field: "summary.missingPieces",
+          code: "no_grounded_gap",
+          message: "Teach-back summary does not include a grounded gap to propose"
+        }
+      ]);
+    }
+
+    const sourceAnchorIds = attempt.summary.sourceAnchorIds.length > 0
+      ? attempt.summary.sourceAnchorIds
+      : attempt.sourceAnchorIds;
+    const candidate = this.proposeRetrievalFacet({
+      conceptId: facet.conceptId,
+      expectedRecall: gap,
+      answerKey: {
+        expected: gap,
+        sourceAnchorIds
+      },
+      promptFormatPolicy: {
+        primary: "recall",
+        alternates: [],
+        recall: {
+          promptText: "What gap did Teach-back identify for this Review Card?"
+        }
+      },
+      sourceAnchorIds
+    });
+    const reason = "gap found during Teach-back";
+
+    this.appendLearningEvent({
+      type: "TeachBackGapCandidateProposed",
+      category: "ratification",
+      aggregateId: attempt.id,
+      studyContextId: attempt.studyContextId,
+      payload: {
+        attemptId: attempt.id,
+        retrievalFacetId: attempt.retrievalFacetId,
+        candidateId: candidate.id,
+        reason,
+        summaryId: attempt.summary.id,
+        missingPiece: gap,
+        sourceAnchorIds,
+        readyForRatification: true
+      },
+      occurredAt: proposedAt
+    });
+
+    return {
+      attempt: this.getTeachBackAttempt(attempt.id)!,
+      candidate,
+      reason,
+      readyForRatification: true
     };
   }
 

@@ -49,6 +49,7 @@ import {
   openLocalModelFolderRoute,
   openChatDockRoute,
   previewAuthoringRunRoute,
+  proposeTeachBackGapCandidateRoute,
   querySemanticMemoryIndexRoute,
   ratifyRetrievalFacetRoute,
   readLocalModelLibrary,
@@ -418,6 +419,16 @@ export function createSynapseLocalApi(options: SynapseLocalApiOptions = {}): Syn
             await completeTeachBackAttemptRoute({
               store,
               modelGateway,
+              attemptId: parts[2]!,
+              now
+            })
+          );
+        }
+
+        if (request.method === "POST" && parts.length === 4 && parts[0] === "teach-back" && parts[1] === "attempts" && parts[3] === "gap-candidate") {
+          return routeResponse(
+            proposeTeachBackGapCandidateRoute({
+              store,
               attemptId: parts[2]!,
               now
             })
@@ -1044,6 +1055,7 @@ function createApiIndex() {
       latestTeachBackAttempt: "GET /api/review-cards/:reviewCardId/teach-back/attempts/latest",
       teachBackExplanation: "POST /api/teach-back/attempts/:attemptId/explanation",
       teachBackSummary: "POST /api/teach-back/attempts/:attemptId/summary",
+      teachBackGapCandidate: "POST /api/teach-back/attempts/:attemptId/gap-candidate",
       studyContexts: "GET/POST /api/study-contexts",
       studyContext: "GET/PATCH /api/study-contexts/:studyContextId",
       archiveStudyContext: "POST /api/study-contexts/:studyContextId/archive",

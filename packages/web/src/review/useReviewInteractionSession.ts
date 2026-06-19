@@ -42,6 +42,7 @@ export type ReviewInteractionCommands = {
   readonly setTeachBackDraft: (draft: string) => void;
   readonly submitTeachBackExplanation: () => Promise<void>;
   readonly completeTeachBackAttempt: () => Promise<void>;
+  readonly proposeTeachBackGapCandidate: () => Promise<void>;
 };
 
 export type ReviewInteractionSession = {
@@ -381,6 +382,19 @@ export function useReviewInteractionSession({
     }
   }, [client, state.teachBackAttempt, state.teachBackSummarizing]);
 
+  const proposeTeachBackGapCandidate = useCallback(async () => {
+    const attempt = state.teachBackAttempt;
+    if (!attempt?.summary || state.teachBackGapProposal || state.teachBackGapProposing) return;
+
+    dispatch({ type: "teachBackGapProposing" });
+    try {
+      const proposal = await client.proposeTeachBackGapCandidate(attempt.id);
+      dispatch({ type: "teachBackGapProposed", proposal });
+    } catch (caught) {
+      dispatch({ type: "teachBackFailed", message: caught instanceof Error ? caught.message : "Teach-back gap proposal could not be created." });
+    }
+  }, [client, state.teachBackAttempt, state.teachBackGapProposal, state.teachBackGapProposing]);
+
   const startFreshReviewFollowUpThread = useCallback(async () => {
     if (!state.sessionId || !state.feedbackVerdict || !state.submittedPayload) {
       throw new Error("Feedback verdict required before follow-up.");
@@ -448,7 +462,8 @@ export function useReviewInteractionSession({
     startTeachBack,
     setTeachBackDraft,
     submitTeachBackExplanation,
-    completeTeachBackAttempt
+    completeTeachBackAttempt,
+    proposeTeachBackGapCandidate
   }), [
     advance,
     advanceScaffold,
@@ -462,6 +477,7 @@ export function useReviewInteractionSession({
     submitResponse,
     submitTeachBackExplanation,
     completeTeachBackAttempt,
+    proposeTeachBackGapCandidate,
     toggleOutcomeOverride,
     togglePromptProblem,
     toggleReveal

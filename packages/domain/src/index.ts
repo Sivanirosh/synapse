@@ -634,6 +634,18 @@ export type CompleteTeachBackAttemptResult = {
   readonly summary: TeachBackSummary;
 };
 
+export type ProposeTeachBackGapCandidateInput = {
+  readonly attemptId: string;
+  readonly proposedAt?: string;
+};
+
+export type ProposeTeachBackGapCandidateResult = {
+  readonly attempt: TeachBackAttempt;
+  readonly candidate: RetrievalFacetCandidate;
+  readonly reason: string;
+  readonly readyForRatification: boolean;
+};
+
 export type RecordFeedbackVerdictInput = {
   readonly jobId: string;
   readonly verdict: Omit<

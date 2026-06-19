@@ -4,7 +4,8 @@ import type {
   GetLatestTeachBackAttemptResult,
   StartTeachBackAttemptResult,
   SubmitTeachBackExplanationRequest,
-  SubmitTeachBackExplanationResult
+  SubmitTeachBackExplanationResult,
+  TeachBackGapCandidateResult
 } from "@synapse/contracts";
 import type { ModelGateway } from "@synapse/domain/model-gateway";
 import type { RouteResult } from "./study-contexts.ts";
@@ -137,6 +138,24 @@ export async function completeTeachBackAttemptRoute(request: {
         attemptId: request.attemptId,
         summary,
         completedAt: request.now
+      })
+    };
+  } catch (error) {
+    return teachBackRouteError(error);
+  }
+}
+
+export function proposeTeachBackGapCandidateRoute(request: {
+  readonly store: SynapsePersistenceStore;
+  readonly attemptId: string;
+  readonly now: string;
+}): RouteResult<TeachBackGapCandidateResult | { readonly error: RouteErrorBody }> {
+  try {
+    return {
+      status: 201,
+      body: request.store.proposeTeachBackGapCandidate({
+        attemptId: request.attemptId,
+        proposedAt: request.now
       })
     };
   } catch (error) {

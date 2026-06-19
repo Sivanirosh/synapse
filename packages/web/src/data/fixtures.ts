@@ -55,6 +55,7 @@ import type { DataClient, FeedbackJobSnapshot, ReviewSessionView, VoiceTranscrip
 const RENDERED_AT = "2026-05-31T12:00:00.000Z";
 const FIXTURE_TEACH_BACK_QUESTION_CAP = 3;
 const fixtureTeachBackAttempts = new Map<string, TeachBackAttempt>();
+const fixtureTeachBackGapCandidates = new Map<string, Awaited<ReturnType<DataClient["proposeTeachBackGapCandidate"]>>>();
 
 const CONTEXTS: StudyContextSummary[] = [
   createFixtureDeck({ id: "ctx-bayes", name: "Bayes revision", mode: "personal", studyLanguage: "en", due: 5, facets: 48, retention: 0.86 }),
@@ -1547,6 +1548,38 @@ export const fixtureDataClient: DataClient & {
     };
     fixtureTeachBackAttempts.set(attempt.id, completedAttempt);
     return { attempt: completedAttempt, summary };
+  },
+  proposeTeachBackGapCandidate(attemptId: string) {
+    const attempt = fixtureTeachBackAttempts.get(attemptId);
+    if (!attempt?.summary) throw new Error("Teach-back summary required before proposing a gap card");
+    const existing = fixtureTeachBackGapCandidates.get(attemptId);
+    if (existing) return existing;
+    const missingPiece = attempt.summary.missingPieces[0] ?? "Review the missing Teach-back gap.";
+    const result = {
+      attempt,
+      candidate: {
+        id: `${attemptId}_gap_candidate`,
+        conceptId: `concept_${attempt.retrievalFacetId}`,
+        studyContextId: attempt.studyContextId,
+        expectedRecall: missingPiece,
+        answerKey: {
+          expected: missingPiece,
+          sourceAnchorIds: attempt.summary.sourceAnchorIds
+        },
+        promptFormatPolicy: {
+          primary: "recall" as const,
+          alternates: [],
+          recall: { promptText: "What gap did Teach-back identify for this Review Card?" }
+        },
+        sourceAnchorIds: attempt.summary.sourceAnchorIds,
+        status: "candidate" as const,
+        createdAt: RENDERED_AT
+      },
+      reason: "gap found during Teach-back",
+      readyForRatification: true
+    };
+    fixtureTeachBackGapCandidates.set(attemptId, result);
+    return result;
   },
   getAuthoringWorkspace(studyContextId: string): AuthoringWorkspaceState {
     return buildAuthoringWorkspace(studyContextId);

@@ -270,6 +270,83 @@ describe("Teach-back routes", () => {
     expect(api.store.getOpenLearnerModel({ studyContextId: seeded.deckId, now: "2026-05-31T12:00:00.000Z" }).concepts[0]?.efficacyEvidenceCounts.candid_question).toBe(1);
   });
 
+  it("proposes a ratifiable candidate from a Teach-back gap without scheduling it", async () => {
+    const modelGateway: ModelGateway = {
+      async run(request) {
+        if (request.model.includes("teach-back-summary")) {
+          const text = JSON.stringify({
+            explainedWell: ["You explained that evidence changes a prior belief."],
+            missingPieces: ["Posterior is proportional to likelihood times prior."],
+            misconceptionTags: ["posterior-relation-missing"],
+            sourceAnchorIds: [],
+            suggestedMemoryOutcome: "Hard",
+            summaryText: "The gap is the exact posterior-likelihood-prior relation. Suggested outcome is advisory only."
+          });
+          return {
+            id: "teach-back-summary-gap",
+            model: request.model,
+            text,
+            chunks: [
+              { type: "text-delta", text },
+              { type: "finish", finishReason: "stop" }
+            ],
+            finishReason: "stop"
+          };
+        }
+        const text = JSON.stringify({ question: "What changed after evidence?", answerWithheld: true });
+        return {
+          id: "question",
+          model: request.model,
+          text,
+          chunks: [
+            { type: "text-delta", text },
+            { type: "finish", finishReason: "stop" }
+          ],
+          finishReason: "stop"
+        };
+      }
+    };
+    const api = createTestApi({ modelGateway });
+    const seeded = seedReviewCard(api);
+    const started = await postJson<{ readonly attempt: { readonly id: string } }>(
+      api,
+      `/api/review-cards/${seeded.reviewCardId}/teach-back/attempts`,
+      {}
+    );
+    await postJson(api, `/api/teach-back/attempts/${started.attempt.id}/explanation`, {
+      explanation: "Bayes updates a prior after evidence."
+    });
+    await postJson(api, `/api/teach-back/attempts/${started.attempt.id}/summary`, {});
+    const beforeScheduledCount = api.store.listScheduledRetrievalFacets(seeded.deckId).length;
+
+    const proposed = await postJson<{
+      readonly candidate: { readonly id: string; readonly expectedRecall: string; readonly answerKey?: { readonly expected: string }; readonly status: string };
+      readonly reason: string;
+      readonly readyForRatification: boolean;
+    }>(api, `/api/teach-back/attempts/${started.attempt.id}/gap-candidate`, {});
+
+    expect(proposed).toMatchObject({
+      candidate: {
+        expectedRecall: "Posterior is proportional to likelihood times prior.",
+        answerKey: { expected: "Posterior is proportional to likelihood times prior." },
+        status: "candidate"
+      },
+      reason: "gap found during Teach-back",
+      readyForRatification: true
+    });
+    expect(api.store.listScheduledRetrievalFacets(seeded.deckId)).toHaveLength(beforeScheduledCount);
+    expect(api.store.readLearningEvents({ aggregateId: started.attempt.id })).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        type: "TeachBackGapCandidateProposed",
+        payload: expect.objectContaining({
+          candidateId: proposed.candidate.id,
+          reason: "gap found during Teach-back",
+          readyForRatification: true
+        })
+      })
+    ]));
+  });
+
   it("rejects invalid Teach-back summaries before persistence", async () => {
     const modelGateway: ModelGateway = {
       async run(request) {

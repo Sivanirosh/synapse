@@ -105,6 +105,8 @@ test("local API backed review records response, feedback, memory outcome, and in
   await page.getByRole("button", { name: "Create Teach-back summary" }).click();
   await expect(page.getByText("Teach-back summary")).toBeVisible();
   await expect(page.getByText(/advisory only/)).toBeVisible();
+  await page.getByRole("button", { name: "Send gap to Ratification" }).click();
+  await expect(page.getByText(/Gap sent to Ratification/)).toBeVisible();
   await page.reload();
   await page.getByRole("button", { name: "Study now" }).click();
   await expect(page.getByRole("heading", { name: "Write the answer from memory." })).toBeVisible();
