@@ -112,6 +112,27 @@ export function useReviewInteractionSession({
   }, [client, contextId]);
 
   useEffect(() => {
+    const reviewCardId = state.card?.facetId;
+    if (!reviewCardId || state.teachBackAttempt) return undefined;
+    const activeReviewCardId = reviewCardId;
+    let cancelled = false;
+
+    async function loadTeachBackAttempt() {
+      try {
+        const attempt = await client.getLatestTeachBackAttempt(activeReviewCardId);
+        if (!cancelled && attempt) dispatch({ type: "teachBackRestored", attempt });
+      } catch {
+        // Teach-back restore is opportunistic view state; review can continue without it.
+      }
+    }
+
+    void loadTeachBackAttempt();
+    return () => {
+      cancelled = true;
+    };
+  }, [client, state.card?.facetId, state.teachBackAttempt]);
+
+  useEffect(() => {
     if (!state.feedbackJobId || state.feedbackState !== "pending") return undefined;
 
     let cancelled = false;
@@ -335,7 +356,7 @@ export function useReviewInteractionSession({
   const submitTeachBackExplanation = useCallback(async () => {
     const attempt = state.teachBackAttempt;
     const explanation = state.teachBackDraft.trim();
-    if (!attempt || !explanation || state.teachBackSubmitting) return;
+    if (!attempt || attempt.status === "turn_cap_reached" || !explanation || state.teachBackSubmitting) return;
 
     dispatch({ type: "teachBackSubmitting" });
     try {

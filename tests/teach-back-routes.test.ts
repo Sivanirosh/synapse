@@ -35,7 +35,7 @@ describe("Teach-back routes", () => {
     });
   });
 
-  it("returns stable 422 errors for empty or duplicate Teach-back explanations", async () => {
+  it("returns stable 422 errors for empty input and attempts past the Teach-back turn cap", async () => {
     const api = createTestApi();
     const seeded = seedReviewCard(api);
     const started = await postJson<{ readonly attempt: { readonly id: string } }>(
@@ -58,15 +58,21 @@ describe("Teach-back routes", () => {
     await postJson(api, `/api/teach-back/attempts/${started.attempt.id}/explanation`, {
       explanation: "Bayes updates what I believed before after seeing evidence."
     });
-    const duplicate = await postJsonRaw(api, `/api/teach-back/attempts/${started.attempt.id}/explanation`, {
-      explanation: "A second explanation should not replace the first."
+    await postJson(api, `/api/teach-back/attempts/${started.attempt.id}/explanation`, {
+      explanation: "The prior changes because evidence points to one outcome."
+    });
+    await postJson(api, `/api/teach-back/attempts/${started.attempt.id}/explanation`, {
+      explanation: "A positive test result changes a disease prior."
+    });
+    const overCap = await postJsonRaw(api, `/api/teach-back/attempts/${started.attempt.id}/explanation`, {
+      explanation: "One more answer should wait for summary mode."
     });
 
-    expect(duplicate.status).toBe(422);
-    expect(await duplicate.json()).toMatchObject({
+    expect(overCap.status).toBe(422);
+    expect(await overCap.json()).toMatchObject({
       error: {
         code: "invalid_teach_back_request",
-        issues: [expect.objectContaining({ field: "attemptId", code: "already_answered" })]
+        issues: [expect.objectContaining({ field: "attemptId", code: "turn_cap_reached" })]
       }
     });
   });
@@ -123,6 +129,106 @@ describe("Teach-back routes", () => {
       fallback: false,
       modelResponseId: "teach-back-model-question-1",
       model: "local-learning-copilot-teach-back-question"
+    });
+  });
+
+  it("supports a capped multi-turn Teach-back loop re-anchored to prior turns", async () => {
+    const requests: ModelGatewayRequest[] = [];
+    const modelGateway: ModelGateway = {
+      async run(request) {
+        requests.push(request);
+        const text = JSON.stringify({
+          question: `Question ${requests.length}?`,
+          answerWithheld: true
+        });
+
+        return {
+          id: `teach-back-model-question-${requests.length}`,
+          model: request.model,
+          text,
+          chunks: [
+            { type: "text-delta", text },
+            { type: "finish", finishReason: "stop" }
+          ],
+          finishReason: "stop"
+        };
+      }
+    };
+    const api = createTestApi({ modelGateway });
+    const seeded = seedReviewCard(api);
+    const started = await postJson<{ readonly attempt: { readonly id: string } }>(
+      api,
+      `/api/review-cards/${seeded.reviewCardId}/teach-back/attempts`,
+      {}
+    );
+
+    const first = await postJson<{
+      readonly attempt: { readonly status: string; readonly turns: readonly { readonly role: string; readonly text: string }[] };
+      readonly assistantQuestion: { readonly text: string };
+    }>(api, `/api/teach-back/attempts/${started.attempt.id}/explanation`, {
+      explanation: "Bayes updates a prior after evidence."
+    });
+    const second = await postJson<typeof first>(api, `/api/teach-back/attempts/${started.attempt.id}/explanation`, {
+      explanation: "The prior changes because evidence supports some outcomes more than others."
+    });
+    const third = await postJson<typeof first>(api, `/api/teach-back/attempts/${started.attempt.id}/explanation`, {
+      explanation: "For a medical test, a positive result changes the prior chance of disease."
+    });
+
+    expect(first.assistantQuestion.text).toBe("Question 1?");
+    expect(second.assistantQuestion.text).toBe("Question 2?");
+    expect(third.assistantQuestion.text).toBe("Question 3?");
+    expect(third.attempt.status).toBe("turn_cap_reached");
+    expect(third.attempt.turns.map((turn) => turn.role)).toEqual([
+      "learner",
+      "assistant",
+      "learner",
+      "assistant",
+      "learner",
+      "assistant"
+    ]);
+    expect(requests).toHaveLength(3);
+    const secondPayload = JSON.parse(requests[1]!.messages.find((message) => message.role === "user")!.content);
+    expect(secondPayload).toMatchObject({
+      learnerExplanation: "The prior changes because evidence supports some outcomes more than others.",
+      turnHistory: [
+        expect.objectContaining({ role: "learner", text: "Bayes updates a prior after evidence." }),
+        expect.objectContaining({ role: "assistant", text: "Question 1?" })
+      ]
+    });
+  });
+
+  it("returns the latest Teach-back attempt for a Review Card after multiple turns", async () => {
+    const api = createTestApi();
+    const seeded = seedReviewCard(api);
+    const started = await postJson<{ readonly attempt: { readonly id: string } }>(
+      api,
+      `/api/review-cards/${seeded.reviewCardId}/teach-back/attempts`,
+      {}
+    );
+    await postJson(api, `/api/teach-back/attempts/${started.attempt.id}/explanation`, {
+      explanation: "Bayes updates a prior after evidence."
+    });
+    await postJson(api, `/api/teach-back/attempts/${started.attempt.id}/explanation`, {
+      explanation: "Evidence changes how plausible the prior is."
+    });
+
+    const latest = await getJson<{
+      readonly attempt?: {
+        readonly id: string;
+        readonly retrievalFacetId: string;
+        readonly turns: readonly unknown[];
+      };
+    }>(api, `/api/review-cards/${seeded.reviewCardId}/teach-back/attempts/latest`);
+
+    expect(latest.attempt).toMatchObject({
+      id: started.attempt.id,
+      retrievalFacetId: seeded.reviewCardId,
+      turns: expect.arrayContaining([
+        expect.objectContaining({ role: "learner", text: "Bayes updates a prior after evidence." }),
+        expect.objectContaining({ role: "assistant" }),
+        expect.objectContaining({ role: "learner", text: "Evidence changes how plausible the prior is." })
+      ])
     });
   });
 
@@ -284,6 +390,12 @@ function seedReviewCard(api: ReturnType<typeof createSynapseLocalApi>) {
     deckId: deck.id,
     reviewCardId: facet.id
   };
+}
+
+async function getJson<T>(api: ReturnType<typeof createSynapseLocalApi>, path: string): Promise<T> {
+  const response = await api.handle(new Request(`http://127.0.0.1${path}`));
+  expect(response.status).toBeLessThan(300);
+  return await response.json() as T;
 }
 
 async function postJson<T>(api: ReturnType<typeof createSynapseLocalApi>, path: string, body: unknown): Promise<T> {

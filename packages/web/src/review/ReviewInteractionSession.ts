@@ -144,6 +144,7 @@ export type ReviewInteractionAction =
   | { readonly type: "followUpSendingFinished" }
   | { readonly type: "teachBackStarting" }
   | { readonly type: "teachBackStarted"; readonly attempt: TeachBackAttempt }
+  | { readonly type: "teachBackRestored"; readonly attempt: TeachBackAttempt }
   | { readonly type: "teachBackDraftChanged"; readonly draft: string }
   | { readonly type: "teachBackSubmitting" }
   | { readonly type: "teachBackSubmitted"; readonly attempt: TeachBackAttempt }
@@ -405,6 +406,13 @@ export function reviewInteractionReducer(
         ...state,
         teachBackAttempt: action.attempt,
         teachBackStarting: false,
+        teachBackError: null
+      };
+    case "teachBackRestored":
+      if (!state.card || state.teachBackAttempt || action.attempt.retrievalFacetId !== state.card.facetId) return state;
+      return {
+        ...state,
+        teachBackAttempt: action.attempt,
         teachBackError: null
       };
     case "teachBackDraftChanged":

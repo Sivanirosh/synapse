@@ -96,6 +96,7 @@ type BrowserDemoState = {
   readonly reviewedCardIds: Record<string, readonly string[]>;
   readonly learnerResponses: Record<string, LearnerResponse>;
   readonly feedbackJobs: Record<string, FeedbackJobRecord>;
+  readonly teachBackAttempts: Record<string, TeachBackAttempt>;
   readonly chatThreads: Record<string, ChatDockThread>;
   readonly recent: readonly string[];
 };
@@ -623,7 +624,9 @@ export function createBrowserDemoDataClient(options: BrowserDemoDataClientOption
     startTeachBackAttempt(reviewCardId: string): TeachBackAttempt {
       const card = state.cards.find((item) => item.facetId === reviewCardId);
       if (!card) throw new Error("Review Card does not exist");
-      return {
+      const existing = Object.values(state.teachBackAttempts).reverse().find((attempt: TeachBackAttempt) => attempt.retrievalFacetId === reviewCardId);
+      if (existing && existing.status !== "turn_cap_reached") return existing;
+      const attempt: TeachBackAttempt = {
         id: `teach_back_${reviewCardId}`,
         studyContextId: card.promptInstance.studyContextId,
         retrievalFacetId: card.facetId,
@@ -635,44 +638,48 @@ export function createBrowserDemoDataClient(options: BrowserDemoDataClientOption
         updatedAt: now(),
         turns: []
       };
+      updateState((currentState) => ({
+        ...currentState,
+        teachBackAttempts: { ...currentState.teachBackAttempts, [attempt.id]: attempt }
+      }));
+      return attempt;
+    },
+    getLatestTeachBackAttempt(reviewCardId: string): TeachBackAttempt | undefined {
+      return Object.values(state.teachBackAttempts).reverse().find((attempt: TeachBackAttempt) => attempt.retrievalFacetId === reviewCardId);
     },
     submitTeachBackExplanation(attemptId: string, explanation: string): SubmitTeachBackExplanationResult {
-      const reviewCardId = attemptId.replace(/^teach_back_/, "");
-      const card = state.cards.find((item) => item.facetId === reviewCardId);
-      if (!card) throw new Error("Review Card does not exist");
-      const attempt: TeachBackAttempt = {
-        id: attemptId,
-        studyContextId: card.promptInstance.studyContextId,
-        retrievalFacetId: card.facetId,
-        answerKey: card.promptInstance.answerKey,
-        sourceAnchorIds: card.promptInstance.references.sourceAnchorIds,
-        status: "awaiting_explanation",
-        prompt: "Explain this Review Card to a curious beginner. I will ask one question if anything is unclear.",
-        createdAt: now(),
-        updatedAt: now(),
-        turns: []
-      };
+      const attempt = state.teachBackAttempts[attemptId];
+      if (!attempt) throw new Error("Teach-back attempt does not exist");
+      if (attempt.status === "turn_cap_reached") throw new Error("Teach-back turn cap reached");
+      const assistantQuestionCount = attempt.turns.filter((turn) => turn.role === "assistant").length;
       const learnerTurn = {
-        id: `${attemptId}_learner`,
+        id: `${attemptId}_learner_${attempt.turns.length + 1}`,
         role: "learner" as const,
         kind: "explanation" as const,
         text: explanation.trim(),
         createdAt: now()
       };
       const assistantQuestion = {
-        id: `${attemptId}_assistant`,
+        id: `${attemptId}_assistant_${assistantQuestionCount + 1}`,
         role: "assistant" as const,
         kind: "candid_question" as const,
-        text: "Can you give a concrete example and explain why your explanation would still work there?",
+        text: assistantQuestionCount === 0
+          ? "Can you give a concrete example and explain why your explanation would still work there?"
+          : `Can you repair that with one more concrete detail (${assistantQuestionCount + 1})?`,
         createdAt: now()
       };
+      const nextAttempt: TeachBackAttempt = {
+        ...attempt,
+        status: assistantQuestionCount + 1 >= 3 ? "turn_cap_reached" : "question_asked",
+        turns: [...attempt.turns, learnerTurn, assistantQuestion],
+        updatedAt: now()
+      };
+      updateState((currentState) => ({
+        ...currentState,
+        teachBackAttempts: { ...currentState.teachBackAttempts, [attempt.id]: nextAttempt }
+      }));
       return {
-        attempt: {
-          ...attempt,
-          status: "question_asked",
-          turns: [learnerTurn, assistantQuestion],
-          updatedAt: now()
-        },
+        attempt: nextAttempt,
         learnerTurn,
         assistantQuestion
       };
@@ -967,6 +974,7 @@ function seedBrowserDemoState(): BrowserDemoState {
     reviewedCardIds: {},
     learnerResponses: {},
     feedbackJobs: {},
+    teachBackAttempts: {},
     chatThreads: {},
     recent: fixtureDashboard.recent
   };

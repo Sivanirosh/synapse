@@ -485,7 +485,7 @@ export type FeedbackVerdict = {
   readonly createdAt: string;
 };
 
-export type TeachBackAttemptStatus = "awaiting_explanation" | "question_asked";
+export type TeachBackAttemptStatus = "awaiting_explanation" | "question_asked" | "turn_cap_reached";
 
 export type TeachBackTurn = {
   readonly id: string;
@@ -510,6 +510,10 @@ export type TeachBackAttempt = {
 
 export type StartTeachBackAttemptResult = {
   readonly attempt: TeachBackAttempt;
+};
+
+export type GetLatestTeachBackAttemptResult = {
+  readonly attempt?: TeachBackAttempt;
 };
 
 export type SubmitTeachBackExplanationRequest = {

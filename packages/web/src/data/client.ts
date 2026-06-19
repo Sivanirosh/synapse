@@ -63,6 +63,7 @@ function createUnavailableDataClient(): DataClient {
     submitMemoryOutcome: fail,
     submitCalibrationOutcome: fail,
     startTeachBackAttempt: fail,
+    getLatestTeachBackAttempt: fail,
     submitTeachBackExplanation: fail,
     getAuthoringWorkspace: fail,
     addSourceToInbox: fail,

@@ -139,6 +139,7 @@ const SOURCE_CLASSIFICATIONS = new Set([
   "unclassified"
 ]);
 const TEACH_BACK_PROMPT = "Explain this Review Card to a curious beginner. I will ask one question if anything is unclear.";
+const TEACH_BACK_ASSISTANT_QUESTION_CAP = 3;
 
 export class LearningEvidenceValidationError extends Error {
   constructor(message: string) {
@@ -312,6 +313,7 @@ export type FeedbackStore = {
 export type TeachBackStore = {
   readonly startTeachBackAttempt: (input: StartTeachBackAttemptInput) => StartTeachBackAttemptResult;
   readonly getTeachBackAttempt: (attemptId: string) => TeachBackAttempt | undefined;
+  readonly getLatestTeachBackAttemptForRetrievalFacet: (retrievalFacetId: string) => TeachBackAttempt | undefined;
   readonly submitTeachBackExplanation: (input: SubmitTeachBackExplanationInput) => SubmitTeachBackExplanationResult;
 };
 
@@ -2436,14 +2438,22 @@ class SqliteLearningEvidenceStore implements SynapsePersistenceStore {
       retrievalFacetId,
       answerKey: started.payload.answerKey as unknown as AnswerKey,
       sourceAnchorIds,
-      status: turns.some((turn) => turn.role === "assistant" && turn.kind === "candid_question")
-        ? "question_asked"
-        : "awaiting_explanation",
+      status: teachBackAttemptStatus(turns),
       prompt,
       createdAt: started.occurredAt,
       updatedAt: latest.occurredAt,
       turns
     };
+  }
+
+  getLatestTeachBackAttemptForRetrievalFacet(retrievalFacetId: string): TeachBackAttempt | undefined {
+    const started = this.readLearningEvents()
+      .filter((event) => event.type === "TeachBackAttemptStarted")
+      .filter((event) => readStringPayload(event.payload.retrievalFacetId, "retrievalFacetId") === retrievalFacetId)
+      .at(-1);
+    const attemptId = started ? readStringPayload(started.payload.attemptId, "attemptId") : undefined;
+
+    return attemptId ? this.getTeachBackAttempt(attemptId) : undefined;
   }
 
   submitTeachBackExplanation(input: SubmitTeachBackExplanationInput): SubmitTeachBackExplanationResult {
@@ -2461,12 +2471,22 @@ class SqliteLearningEvidenceStore implements SynapsePersistenceStore {
       ]);
     }
 
-    if (attempt.turns.length > 0) {
+    if (attempt.status === "turn_cap_reached") {
       throw new TeachBackError([
         {
           field: "attemptId",
-          code: "already_answered",
-          message: "This Teach-back attempt already has a learner explanation"
+          code: "turn_cap_reached",
+          message: "This Teach-back attempt has reached the question cap"
+        }
+      ]);
+    }
+
+    if (attempt.turns.at(-1)?.role === "learner") {
+      throw new TeachBackError([
+        {
+          field: "attemptId",
+          code: "question_pending",
+          message: "This Teach-back attempt is already waiting on an assistant question"
         }
       ]);
     }
@@ -2534,7 +2554,10 @@ class SqliteLearningEvidenceStore implements SynapsePersistenceStore {
           ...(questionSource.fallbackReason ? { fallbackReason: questionSource.fallbackReason } : {}),
           ...(questionSource.modelResponseId ? { modelResponseId: questionSource.modelResponseId } : {}),
           ...(questionSource.model ? { model: questionSource.model } : {}),
-          message: assistantQuestion.text
+          message: assistantQuestion.text,
+          assistantQuestionNumber: teachBackAssistantQuestionCount(attempt.turns) + 1,
+          turnCap: TEACH_BACK_ASSISTANT_QUESTION_CAP,
+          turnCapReached: teachBackAssistantQuestionCount(attempt.turns) + 1 >= TEACH_BACK_ASSISTANT_QUESTION_CAP
         },
         occurredAt: assistantQuestion.createdAt
       });
@@ -5005,6 +5028,15 @@ function isTeachBackTurnPayload(value: unknown): value is TeachBackTurn {
     (turn.kind === "explanation" || turn.kind === "candid_question") &&
     typeof turn.text === "string" &&
     typeof turn.createdAt === "string";
+}
+
+function teachBackAssistantQuestionCount(turns: readonly TeachBackTurn[]): number {
+  return turns.filter((turn) => turn.role === "assistant" && turn.kind === "candid_question").length;
+}
+
+function teachBackAttemptStatus(turns: readonly TeachBackTurn[]): TeachBackAttempt["status"] {
+  if (teachBackAssistantQuestionCount(turns) >= TEACH_BACK_ASSISTANT_QUESTION_CAP) return "turn_cap_reached";
+  return turns.at(-1)?.role === "assistant" ? "question_asked" : "awaiting_explanation";
 }
 
 function normalizeTeachBackText(value: unknown, field: string): string {

@@ -93,8 +93,20 @@ test("local API backed review records response, feedback, memory outcome, and in
   await expect(page.getByText("Explain this Review Card to a curious beginner. I will ask one question if anything is unclear.")).toBeVisible();
   await page.getByLabel("Teach-back explanation").fill("Bayes updates a prior belief after evidence arrives.");
   await page.getByRole("button", { name: "Send explanation" }).click();
-  await expect(page.getByText(/Can you give a concrete example/)).toBeVisible();
+  await expect(page.getByText(/Can you give a concrete example/)).toHaveCount(1);
   await expect(page.getByText(/Posterior is proportional to likelihood times prior/)).toHaveCount(0);
+  await page.getByLabel("Teach-back explanation").fill("Evidence makes some outcomes more plausible than the prior alone.");
+  await page.getByRole("button", { name: "Send explanation" }).click();
+  await expect(page.getByText(/Can you give a concrete example/)).toHaveCount(2);
+  await page.getByLabel("Teach-back explanation").fill("For a medical test, a positive result changes the prior chance of disease.");
+  await page.getByRole("button", { name: "Send explanation" }).click();
+  await expect(page.getByText(/Can you give a concrete example/)).toHaveCount(3);
+  await expect(page.getByText(/Teach-back practice is capped here/)).toBeVisible();
+  await page.reload();
+  await page.getByRole("button", { name: "Study now" }).click();
+  await expect(page.getByRole("heading", { name: "Write the answer from memory." })).toBeVisible();
+  await expect(page.getByText(/Can you give a concrete example/)).toHaveCount(3);
+  await expect(page.getByText(/Teach-back practice is capped here/)).toBeVisible();
 
   await page.getByLabel("Write your answer").fill("posterior is likelihood times prior");
   await page.getByRole("button", { name: "Submit answer" }).click();

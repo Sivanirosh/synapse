@@ -563,6 +563,7 @@ async function generateTeachBackQuestionWithRun(
           retrievalFacetId: input.retrievalFacetId,
           answerKey: input.answerKey,
           learnerExplanation: input.learnerExplanation,
+          turnHistory: input.turnHistory ?? [],
           sourceContext: input.sourceContext
         })
       }

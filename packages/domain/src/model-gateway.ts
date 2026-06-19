@@ -143,12 +143,19 @@ export type ModelGatewayTeachBackQuestionValue = ModelGatewayJsonObject & {
   readonly answerWithheld: true;
 };
 
+export type ModelGatewayTeachBackTurnContext = ModelGatewayJsonObject & {
+  readonly role: "learner" | "assistant";
+  readonly kind: "explanation" | "candid_question";
+  readonly text: string;
+};
+
 export type ModelGatewayTeachBackQuestionInput = {
   readonly model?: string;
   readonly attemptId: string;
   readonly retrievalFacetId: string;
   readonly answerKey: ModelGatewayJsonValue;
   readonly learnerExplanation: string;
+  readonly turnHistory?: readonly ModelGatewayTeachBackTurnContext[];
   readonly sourceContext: readonly ModelGatewayTeachBackSourceContext[];
   readonly timeoutMs?: number;
   readonly metadata?: ModelGatewayJsonObject;

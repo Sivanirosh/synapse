@@ -53,6 +53,8 @@ import type {
 import type { DataClient, FeedbackJobSnapshot, ReviewSessionView, VoiceTranscriptRouteResult } from "./types";
 
 const RENDERED_AT = "2026-05-31T12:00:00.000Z";
+const FIXTURE_TEACH_BACK_QUESTION_CAP = 3;
+const fixtureTeachBackAttempts = new Map<string, TeachBackAttempt>();
 
 const CONTEXTS: StudyContextSummary[] = [
   createFixtureDeck({ id: "ctx-bayes", name: "Bayes revision", mode: "personal", studyLanguage: "en", due: 5, facets: 48, retention: 0.86 }),
@@ -1461,7 +1463,9 @@ export const fixtureDataClient: DataClient & {
   startTeachBackAttempt(reviewCardId: string): TeachBackAttempt {
     const card = Object.values(QUEUES).flat().find((item) => item.facetId === reviewCardId);
     if (!card) throw new Error("Review Card does not exist");
-    return {
+    const existing = fixtureDataClient.getLatestTeachBackAttempt(reviewCardId) as TeachBackAttempt | undefined;
+    if (existing && existing.status !== "turn_cap_reached") return existing;
+    const attempt: TeachBackAttempt = {
       id: `teach_back_${reviewCardId}`,
       studyContextId: card.promptInstance.studyContextId,
       retrievalFacetId: card.facetId,
@@ -1473,44 +1477,43 @@ export const fixtureDataClient: DataClient & {
       updatedAt: RENDERED_AT,
       turns: []
     };
+    fixtureTeachBackAttempts.set(attempt.id, attempt);
+    return attempt;
+  },
+  getLatestTeachBackAttempt(reviewCardId: string): TeachBackAttempt | undefined {
+    return [...fixtureTeachBackAttempts.values()].reverse().find((attempt: TeachBackAttempt) => attempt.retrievalFacetId === reviewCardId);
   },
   submitTeachBackExplanation(attemptId: string, explanation: string): SubmitTeachBackExplanationResult {
-    const reviewCardId = attemptId.replace(/^teach_back_/, "");
-    const card = Object.values(QUEUES).flat().find((item) => item.facetId === reviewCardId);
-    if (!card) throw new Error("Review Card does not exist");
-    const attempt: TeachBackAttempt = {
-      id: attemptId,
-      studyContextId: card.promptInstance.studyContextId,
-      retrievalFacetId: card.facetId,
-      answerKey: card.promptInstance.answerKey,
-      sourceAnchorIds: card.promptInstance.references.sourceAnchorIds,
-      status: "awaiting_explanation",
-      prompt: "Explain this Review Card to a curious beginner. I will ask one question if anything is unclear.",
-      createdAt: RENDERED_AT,
-      updatedAt: RENDERED_AT,
-      turns: []
-    };
+    const attempt = fixtureTeachBackAttempts.get(attemptId);
+    if (!attempt) throw new Error("Teach-back attempt does not exist");
+    if (attempt.status === "turn_cap_reached") throw new Error("Teach-back turn cap reached");
+    const assistantQuestionCount = attempt.turns.filter((turn) => turn.role === "assistant").length;
     const learnerTurn = {
-      id: `${attemptId}_learner`,
+      id: `${attemptId}_learner_${attempt.turns.length + 1}`,
       role: "learner" as const,
       kind: "explanation" as const,
       text: explanation.trim(),
       createdAt: RENDERED_AT
     };
     const assistantQuestion = {
-      id: `${attemptId}_assistant`,
+      id: `${attemptId}_assistant_${assistantQuestionCount + 1}`,
       role: "assistant" as const,
       kind: "candid_question" as const,
-      text: "Can you give a concrete example and explain why your explanation would still work there?",
+      text: assistantQuestionCount === 0
+        ? "Can you give a concrete example and explain why your explanation would still work there?"
+        : `Can you repair that with one more concrete detail (${assistantQuestionCount + 1})?`,
       createdAt: RENDERED_AT
     };
+    const nextAttempt: TeachBackAttempt = {
+      ...attempt,
+      status: assistantQuestionCount + 1 >= FIXTURE_TEACH_BACK_QUESTION_CAP ? "turn_cap_reached" : "question_asked",
+      turns: [...attempt.turns, learnerTurn, assistantQuestion],
+      updatedAt: RENDERED_AT
+    };
+    fixtureTeachBackAttempts.set(attempt.id, nextAttempt);
+
     return {
-      attempt: {
-        ...attempt,
-        status: "question_asked",
-        turns: [learnerTurn, assistantQuestion],
-        updatedAt: RENDERED_AT
-      },
+      attempt: nextAttempt,
       learnerTurn,
       assistantQuestion
     };

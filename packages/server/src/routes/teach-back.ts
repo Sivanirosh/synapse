@@ -1,5 +1,6 @@
 import { LearningCopilotTutorError, TeachBackError, generateTeachBackQuestion, type SynapsePersistenceStore } from "@synapse/adapters";
 import type {
+  GetLatestTeachBackAttemptResult,
   StartTeachBackAttemptResult,
   SubmitTeachBackExplanationRequest,
   SubmitTeachBackExplanationResult
@@ -16,6 +17,18 @@ type RouteErrorBody = {
     readonly message: string;
   }[];
 };
+
+export function getLatestTeachBackAttemptRoute(request: {
+  readonly store: SynapsePersistenceStore;
+  readonly reviewCardId: string;
+}): RouteResult<GetLatestTeachBackAttemptResult> {
+  return {
+    status: 200,
+    body: {
+      attempt: request.store.getLatestTeachBackAttemptForRetrievalFacet(request.reviewCardId)
+    }
+  };
+}
 
 export function startTeachBackAttemptRoute(request: {
   readonly store: SynapsePersistenceStore;
@@ -45,7 +58,7 @@ export async function submitTeachBackExplanationRoute(request: {
   try {
     const attempt = request.store.getTeachBackAttempt(request.attemptId);
     const explanation = typeof request.body.explanation === "string" ? request.body.explanation.trim() : "";
-    const question = attempt && attempt.turns.length === 0 && explanation.length > 0
+    const question = attempt && attempt.status !== "turn_cap_reached" && attempt.turns.at(-1)?.role !== "learner" && explanation.length > 0
       ? await generateTeachBackQuestion({
         store: request.store,
         modelGateway: request.modelGateway,

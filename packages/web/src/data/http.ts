@@ -191,6 +191,11 @@ export function createHttpDataClient(baseUrl: string): DataClient {
         {}
       )).attempt;
     },
+    async getLatestTeachBackAttempt(reviewCardId: string) {
+      return (await getJson<{ attempt?: Awaited<ReturnType<DataClient["getLatestTeachBackAttempt"]>> }>(
+        `${api}/review-cards/${reviewCardId}/teach-back/attempts/latest`
+      )).attempt;
+    },
     async submitTeachBackExplanation(attemptId: string, explanation: string) {
       return postJson(`${api}/teach-back/attempts/${attemptId}/explanation`, { explanation });
     },

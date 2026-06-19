@@ -616,6 +616,7 @@ function TeachBackPanel({
   readonly onSubmit: (event: FormEvent<HTMLFormElement>) => void;
 }) {
   const text = useInterfaceText();
+  const canRespond = attempt && attempt.status !== "turn_cap_reached" && attempt.turns.at(-1)?.role !== "learner";
   return (
     <section className="review-teach-back" aria-label={text.message("review.teachBackMode")}>
       {!attempt ? (
@@ -646,7 +647,7 @@ function TeachBackPanel({
               </div>
             </article>
           ))}
-          {attempt.turns.length === 0 && (
+          {canRespond && (
             <form className="review-follow-up" onSubmit={onSubmit}>
               <label className="sr-only" htmlFor="teach-back-explanation">{text.message("review.teachBackExplanation")}</label>
               <textarea
@@ -661,6 +662,14 @@ function TeachBackPanel({
                 {submitting ? text.message("review.teachBackSending") : text.message("review.teachBackSend")}
               </Button>
             </form>
+          )}
+          {attempt.status === "turn_cap_reached" && (
+            <article className="review-msg review-msg--sy">
+              <span className="review-avatar" aria-hidden="true">Sy</span>
+              <div className="review-bubble review-bubble--sy">
+                <p>{text.message("review.teachBackCapReached")}</p>
+              </div>
+            </article>
           )}
         </div>
       )}

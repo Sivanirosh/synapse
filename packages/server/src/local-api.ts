@@ -62,6 +62,7 @@ import {
   scanLocalModelLibraryRoute,
   startAuthoringRunRoute,
   startFeedbackJobRoute,
+  getLatestTeachBackAttemptRoute,
   startReviewFollowUpThreadRoute,
   startReviewSessionRoute,
   submitCalibrationOutcomeRoute,
@@ -376,6 +377,15 @@ export function createSynapseLocalApi(options: SynapseLocalApiOptions = {}): Syn
               store,
               reviewCardId: parts[1]!,
               now
+            })
+          );
+        }
+
+        if (request.method === "GET" && parts.length === 5 && parts[0] === "review-cards" && parts[2] === "teach-back" && parts[3] === "attempts" && parts[4] === "latest") {
+          return routeResponse(
+            getLatestTeachBackAttemptRoute({
+              store,
+              reviewCardId: parts[1]!
             })
           );
         }
@@ -1019,6 +1029,7 @@ function createApiIndex() {
       deckReviewCards: "GET /api/decks/:deckId/review-cards",
       reviewCard: "GET /api/review-cards/:reviewCardId",
       teachBackAttempt: "POST /api/review-cards/:reviewCardId/teach-back/attempts",
+      latestTeachBackAttempt: "GET /api/review-cards/:reviewCardId/teach-back/attempts/latest",
       teachBackExplanation: "POST /api/teach-back/attempts/:attemptId/explanation",
       studyContexts: "GET/POST /api/study-contexts",
       studyContext: "GET/PATCH /api/study-contexts/:studyContextId",

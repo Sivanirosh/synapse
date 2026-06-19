@@ -176,6 +176,7 @@ export type DataClient = {
     outcome: CalibrationReason
   ) => MaybePromise<unknown>;
   readonly startTeachBackAttempt: (reviewCardId: string) => MaybePromise<TeachBackAttempt>;
+  readonly getLatestTeachBackAttempt: (reviewCardId: string) => MaybePromise<TeachBackAttempt | undefined>;
   readonly submitTeachBackExplanation: (
     attemptId: string,
     explanation: string

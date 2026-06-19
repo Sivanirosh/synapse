@@ -223,6 +223,11 @@ export async function generateTeachBackQuestion(
       retrievalFacetId: input.attempt.retrievalFacetId,
       answerKey: toModelGatewayJsonObject(input.attempt.answerKey, "Answer Key"),
       learnerExplanation,
+      turnHistory: input.attempt.turns.map((turn) => ({
+        role: turn.role,
+        kind: turn.kind,
+        text: turn.text
+      })),
       sourceContext: buildTeachBackSourceContext(input.store, input.attempt),
       timeoutMs: input.timeoutMs ?? 20_000,
       metadata: {
