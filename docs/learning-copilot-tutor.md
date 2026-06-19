@@ -65,6 +65,14 @@ practice.
 
 `answer_allowed` is reserved for later explicit escalation flows.
 
+## Teach-back Mode Policy
+
+Teach-back mode is a Pedagogy loop workflow governed by ADR-0026. The learner explains a Concept, Retrieval Facet, Review Card, or active Prompt Instance to an AI that behaves like a curious beginner while remaining internally grounded in the Answer Key, source anchors, and permitted Study memory.
+
+One bounded run is a Teach-back attempt. The first implementation is practice-only: it may append Learning evidence and Efficacy evidence, but it must not emit Scheduler Review events or update FSRS state. Direct answer reveal is rejected during the questioning phase. The AI asks one candid question at a time and may summarize only after learner effort or explicit completion.
+
+Teach-back summaries may identify well-explained pieces, missing pieces, and grounded gap or misconception candidates. Any suggested Memory outcome is advisory only. Proposed Retrieval Facets must enter the Ratification queue, and Learner Overlay saves require explicit learner approval.
+
 ## Efficacy Evidence
 
 Valid tutor turns append `EfficacyEvidenceRecorded` with:

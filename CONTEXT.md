@@ -59,6 +59,9 @@ _Avoid_: scheduled card, prompt, broad flashcard
 **Flashcard**: The familiar user-facing name for a learner-owned scheduled memory target. In the AI-native model, the scheduled Flashcard atom is the Retrieval Facet, not a static prompt/answer surface.
 _Avoid_: card, note, generated prompt
 
+**Review Card**: The user-facing Review and Deck Library representation of a ratified Retrieval Facet, including the learner-visible wording, Answer Key summary, prompt format policy, source metadata, and due state needed to inspect or start practice. It is not a separate Scheduler atom and does not replace the precise domain term Retrieval Facet.
+_Avoid_: Prompt Instance, static card clone, scheduler record
+
 **Retrieval Facet**: The scheduled Flashcard atom: a learner-ratified ability or memory target narrow enough to carry a meaningful scheduler interval and stable enough to be rendered into many Prompt Instances.
 _Avoid_: static card, broad concept, generated prompt
 
@@ -207,6 +210,15 @@ _Avoid_: Flashcard service, AI flashcards, tutor
 **Pedagogy loop**: The Learning Copilot behavior loop that decides how to help without short-circuiting retrieval practice: hint, Socratic question, self-explanation, confidence check, worked example, then answer reveal only when appropriate. It is a learning behavior policy, not durable study truth.
 _Avoid_: answer mode, tutor feature, chat style
 
+**Teach-back mode**: A Learning Copilot workflow where the learner practices explaining a Concept, Retrieval Facet, or Review Card to an AI that behaves like a curious beginner while remaining internally grounded in the Answer Key, source anchors, and permitted Study memory. It is externally naive and internally grounded.
+_Avoid_: generic chat, oral exam, hidden grading, fake ignorance
+
+**Teach-back attempt**: One bounded run of Teach-back mode anchored to a Concept, Retrieval Facet, Review Card, or active Prompt Instance. It records learner explanations, candid AI questions, completion summaries, and Efficacy evidence as Learning evidence, but it does not emit Review events or update Scheduler state directly.
+_Avoid_: review session, chat thread, memory outcome, grade
+
+**Teach-back summary**: The completion output of a Teach-back attempt. It identifies what the learner explained well, what is missing relative to the Answer Key, and any grounded gap or misconception candidate. It may suggest next practice, but any Memory outcome remains owned by the Review Orchestrator.
+_Avoid_: automatic grade, mastery score, scheduler rating
+
 **Agent Runtime**: The module that owns multi-step AI workflows, tool execution order, checkpoint/resume, human approval, and traceable agent state. LangGraph may be an adapter behind this module, but product modules depend on Agent Runtime.
 _Avoid_: LangGraph app, agent service, chat engine
 
@@ -265,6 +277,9 @@ _Avoid_: transcription result, STT output
 - The **Learning Copilot** depends on the Flashcard domain and the **Model Gateway**; the Flashcard domain does not depend on the **Learning Copilot**.
 - The **Learning Copilot** owns the **Pedagogy loop** so tutoring behavior changes stay local to one module.
 - The **Pedagogy loop** records **Efficacy evidence** when it withholds an answer, offers a scaffold, asks for self-explanation, or reveals an answer after learner action.
+- **Teach-back mode** is a **Pedagogy loop** workflow: the AI behaves as a curious beginner externally, but uses the **Answer Key**, source anchors, and permitted **Study memory** internally to ask grounded candid questions.
+- A **Teach-back attempt** records learner explanations, AI questions, and a **Teach-back summary** as **Learning evidence** and **Efficacy evidence**, but it does not update the **Scheduler** or create **Review events**.
+- **Teach-back summaries** may propose **Retrieval Facet** candidates or **Learner Overlay** saves, but those changes still require **Ratification** or explicit learner approval.
 - The **Chat tab** uses **Agent Runtime** for stateful AI workflows; **Agent Runtime** uses **Tool Registry** and **Model Gateway**.
 - **Tool Registry** exposes **Read tools**, **Proposal tools**, and **Commit tools** without letting model output mutate durable state directly.
 - **Commit tools** require explicit learner approval or **Ratification**.
@@ -303,7 +318,7 @@ _Avoid_: transcription result, STT output
 - A **Memory outcome** becomes a **Review event** processed by the **Scheduler** to produce the next due date for the **Retrieval Facet**.
 - The **FSRS Scheduler adapter** is the first production Scheduler adapter and remains isolated behind the **Scheduler** seam.
 - **Calibration outcomes** and deterministic prompt metadata produce **Scope confidence signals** that **Statistics** can project without calling the Model Gateway.
-- **Learning evidence** records Ratification, rendered **Prompt Instances**, **Learner Responses**, **Feedback Verdicts**, **Memory outcomes**, **Calibration outcomes**, **Efficacy evidence**, overlay saves, and authority promotions.
+- **Learning evidence** records Ratification, rendered **Prompt Instances**, **Learner Responses**, **Feedback Verdicts**, **Teach-back attempts**, **Teach-back summaries**, **Memory outcomes**, **Calibration outcomes**, **Efficacy evidence**, overlay saves, and authority promotions.
 - The **Provenance Ledger** decides whether **Retrieval Facets**, **Prompt Instances**, and **Learner Overlay** material are eligible for authority-bound review.
 - **Statistics** reads projections over **Learning evidence** and Scheduler state.
 - The **Open Learner Model** is a **Statistics** projection, not an AI judgement, and must expose the evidence behind Concept-level mastery.
@@ -331,6 +346,8 @@ _Avoid_: transcription result, STT output
 - Multiple **Prompt Instance** formats may test one **Retrieval Facet**, but they must not create independent Scheduler state for the same memory target.
 - A saved AI answer is **Learner Overlay** by default. It does not enter the **Authority Set** or expand exam scope without explicit promotion.
 - A written answer is a **Learner Response**, not a Scheduler rating. It can ground a **Feedback Verdict**, but only a **Memory outcome** changes scheduling.
+- A **Teach-back attempt** is explanation practice, not a **Review session** and not a hidden oral exam. It may inform feedback or proposals, but only an explicit **Memory outcome** changes scheduling.
+- In **Teach-back mode**, the AI may act naive to prompt learner explanation, but Synapse must not make it ungrounded. The system should still use the **Answer Key**, source anchors, and permitted context internally.
 - Direct LLM feedback requires an **Answer Key**. Synapse should not ask a model to judge recall against an undefined or purely implicit expected answer.
 - A slow or unavailable local model must not block review. Use a **Feedback job** and preserve manual rating fallback.
 - A **Review follow-up thread** can be available from the review surface and app shell, but it remains contextual support, not durable grading or scheduling state.

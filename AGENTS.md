@@ -27,6 +27,9 @@ pnpm test:workflow
 Use `pnpm check` before closing an implementation issue; it runs typecheck,
 dependency-boundary checks, unit tests, and workflow acceptance tests.
 
+After each implementation slice, run the independent implementation review gate
+before closing the issue. See `docs/agents/implementation-review-gate.md`.
+
 ## Domain Conventions
 
 - Use the terms in `CONTEXT.md` exactly. Avoid drifting to older `sre-engine`

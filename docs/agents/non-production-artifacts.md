@@ -34,6 +34,7 @@ here.
 | `roadmap/01-*.md` … `roadmap/36-*.md` | Vertical-slice workpackages |
 | `roadmap/14-*.md` … `roadmap/19-*.md` | Explicit deferral records |
 | `roadmap/github-issues.md` | Roadmap ↔ GitHub issue mapping |
+| `roadmap/60-teach-back-mode-issue-drafts.md` | Draft GitHub issue pack for Teach-back mode planning |
 
 ## Module contract docs
 
@@ -78,6 +79,7 @@ not shipped to learners.
 | Path | Role |
 |---|---|
 | `docs/agents/domain.md` | How agents consume domain docs |
+| `docs/agents/implementation-review-gate.md` | Independent post-slice review gate for implementation agents |
 | `docs/agents/issue-tracker.md` | GitHub issue conventions |
 | `docs/agents/triage-labels.md` | Triage label vocabulary |
 | `docs/agents/non-production-artifacts.md` | This inventory |

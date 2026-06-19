@@ -10,6 +10,7 @@ coarse roadmap-slice tickets into AFK-ready implementation leaf issues.
 | [#1](https://github.com/Sivanirosh/synapse/issues/1) | Tracking / coordination | PRD: Synapse AI-native local-first learning foundation |
 | [#39](https://github.com/Sivanirosh/synapse/issues/39) | Tracking / coordination | PRD: AI-native review feedback chat and authoring expansion |
 | [#56](https://github.com/Sivanirosh/synapse/issues/56) | Tracking / coordination | PRD: Production readiness hardening |
+| [#77](https://github.com/Sivanirosh/synapse/issues/77) | Tracking / coordination | Teach-back mode: explain a concept to a grounded naive AI |
 
 ## Implementation Rule
 
@@ -166,6 +167,26 @@ Earliest startable tracking leaves:
 - Deck Library work should start with SYN-038 before SYN-039.
 - Local Model Library work should start with SYN-041 before SYN-042 or SYN-043.
 - Interface locale deepening should start with SYN-045 before any complete-translation issue is started.
+- Teach-back implementation should start with TB-002 / #79 after TB-001 / #78 policy documentation is accepted.
+
+## Teach-back Mode Track
+
+Teach-back mode lets the learner explain a Retrieval Facet or Review Card to an AI that behaves like a curious beginner while remaining internally grounded in the Retrieval Facet, Answer Key, source anchors, and Pedagogy loop policy. These issues were published as GitHub issues #78 through #87 under tracking issue #77.
+
+Every AFK code implementation issue in this track carries an independent DeepSeek V4 Pro review gate before closure.
+
+| Slice | Issue | Immediate blockers | Suggested issue role |
+|---|---|---|---|
+| TB-001 | [#78](https://github.com/Sivanirosh/synapse/issues/78) | None | Decide Teach-back mode policy and domain language |
+| TB-002 | [#79](https://github.com/Sivanirosh/synapse/issues/79) | #78 | Start a deterministic Teach-back attempt from a Review Card |
+| TB-003 | [#80](https://github.com/Sivanirosh/synapse/issues/80) | #79 | Generate grounded naive questions through Learning Copilot |
+| TB-004 | [#81](https://github.com/Sivanirosh/synapse/issues/81) | #80 | Support a persistent multi-turn Teach-back loop |
+| TB-005 | [#82](https://github.com/Sivanirosh/synapse/issues/82) | #81 | Complete Teach-back attempts with a grounded summary and Feedback Verdict |
+| TB-006 | [#83](https://github.com/Sivanirosh/synapse/issues/83) | #82 | Integrate Teach-back mode into the Review screen |
+| TB-007 | [#84](https://github.com/Sivanirosh/synapse/issues/84) | #82 | Propose Ratification candidates from Teach-back gaps |
+| TB-008 | [#85](https://github.com/Sivanirosh/synapse/issues/85) | #82 | Project recurring misconceptions from Teach-back evidence |
+| TB-009 | [#86](https://github.com/Sivanirosh/synapse/issues/86) | #80 | Add Teach-back quality evals inspired by MathTutorBench |
+| TB-010 | [#87](https://github.com/Sivanirosh/synapse/issues/87) | #81 and Voice transcript routing foundation | Route Voice transcripts into active Teach-back attempts |
 
 ## Coherent Slice Notes
 
