@@ -1160,7 +1160,8 @@ const INSIGHTS_HISTOIRE_SUISSE = {
       critical:  2,
       declining: 2,
       improving: 1
-    }
+    },
+    teachBackGaps: []
   },
   openLearnerModel: {
     studyContextId: "ctx-histoire",
@@ -1706,7 +1707,8 @@ export const fixtureDataClient: DataClient & {
           good:  { count: 1, pct: 50 },
           easy:  { count: 0, pct: 0  }
         },
-        signalCounts: { critical: 0, declining: 0, improving: 0 }
+        signalCounts: { critical: 0, declining: 0, improving: 0 },
+        teachBackGaps: []
       },
       openLearnerModel: {
         studyContextId,

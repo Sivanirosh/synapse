@@ -10,10 +10,11 @@ type RawWeakFacet = Partial<InsightsView["statistics"]["weakRetrievalFacets"][nu
   Pick<InsightsView["statistics"]["weakRetrievalFacets"][number], "retrievalFacetId">;
 
 type RawInsightsView = Omit<InsightsView, "statistics"> & {
-  readonly statistics: Omit<InsightsView["statistics"], "weakRetrievalFacets"> & {
+  readonly statistics: Omit<InsightsView["statistics"], "weakRetrievalFacets" | "teachBackGaps"> & {
     readonly signalCounts?: InsightsView["statistics"]["signalCounts"];
     readonly memoryRatings?: InsightsView["statistics"]["memoryRatings"];
     readonly weakRetrievalFacets?: readonly RawWeakFacet[];
+    readonly teachBackGaps?: InsightsView["statistics"]["teachBackGaps"];
   };
 };
 
@@ -24,6 +25,7 @@ export function normalizeInsightsView(raw: RawInsightsView): InsightsView {
       ...raw.statistics,
       memoryRatings: raw.statistics.memoryRatings ?? null,
       signalCounts: raw.statistics.signalCounts ?? DEFAULT_SIGNAL_COUNTS,
+      teachBackGaps: raw.statistics.teachBackGaps ?? [],
       weakRetrievalFacets: (raw.statistics.weakRetrievalFacets ?? []).map((facet) => ({
         retrievalFacetId: facet.retrievalFacetId,
         reasons: facet.reasons ?? [],

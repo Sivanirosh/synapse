@@ -2813,6 +2813,17 @@ class SqliteLearningEvidenceStore implements SynapsePersistenceStore {
       memoryEvents,
       conceptLabelMap
     });
+    const teachBackEvents = events.filter(
+      (event) => event.type === "TeachBackAttemptCompleted" && isWithinStatisticsWindow(event.occurredAt, {
+        windowStart,
+        windowEnd
+      })
+    );
+    const teachBackGaps = buildTeachBackGapSignals({
+      events: teachBackEvents,
+      facets,
+      conceptLabelMap
+    });
 
     // Memory rating distribution (null when no memory events exist)
     const ratingCounts = { Again: 0, Hard: 0, Good: 0, Easy: 0 };
@@ -2871,7 +2882,8 @@ class SqliteLearningEvidenceStore implements SynapsePersistenceStore {
       },
       weakRetrievalFacets,
       memoryRatings,
-      signalCounts
+      signalCounts,
+      teachBackGaps
     };
   }
 
@@ -5947,6 +5959,60 @@ function buildWeakRetrievalFacets(input: {
 
 function isFacetEvent(event: StoredLearningEvent, facetIds: ReadonlySet<string>): boolean {
   return typeof event.payload.retrievalFacetId === "string" && facetIds.has(event.payload.retrievalFacetId);
+}
+
+function buildTeachBackGapSignals(input: {
+  readonly events: readonly StoredLearningEvent[];
+  readonly facets: readonly RetrievalFacet[];
+  readonly conceptLabelMap: ReadonlyMap<string, string>;
+}): StudyContextStatistics["teachBackGaps"] {
+  const facetMap = new Map(input.facets.map((facet) => [facet.id, facet] as const));
+  const grouped = new Map<string, {
+    readonly retrievalFacetId: string;
+    readonly conceptId: string;
+    readonly conceptLabel: string;
+    readonly gap: string;
+    readonly misconceptionTags: Set<string>;
+    readonly evidenceEventIds: string[];
+  }>();
+
+  for (const event of input.events) {
+    if (event.type !== "TeachBackAttemptCompleted") continue;
+    const retrievalFacetId = typeof event.payload.retrievalFacetId === "string" ? event.payload.retrievalFacetId : "";
+    const facet = facetMap.get(retrievalFacetId);
+    if (!facet) continue;
+    const summary = event.payload.summary;
+    if (!summary || typeof summary !== "object" || Array.isArray(summary)) continue;
+    const missingPieces = normalizeStringArray(readUnknownArray((summary as { readonly missingPieces?: unknown }).missingPieces)) ?? [];
+    const misconceptionTags = normalizeStringArray(readUnknownArray((summary as { readonly misconceptionTags?: unknown }).misconceptionTags)) ?? [];
+
+    for (const gap of missingPieces) {
+      const key = `${retrievalFacetId}\u0000${gap.toLowerCase()}`;
+      const existing = grouped.get(key) ?? {
+        retrievalFacetId,
+        conceptId: facet.conceptId,
+        conceptLabel: input.conceptLabelMap.get(facet.conceptId) ?? "",
+        gap,
+        misconceptionTags: new Set<string>(),
+        evidenceEventIds: []
+      };
+      misconceptionTags.forEach((tag) => existing.misconceptionTags.add(tag));
+      existing.evidenceEventIds.push(event.id);
+      grouped.set(key, existing);
+    }
+  }
+
+  return [...grouped.values()]
+    .map((item) => ({
+      retrievalFacetId: item.retrievalFacetId,
+      conceptId: item.conceptId,
+      conceptLabel: item.conceptLabel,
+      gap: item.gap,
+      misconceptionTags: [...item.misconceptionTags].sort(),
+      count: item.evidenceEventIds.length,
+      evidenceEventIds: item.evidenceEventIds
+    }))
+    .sort((a, b) => b.count - a.count || a.gap.localeCompare(b.gap));
 }
 
 function countEfficacyMoves(events: readonly StoredLearningEvent[]): OpenLearnerModel["concepts"][number]["efficacyEvidenceCounts"] {

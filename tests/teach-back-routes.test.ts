@@ -270,6 +270,78 @@ describe("Teach-back routes", () => {
     expect(api.store.getOpenLearnerModel({ studyContextId: seeded.deckId, now: "2026-05-31T12:00:00.000Z" }).concepts[0]?.efficacyEvidenceCounts.candid_question).toBe(1);
   });
 
+  it("projects recurring Teach-back gaps with evidence sources without scheduling", async () => {
+    let responseId = 0;
+    const modelGateway: ModelGateway = {
+      async run(request) {
+        responseId += 1;
+        if (request.model.includes("teach-back-summary")) {
+          const text = JSON.stringify({
+            explainedWell: ["You explained evidence updates a prior."],
+            missingPieces: ["Posterior is proportional to likelihood times prior."],
+            misconceptionTags: ["posterior-relation-missing"],
+            sourceAnchorIds: [],
+            suggestedMemoryOutcome: "Hard",
+            summaryText: "The same grounded relation is still missing. Suggested outcome is advisory only."
+          });
+          return {
+            id: `summary-${responseId}`,
+            model: request.model,
+            text,
+            chunks: [
+              { type: "text-delta", text },
+              { type: "finish", finishReason: "stop" }
+            ],
+            finishReason: "stop"
+          };
+        }
+        const text = JSON.stringify({ question: "What changed after evidence?", answerWithheld: true });
+        return {
+          id: `question-${responseId}`,
+          model: request.model,
+          text,
+          chunks: [
+            { type: "text-delta", text },
+            { type: "finish", finishReason: "stop" }
+          ],
+          finishReason: "stop"
+        };
+      }
+    };
+    const api = createTestApi({ modelGateway });
+    const seeded = seedReviewCard(api);
+    const beforeScheduledCount = api.store.listScheduledRetrievalFacets(seeded.deckId).length;
+
+    for (const explanation of ["Bayes updates a prior.", "Evidence changes prior belief."]) {
+      const started = await postJson<{ readonly attempt: { readonly id: string } }>(
+        api,
+        `/api/review-cards/${seeded.reviewCardId}/teach-back/attempts`,
+        {}
+      );
+      await postJson(api, `/api/teach-back/attempts/${started.attempt.id}/explanation`, { explanation });
+      await postJson(api, `/api/teach-back/attempts/${started.attempt.id}/summary`, {});
+    }
+
+    const completedEventIds = api.store.readLearningEvents({ studyContextId: seeded.deckId })
+      .filter((event) => event.type === "TeachBackAttemptCompleted")
+      .map((event) => event.id);
+    const rebuilt = api.store.rebuildStatistics({ studyContextId: seeded.deckId, now: "2026-05-31T12:00:00.000Z" });
+
+    expect(completedEventIds).toHaveLength(2);
+    expect(rebuilt.teachBackGaps).toEqual([
+      expect.objectContaining({
+        retrievalFacetId: seeded.reviewCardId,
+        conceptId: seeded.conceptId,
+        conceptLabel: "Bayes theorem",
+        gap: "Posterior is proportional to likelihood times prior.",
+        misconceptionTags: ["posterior-relation-missing"],
+        count: 2,
+        evidenceEventIds: completedEventIds
+      })
+    ]);
+    expect(api.store.listScheduledRetrievalFacets(seeded.deckId)).toHaveLength(beforeScheduledCount);
+  });
+
   it("proposes a ratifiable candidate from a Teach-back gap without scheduling it", async () => {
     const modelGateway: ModelGateway = {
       async run(request) {
@@ -594,7 +666,8 @@ function seedReviewCard(api: ReturnType<typeof createSynapseLocalApi>) {
 
   return {
     deckId: deck.id,
-    reviewCardId: facet.id
+    reviewCardId: facet.id,
+    conceptId: concept.id
   };
 }
 

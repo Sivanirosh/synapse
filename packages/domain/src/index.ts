@@ -728,6 +728,17 @@ export type StudyContextStatistics = {
     readonly declining: number;
     readonly improving: number;
   };
+  readonly teachBackGaps: readonly TeachBackGapSignal[];
+};
+
+export type TeachBackGapSignal = {
+  readonly retrievalFacetId: string;
+  readonly conceptId: string;
+  readonly conceptLabel: string;
+  readonly gap: string;
+  readonly misconceptionTags: readonly string[];
+  readonly count: number;
+  readonly evidenceEventIds: readonly string[];
 };
 
 export type WeakRetrievalFacet = {

@@ -268,6 +268,7 @@ export function InsightsScreen({
   const concepts = insights!.openLearnerModel.concepts;
   const semanticIndex = insights!.semanticIndex;
   const weakFacets = stats.weakRetrievalFacets;
+  const teachBackGaps = stats.teachBackGaps;
   const overallMastery = computeOverallMastery(concepts);
   const verdictLine =
     weakFacets.length === 0
@@ -578,6 +579,42 @@ export function InsightsScreen({
                 </p>
               )}
             </div>
+
+            <section className="dash-weaknesses zone-panel" aria-labelledby="teach-back-gaps-heading">
+              <div className="zone-panel__intro">
+                <span className="zone-panel__kicker">{text.message("insights.teachBackGapsKicker")}</span>
+                <p className="zone-panel__frame">
+                  {text.message("insights.teachBackGapsFrame", { count: teachBackGaps.length })}
+                </p>
+              </div>
+              <h3 className="zone__title" id="teach-back-gaps-heading">
+                {text.message("insights.recurringExplanationGaps")}
+              </h3>
+              {teachBackGaps.length > 0 ? (
+                <ol className="weakness-list">
+                  {teachBackGaps.slice(0, 4).map((gap, idx) => (
+                    <li className="weakness-item" key={`${gap.retrievalFacetId}-${gap.gap}`}>
+                      <RankGlyph
+                        rank={idx + 1}
+                        label={text.message("insights.rankLabel", { rank: idx + 1 })}
+                      />
+                      <div className="weakness-item__copy">
+                        <p className="weakness-item__name">{gap.gap}</p>
+                        {gap.conceptLabel && <p className="weakness-item__concept">{gap.conceptLabel}</p>}
+                        <p className="weakness-item__concept">
+                          {text.message("insights.teachBackGapEvidence", { count: gap.evidenceEventIds.length })}
+                        </p>
+                      </div>
+                      <span className="severity-badge severity-badge--moderate">
+                        {text.message("insights.teachBackGapCount", { count: gap.count })}
+                      </span>
+                    </li>
+                  ))}
+                </ol>
+              ) : (
+                <p className="ratings-empty">{text.message("insights.noTeachBackGaps")}</p>
+              )}
+            </section>
 
             <section className="dash-ratings zone-panel" aria-labelledby="memory-ratings-heading">
               <div className="zone-panel__intro">

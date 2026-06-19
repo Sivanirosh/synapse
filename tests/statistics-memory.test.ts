@@ -77,7 +77,8 @@ describe("Statistics memory-health projection", () => {
       },
       weakRetrievalFacets: [],
       memoryRatings: null,
-      signalCounts: { critical: 0, declining: 0, improving: 0 }
+      signalCounts: { critical: 0, declining: 0, improving: 0 },
+      teachBackGaps: []
     });
   });
 

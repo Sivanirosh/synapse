@@ -951,7 +951,8 @@ export function createBrowserDemoDataClient(options: BrowserDemoDataClientOption
               good: { count: Math.max(1, deck.cardCount), pct: 100 },
               easy: { count: 0, pct: 0 }
             },
-            signalCounts: { critical: 0, declining: 0, improving: 0 }
+            signalCounts: { critical: 0, declining: 0, improving: 0 },
+            teachBackGaps: []
           },
           openLearnerModel: {
             studyContextId,

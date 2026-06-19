@@ -94,6 +94,15 @@ export type InsightsView = {
       readonly declining: number;
       readonly improving: number;
     };
+    readonly teachBackGaps: readonly {
+      readonly retrievalFacetId: string;
+      readonly conceptId: string;
+      readonly conceptLabel: string;
+      readonly gap: string;
+      readonly misconceptionTags: readonly string[];
+      readonly count: number;
+      readonly evidenceEventIds: readonly string[];
+    }[];
   };
   readonly openLearnerModel: {
     readonly studyContextId: string;

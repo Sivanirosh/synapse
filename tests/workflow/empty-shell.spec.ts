@@ -141,6 +141,8 @@ test("local API backed review records response, feedback, memory outcome, and in
   await page.getByRole("button", { name: "Insights" }).click();
   await expect(page.getByLabel("Deck Insights")).toBeVisible();
   await expect(page.getByLabel("Deck Insights")).toContainText("Reviews");
+  await expect(page.getByText("Recurring explanation gaps")).toBeVisible();
+  await expect(page.getByText(/not a mastery score/)).toBeVisible();
   await page.getByText("Developer Diagnostics").click();
   await expect(page.getByText("Semantic Memory Index")).toBeVisible();
   await page.getByRole("button", { name: "Rebuild index" }).click();
