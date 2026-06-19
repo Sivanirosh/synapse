@@ -1,5 +1,5 @@
 import { useMemo, type CSSProperties, type FormEvent } from "react";
-import type { ChatTurnEvent, FeedbackVerdict, PromptInstance, TeachBackAttempt } from "@synapse/contracts";
+import type { ChatTurnEvent, FeedbackVerdict, PromptInstance } from "@synapse/contracts";
 import { useInterfaceText } from "../app/locale";
 import { classifyCell, type CellFill } from "./insightsUtils";
 import {
@@ -190,11 +190,6 @@ export function ReviewScreen({
     void commands.submitResponse();
   }
 
-  function submitTeachBack(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    void commands.submitTeachBackExplanation();
-  }
-
   if (status === "loading") {
     return <LoadingState title={text.message("review.loadingTitle")} body={text.message("review.loadingBody")} />;
   }
@@ -286,21 +281,6 @@ export function ReviewScreen({
           <section className="review-conv">
             {!responseSubmitted ? (
               <>
-                <TeachBackPanel
-                  attempt={state.teachBackAttempt}
-                  draft={state.teachBackDraft}
-                  starting={state.teachBackStarting}
-                  submitting={state.teachBackSubmitting}
-                  summarizing={state.teachBackSummarizing}
-                  gapProposing={state.teachBackGapProposing}
-                  gapProposal={state.teachBackGapProposal}
-                  error={state.teachBackError}
-                  onStart={() => void commands.startTeachBack()}
-                  onDraftChange={commands.setTeachBackDraft}
-                  onSubmit={submitTeachBack}
-                  onComplete={() => void commands.completeTeachBackAttempt()}
-                  onProposeGap={() => void commands.proposeTeachBackGapCandidate()}
-                />
                 <form className="review-answer" onSubmit={submitResponse}>
                   <PromptResponseControl
                     draft={draft}
@@ -598,136 +578,6 @@ function MemoryOutcomeDock({
         </div>
       )}
     </div>
-  );
-}
-
-function TeachBackPanel({
-  attempt,
-  draft,
-  starting,
-  submitting,
-  summarizing,
-  gapProposing,
-  gapProposal,
-  error,
-  onStart,
-  onDraftChange,
-  onSubmit,
-  onComplete,
-  onProposeGap
-}: {
-  readonly attempt: TeachBackAttempt | null;
-  readonly draft: string;
-  readonly starting: boolean;
-  readonly submitting: boolean;
-  readonly summarizing: boolean;
-  readonly gapProposing: boolean;
-  readonly gapProposal: { readonly candidate: { readonly id: string; readonly expectedRecall: string }; readonly reason: string } | null;
-  readonly error: string | null;
-  readonly onStart: () => void;
-  readonly onDraftChange: (draft: string) => void;
-  readonly onSubmit: (event: FormEvent<HTMLFormElement>) => void;
-  readonly onComplete: () => void;
-  readonly onProposeGap: () => void;
-}) {
-  const text = useInterfaceText();
-  const canRespond = attempt && attempt.status !== "turn_cap_reached" && attempt.status !== "completed" && attempt.turns.at(-1)?.role !== "learner";
-  const canComplete = attempt && !attempt.summary && attempt.status === "turn_cap_reached";
-  const canProposeGap = attempt?.summary && attempt.summary.missingPieces.length > 0 && !gapProposal;
-  return (
-    <section className="review-teach-back" aria-label={text.message("review.teachBackMode")}>
-      {!attempt ? (
-        <div className="review-bubble review-bubble--sy">
-          <p className="chat-meta">{text.message("review.teachBackMode")}</p>
-          <p>{text.message("review.teachBackIntro")}</p>
-          <Button type="button" variant="outline" className="gap-1.5" onClick={onStart} disabled={starting}>
-            <Icon name="chat" size={15} /> {starting ? text.message("review.teachBackStarting") : text.message("review.teachBackStart")}
-          </Button>
-        </div>
-      ) : (
-        <div className="review-thread" role="log" aria-live="polite">
-          <article className="review-msg review-msg--sy">
-            <span className="review-avatar" aria-hidden="true">Sy</span>
-            <div className="review-bubble review-bubble--sy">
-              <p className="chat-meta">{text.message("review.teachBackMode")}</p>
-              <p>{attempt.prompt}</p>
-            </div>
-          </article>
-          {attempt.turns.map((turn) => (
-            <article
-              key={turn.id}
-              className={`review-msg review-msg--${turn.role === "learner" ? "me" : "sy"}`}
-            >
-              {turn.role === "assistant" && <span className="review-avatar" aria-hidden="true">Sy</span>}
-              <div className={`review-bubble ${turn.role === "assistant" ? "review-bubble--sy" : ""}`}>
-                <InlineMessageText text={turn.text} />
-              </div>
-            </article>
-          ))}
-          {canRespond && (
-            <form className="review-follow-up" onSubmit={onSubmit}>
-              <label className="sr-only" htmlFor="teach-back-explanation">{text.message("review.teachBackExplanation")}</label>
-              <textarea
-                id="teach-back-explanation"
-                aria-label={text.message("review.teachBackExplanation")}
-                value={draft}
-                onChange={(event) => onDraftChange(event.target.value)}
-                placeholder={text.message("review.teachBackPlaceholder")}
-                disabled={submitting}
-              />
-              <Button type="submit" disabled={!draft.trim() || submitting}>
-                {submitting ? text.message("review.teachBackSending") : text.message("review.teachBackSend")}
-              </Button>
-            </form>
-          )}
-          {attempt.status === "turn_cap_reached" && (
-            <article className="review-msg review-msg--sy">
-              <span className="review-avatar" aria-hidden="true">Sy</span>
-              <div className="review-bubble review-bubble--sy">
-                <p>{text.message("review.teachBackCapReached")}</p>
-                {canComplete && (
-                  <Button type="button" variant="outline" onClick={onComplete} disabled={summarizing}>
-                    {summarizing ? text.message("review.teachBackSummarizing") : text.message("review.teachBackSummaryRequest")}
-                  </Button>
-                )}
-              </div>
-            </article>
-          )}
-          {attempt.summary && (
-            <article className="review-msg review-msg--sy review-msg--summary">
-              <span className="review-avatar" aria-hidden="true">Sy</span>
-              <div className="review-bubble review-bubble--sy">
-                <p className="chat-meta">{text.message("review.teachBackSummaryTitle")}</p>
-                <InlineMessageText text={attempt.summary.summaryText} />
-                <dl className="review-teach-back-summary">
-                  <dt>{text.message("review.teachBackExplainedWell")}</dt>
-                  <dd>{attempt.summary.explainedWell.join(" · ")}</dd>
-                  <dt>{text.message("review.teachBackMissingPieces")}</dt>
-                  <dd>{attempt.summary.missingPieces.length > 0 ? attempt.summary.missingPieces.join(" · ") : text.message("review.teachBackNoMissingPieces")}</dd>
-                  {attempt.summary.suggestedMemoryOutcome && (
-                    <>
-                      <dt>{text.message("review.teachBackSuggestedOutcome")}</dt>
-                      <dd>{text.message("review.teachBackSuggestedOutcomeValue", { rating: attempt.summary.suggestedMemoryOutcome })}</dd>
-                    </>
-                  )}
-                </dl>
-                {canProposeGap && (
-                  <Button type="button" variant="outline" onClick={onProposeGap} disabled={gapProposing}>
-                    {gapProposing ? text.message("review.teachBackGapProposing") : text.message("review.teachBackGapPropose")}
-                  </Button>
-                )}
-                {gapProposal && (
-                  <p className="review-validation" role="status">
-                    {text.message("review.teachBackGapProposed", { expectedRecall: gapProposal.candidate.expectedRecall })}
-                  </p>
-                )}
-              </div>
-            </article>
-          )}
-        </div>
-      )}
-      {error && <p className="review-validation" role="alert">{error}</p>}
-    </section>
   );
 }
 

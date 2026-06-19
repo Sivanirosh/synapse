@@ -26,6 +26,7 @@ import { DeckLibraryScreen } from "../screens/DeckLibraryScreen";
 import { HomeScreen } from "../screens/HomeScreen";
 import { ChatScreen } from "../screens/ChatScreen";
 import { ReviewScreen } from "../screens/ReviewScreen";
+import { TeachBackScreen } from "../screens/TeachBackScreen";
 import { InsightsScreen } from "../screens/InsightsScreen";
 import { SettingsScreen } from "../screens/SettingsScreen";
 import type { Screen } from "./nav";
@@ -480,6 +481,12 @@ export function AppShell(props: AppShellProps) {
         <ReviewScreen
           contextId={reviewContextId ?? dashboard?.primaryContextId ?? ""}
           onExit={() => setScreen("home")}
+        />
+      )}
+      {dashboard && activeContext && screen === "teach-back" && (
+        <TeachBackScreen
+          studyContextId={activeContext.id}
+          currentDeckName={activeContext.name}
         />
       )}
       {dashboard && activeContext && screen === "insights" && (

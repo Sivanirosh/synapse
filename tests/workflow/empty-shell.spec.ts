@@ -88,31 +88,8 @@ test("local API backed review records response, feedback, memory outcome, and in
   await expect(page.getByText(/Which term updates the prior/)).toBeVisible();
   await expect(page.getByRole("button", { name: "Reveal worked answer" })).toHaveCount(0);
   await expect(page.getByText(/Posterior is proportional to likelihood times prior/)).toHaveCount(0);
-
-  await page.getByRole("button", { name: "Explain it to me" }).click();
-  await expect(page.getByText("Explain this Review Card to a curious beginner. I will ask one question if anything is unclear.")).toBeVisible();
-  await page.getByLabel("Teach-back explanation").fill("Bayes updates a prior belief after evidence arrives.");
-  await page.getByRole("button", { name: "Send explanation" }).click();
-  await expect(page.getByText(/Can you give a concrete example/)).toHaveCount(1);
-  await expect(page.getByText(/Posterior is proportional to likelihood times prior/)).toHaveCount(0);
-  await page.getByLabel("Teach-back explanation").fill("Evidence makes some outcomes more plausible than the prior alone.");
-  await page.getByRole("button", { name: "Send explanation" }).click();
-  await expect(page.getByText(/Can you give a concrete example/)).toHaveCount(2);
-  await page.getByLabel("Teach-back explanation").fill("For a medical test, a positive result changes the prior chance of disease.");
-  await page.getByRole("button", { name: "Send explanation" }).click();
-  await expect(page.getByText(/Can you give a concrete example/)).toHaveCount(3);
-  await expect(page.getByText(/Teach-back practice is capped here/)).toBeVisible();
-  await page.getByRole("button", { name: "Create Teach-back summary" }).click();
-  await expect(page.getByText("Teach-back summary")).toBeVisible();
-  await expect(page.getByText(/advisory only/)).toBeVisible();
-  await page.getByRole("button", { name: "Send gap to Ratification" }).click();
-  await expect(page.getByText(/Gap sent to Ratification/)).toBeVisible();
-  await page.reload();
-  await page.getByRole("button", { name: "Study now" }).click();
-  await expect(page.getByRole("heading", { name: "Write the answer from memory." })).toBeVisible();
-  await expect(page.getByText(/Can you give a concrete example/)).toHaveCount(3);
-  await expect(page.getByText("Teach-back summary")).toBeVisible();
-  await expect(page.getByText(/advisory only/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Explain it to me" })).toHaveCount(0);
+  await expect(page.getByLabel("Teach-back practice")).toHaveCount(0);
 
   await page.getByLabel("Write your answer").fill("posterior is likelihood times prior");
   await page.getByRole("button", { name: "Submit answer" }).click();
@@ -143,12 +120,54 @@ test("local API backed review records response, feedback, memory outcome, and in
   await expect(page.getByLabel("Deck Insights")).toContainText("Reviews");
   await expect(page.getByText("Recurring explanation gaps")).toBeVisible();
   await expect(page.getByText(/not a mastery score/)).toBeVisible();
-  await expect(page.getByText("Name how the posterior relates likelihood to the prior.")).toBeVisible();
-  await expect(page.getByText(/Teach-back evidence source/)).toBeVisible();
+  await expect(page.getByText("No recurring Teach-back explanation gaps yet.")).toBeVisible();
   await page.getByText("Developer Diagnostics").click();
   await expect(page.getByText("Semantic Memory Index")).toBeVisible();
   await page.getByRole("button", { name: "Rebuild index" }).click();
   await expect(page.getByText(/ready|empty/)).toBeVisible();
+});
+
+test("Teach-back tab practices a Review Card outside Review", async ({ page }) => {
+  await page.goto("/");
+
+  await page.getByRole("button", { name: "Teach-back" }).click();
+  await expect(page.getByRole("heading", { name: "Teach-back" })).toBeVisible();
+  await expect(page.getByText("Practice explaining one Review Card without changing the Scheduler.")).toBeVisible();
+  await expect(page.getByLabel("Teach-back cards")).toContainText("Bayes theorem");
+
+  await page.getByRole("button", { name: /Bayes theorem/ }).click();
+  await expect(page.getByRole("heading", { name: "Bayes theorem" })).toBeVisible();
+  await page.getByRole("button", { name: "Start Teach-back" }).click();
+  await expect(page.getByText("Explain this Review Card to a curious beginner. I will ask one question if anything is unclear.")).toBeVisible();
+  await page.getByLabel("Teach-back explanation").fill("Bayes updates a prior belief after evidence arrives.");
+  await page.getByRole("button", { name: "Send explanation" }).click();
+  await expect(page.getByText(/Can you give a concrete example/)).toHaveCount(1);
+  await expect(page.getByText(/Posterior is proportional to likelihood times prior/)).toHaveCount(0);
+  await page.getByLabel("Teach-back explanation").fill("Evidence makes some outcomes more plausible than the prior alone.");
+  await page.getByRole("button", { name: "Send explanation" }).click();
+  await expect(page.getByText(/Can you give a concrete example/)).toHaveCount(2);
+  await page.getByLabel("Teach-back explanation").fill("For a medical test, a positive result changes the prior chance of disease.");
+  await page.getByRole("button", { name: "Send explanation" }).click();
+  await expect(page.getByText(/Can you give a concrete example/)).toHaveCount(3);
+  await expect(page.getByText(/Teach-back practice is capped here/)).toBeVisible();
+  await page.getByRole("button", { name: "Create Teach-back summary" }).click();
+  await expect(page.getByText("Teach-back summary")).toBeVisible();
+  await expect(page.getByText(/advisory only/)).toBeVisible();
+  await page.getByRole("button", { name: "Send gap to Ratification" }).click();
+  await expect(page.getByText(/Gap sent to Ratification/)).toBeVisible();
+
+  await page.reload();
+  await page.getByRole("button", { name: "Teach-back" }).click();
+  await page.getByRole("button", { name: /Bayes theorem/ }).click();
+  await expect(page.getByText(/Can you give a concrete example/)).toHaveCount(3);
+  await expect(page.getByText("Teach-back summary")).toBeVisible();
+  await expect(page.getByText(/advisory only/)).toBeVisible();
+
+  await page.getByRole("button", { name: "Insights" }).click();
+  await expect(page.getByText("Recurring explanation gaps")).toBeVisible();
+  await expect(page.getByText(/not a mastery score/)).toBeVisible();
+  await expect(page.getByText("Name how the posterior relates likelihood to the prior.")).toBeVisible();
+  await expect(page.getByText(/Teach-back evidence source/)).toBeVisible();
 });
 
 test("Decks tab browses and filters all Review Cards", async ({ page }) => {

@@ -38,11 +38,6 @@ export type ReviewInteractionCommands = {
   readonly advanceScaffold: () => void;
   readonly setFollowUpDraft: (draft: string) => void;
   readonly sendReviewFollowUp: (message: string) => Promise<void>;
-  readonly startTeachBack: () => Promise<void>;
-  readonly setTeachBackDraft: (draft: string) => void;
-  readonly submitTeachBackExplanation: () => Promise<void>;
-  readonly completeTeachBackAttempt: () => Promise<void>;
-  readonly proposeTeachBackGapCandidate: () => Promise<void>;
 };
 
 export type ReviewInteractionSession = {
@@ -112,27 +107,6 @@ export function useReviewInteractionSession({
       cancelled = true;
     };
   }, [client, contextId]);
-
-  useEffect(() => {
-    const reviewCardId = state.card?.facetId;
-    if (!reviewCardId || state.teachBackAttempt) return undefined;
-    const activeReviewCardId = reviewCardId;
-    let cancelled = false;
-
-    async function loadTeachBackAttempt() {
-      try {
-        const attempt = await client.getLatestTeachBackAttempt(activeReviewCardId);
-        if (!cancelled && attempt) dispatch({ type: "teachBackRestored", attempt });
-      } catch {
-        // Teach-back restore is opportunistic view state; review can continue without it.
-      }
-    }
-
-    void loadTeachBackAttempt();
-    return () => {
-      cancelled = true;
-    };
-  }, [client, state.card?.facetId, state.teachBackAttempt]);
 
   useEffect(() => {
     if (!state.feedbackJobId || state.feedbackState !== "pending") return undefined;
@@ -338,63 +312,6 @@ export function useReviewInteractionSession({
     dispatch({ type: "followUpDraftChanged", draft });
   }, []);
 
-  const startTeachBack = useCallback(async () => {
-    const reviewCardId = state.card?.facetId;
-    if (!reviewCardId || state.teachBackStarting || state.teachBackAttempt) return;
-
-    dispatch({ type: "teachBackStarting" });
-    try {
-      const attempt = await client.startTeachBackAttempt(reviewCardId);
-      dispatch({ type: "teachBackStarted", attempt });
-    } catch (caught) {
-      dispatch({ type: "teachBackFailed", message: caught instanceof Error ? caught.message : "Teach-back could not start." });
-    }
-  }, [client, state.card?.facetId, state.teachBackAttempt, state.teachBackStarting]);
-
-  const setTeachBackDraft = useCallback((draft: string) => {
-    dispatch({ type: "teachBackDraftChanged", draft });
-  }, []);
-
-  const submitTeachBackExplanation = useCallback(async () => {
-    const attempt = state.teachBackAttempt;
-    const explanation = state.teachBackDraft.trim();
-    if (!attempt || attempt.status === "turn_cap_reached" || attempt.status === "completed" || !explanation || state.teachBackSubmitting) return;
-
-    dispatch({ type: "teachBackSubmitting" });
-    try {
-      const result = await client.submitTeachBackExplanation(attempt.id, explanation);
-      dispatch({ type: "teachBackSubmitted", attempt: result.attempt });
-    } catch (caught) {
-      dispatch({ type: "teachBackFailed", message: caught instanceof Error ? caught.message : "Teach-back explanation could not be submitted." });
-    }
-  }, [client, state.teachBackAttempt, state.teachBackDraft, state.teachBackSubmitting]);
-
-  const completeTeachBackAttempt = useCallback(async () => {
-    const attempt = state.teachBackAttempt;
-    if (!attempt || attempt.summary || state.teachBackSummarizing) return;
-
-    dispatch({ type: "teachBackSummarizing" });
-    try {
-      const result = await client.completeTeachBackAttempt(attempt.id);
-      dispatch({ type: "teachBackSummarized", attempt: result.attempt });
-    } catch (caught) {
-      dispatch({ type: "teachBackFailed", message: caught instanceof Error ? caught.message : "Teach-back summary could not be created." });
-    }
-  }, [client, state.teachBackAttempt, state.teachBackSummarizing]);
-
-  const proposeTeachBackGapCandidate = useCallback(async () => {
-    const attempt = state.teachBackAttempt;
-    if (!attempt?.summary || state.teachBackGapProposal || state.teachBackGapProposing) return;
-
-    dispatch({ type: "teachBackGapProposing" });
-    try {
-      const proposal = await client.proposeTeachBackGapCandidate(attempt.id);
-      dispatch({ type: "teachBackGapProposed", proposal });
-    } catch (caught) {
-      dispatch({ type: "teachBackFailed", message: caught instanceof Error ? caught.message : "Teach-back gap proposal could not be created." });
-    }
-  }, [client, state.teachBackAttempt, state.teachBackGapProposal, state.teachBackGapProposing]);
-
   const startFreshReviewFollowUpThread = useCallback(async () => {
     if (!state.sessionId || !state.feedbackVerdict || !state.submittedPayload) {
       throw new Error("Feedback verdict required before follow-up.");
@@ -458,12 +375,7 @@ export function useReviewInteractionSession({
     advance,
     advanceScaffold,
     setFollowUpDraft,
-    sendReviewFollowUp,
-    startTeachBack,
-    setTeachBackDraft,
-    submitTeachBackExplanation,
-    completeTeachBackAttempt,
-    proposeTeachBackGapCandidate
+    sendReviewFollowUp
   }), [
     advance,
     advanceScaffold,
@@ -472,12 +384,7 @@ export function useReviewInteractionSession({
     setDraft,
     setFollowUpDraft,
     setRating,
-    setTeachBackDraft,
-    startTeachBack,
     submitResponse,
-    submitTeachBackExplanation,
-    completeTeachBackAttempt,
-    proposeTeachBackGapCandidate,
     toggleOutcomeOverride,
     togglePromptProblem,
     toggleReveal
