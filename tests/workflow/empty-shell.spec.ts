@@ -88,6 +88,14 @@ test("local API backed review records response, feedback, memory outcome, and in
   await expect(page.getByText(/Which term updates the prior/)).toBeVisible();
   await expect(page.getByRole("button", { name: "Reveal worked answer" })).toHaveCount(0);
   await expect(page.getByText(/Posterior is proportional to likelihood times prior/)).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Explain it to me" }).click();
+  await expect(page.getByText("Explain this Review Card to a curious beginner. I will ask one question if anything is unclear.")).toBeVisible();
+  await page.getByLabel("Teach-back explanation").fill("Bayes updates a prior belief after evidence arrives.");
+  await page.getByRole("button", { name: "Send explanation" }).click();
+  await expect(page.getByText(/Can you give a concrete example/)).toBeVisible();
+  await expect(page.getByText(/Posterior is proportional to likelihood times prior/)).toHaveCount(0);
+
   await page.getByLabel("Write your answer").fill("posterior is likelihood times prior");
   await page.getByRole("button", { name: "Submit answer" }).click();
 

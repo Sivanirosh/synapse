@@ -25,6 +25,7 @@ export type LearningEvidenceCategory =
   | "memory"
   | "calibration"
   | "efficacy"
+  | "teachback"
   | "source"
   | "provenance"
   | "ratification"
@@ -538,6 +539,55 @@ export type FeedbackVerdict = {
     readonly model: string;
   };
   readonly createdAt: string;
+};
+
+export type TeachBackAttemptStatus = "awaiting_explanation" | "question_asked";
+
+export type TeachBackTurnRole = "learner" | "assistant";
+
+export type TeachBackTurnKind = "explanation" | "candid_question";
+
+export type TeachBackTurn = {
+  readonly id: string;
+  readonly role: TeachBackTurnRole;
+  readonly kind: TeachBackTurnKind;
+  readonly text: string;
+  readonly createdAt: string;
+};
+
+export type TeachBackAttempt = {
+  readonly id: string;
+  readonly studyContextId: string;
+  readonly retrievalFacetId: string;
+  readonly answerKey: AnswerKey;
+  readonly sourceAnchorIds: readonly string[];
+  readonly status: TeachBackAttemptStatus;
+  readonly prompt: string;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+  readonly turns: readonly TeachBackTurn[];
+};
+
+export type StartTeachBackAttemptInput = {
+  readonly id?: string;
+  readonly retrievalFacetId: string;
+  readonly startedAt?: string;
+};
+
+export type StartTeachBackAttemptResult = {
+  readonly attempt: TeachBackAttempt;
+};
+
+export type SubmitTeachBackExplanationInput = {
+  readonly attemptId: string;
+  readonly explanation: string;
+  readonly submittedAt?: string;
+};
+
+export type SubmitTeachBackExplanationResult = {
+  readonly attempt: TeachBackAttempt;
+  readonly learnerTurn: TeachBackTurn;
+  readonly assistantQuestion: TeachBackTurn;
 };
 
 export type RecordFeedbackVerdictInput = {

@@ -31,6 +31,8 @@ import type {
   ReviewCardQuery,
   ScanLocalModelLibraryResult,
   ReviewCardSummary,
+  SubmitTeachBackExplanationResult,
+  TeachBackAttempt,
   StartLocalModelRuntimeRequest,
   StartAuthoringRunRequest,
   StorageBackupResult,
@@ -1455,6 +1457,63 @@ export const fixtureDataClient: DataClient & {
   },
   submitCalibrationOutcome() {
     return { ok: true };
+  },
+  startTeachBackAttempt(reviewCardId: string): TeachBackAttempt {
+    const card = Object.values(QUEUES).flat().find((item) => item.facetId === reviewCardId);
+    if (!card) throw new Error("Review Card does not exist");
+    return {
+      id: `teach_back_${reviewCardId}`,
+      studyContextId: card.promptInstance.studyContextId,
+      retrievalFacetId: card.facetId,
+      answerKey: card.promptInstance.answerKey,
+      sourceAnchorIds: card.promptInstance.references.sourceAnchorIds,
+      status: "awaiting_explanation",
+      prompt: "Explain this Review Card to a curious beginner. I will ask one question if anything is unclear.",
+      createdAt: RENDERED_AT,
+      updatedAt: RENDERED_AT,
+      turns: []
+    };
+  },
+  submitTeachBackExplanation(attemptId: string, explanation: string): SubmitTeachBackExplanationResult {
+    const reviewCardId = attemptId.replace(/^teach_back_/, "");
+    const card = Object.values(QUEUES).flat().find((item) => item.facetId === reviewCardId);
+    if (!card) throw new Error("Review Card does not exist");
+    const attempt: TeachBackAttempt = {
+      id: attemptId,
+      studyContextId: card.promptInstance.studyContextId,
+      retrievalFacetId: card.facetId,
+      answerKey: card.promptInstance.answerKey,
+      sourceAnchorIds: card.promptInstance.references.sourceAnchorIds,
+      status: "awaiting_explanation",
+      prompt: "Explain this Review Card to a curious beginner. I will ask one question if anything is unclear.",
+      createdAt: RENDERED_AT,
+      updatedAt: RENDERED_AT,
+      turns: []
+    };
+    const learnerTurn = {
+      id: `${attemptId}_learner`,
+      role: "learner" as const,
+      kind: "explanation" as const,
+      text: explanation.trim(),
+      createdAt: RENDERED_AT
+    };
+    const assistantQuestion = {
+      id: `${attemptId}_assistant`,
+      role: "assistant" as const,
+      kind: "candid_question" as const,
+      text: "Can you give a concrete example and explain why your explanation would still work there?",
+      createdAt: RENDERED_AT
+    };
+    return {
+      attempt: {
+        ...attempt,
+        status: "question_asked",
+        turns: [learnerTurn, assistantQuestion],
+        updatedAt: RENDERED_AT
+      },
+      learnerTurn,
+      assistantQuestion
+    };
   },
   getAuthoringWorkspace(studyContextId: string): AuthoringWorkspaceState {
     return buildAuthoringWorkspace(studyContextId);

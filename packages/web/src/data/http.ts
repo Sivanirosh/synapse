@@ -185,6 +185,15 @@ export function createHttpDataClient(baseUrl: string): DataClient {
         outcome
       })).result;
     },
+    async startTeachBackAttempt(reviewCardId: string) {
+      return (await postJson<{ attempt: Awaited<ReturnType<DataClient["startTeachBackAttempt"]>> }>(
+        `${api}/review-cards/${reviewCardId}/teach-back/attempts`,
+        {}
+      )).attempt;
+    },
+    async submitTeachBackExplanation(attemptId: string, explanation: string) {
+      return postJson(`${api}/teach-back/attempts/${attemptId}/explanation`, { explanation });
+    },
     async getAuthoringWorkspace(studyContextId: string) {
       return (await getJson<{ workspace: Awaited<ReturnType<DataClient["getAuthoringWorkspace"]>> }>(
         `${api}/contexts/${studyContextId}/authoring-workspace`

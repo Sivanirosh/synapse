@@ -38,6 +38,9 @@ export type ReviewInteractionCommands = {
   readonly advanceScaffold: () => void;
   readonly setFollowUpDraft: (draft: string) => void;
   readonly sendReviewFollowUp: (message: string) => Promise<void>;
+  readonly startTeachBack: () => Promise<void>;
+  readonly setTeachBackDraft: (draft: string) => void;
+  readonly submitTeachBackExplanation: () => Promise<void>;
 };
 
 export type ReviewInteractionSession = {
@@ -312,6 +315,37 @@ export function useReviewInteractionSession({
     dispatch({ type: "followUpDraftChanged", draft });
   }, []);
 
+  const startTeachBack = useCallback(async () => {
+    const reviewCardId = state.card?.facetId;
+    if (!reviewCardId || state.teachBackStarting || state.teachBackAttempt) return;
+
+    dispatch({ type: "teachBackStarting" });
+    try {
+      const attempt = await client.startTeachBackAttempt(reviewCardId);
+      dispatch({ type: "teachBackStarted", attempt });
+    } catch (caught) {
+      dispatch({ type: "teachBackFailed", message: caught instanceof Error ? caught.message : "Teach-back could not start." });
+    }
+  }, [client, state.card?.facetId, state.teachBackAttempt, state.teachBackStarting]);
+
+  const setTeachBackDraft = useCallback((draft: string) => {
+    dispatch({ type: "teachBackDraftChanged", draft });
+  }, []);
+
+  const submitTeachBackExplanation = useCallback(async () => {
+    const attempt = state.teachBackAttempt;
+    const explanation = state.teachBackDraft.trim();
+    if (!attempt || !explanation || state.teachBackSubmitting) return;
+
+    dispatch({ type: "teachBackSubmitting" });
+    try {
+      const result = await client.submitTeachBackExplanation(attempt.id, explanation);
+      dispatch({ type: "teachBackSubmitted", attempt: result.attempt });
+    } catch (caught) {
+      dispatch({ type: "teachBackFailed", message: caught instanceof Error ? caught.message : "Teach-back explanation could not be submitted." });
+    }
+  }, [client, state.teachBackAttempt, state.teachBackDraft, state.teachBackSubmitting]);
+
   const startFreshReviewFollowUpThread = useCallback(async () => {
     if (!state.sessionId || !state.feedbackVerdict || !state.submittedPayload) {
       throw new Error("Feedback verdict required before follow-up.");
@@ -375,7 +409,10 @@ export function useReviewInteractionSession({
     advance,
     advanceScaffold,
     setFollowUpDraft,
-    sendReviewFollowUp
+    sendReviewFollowUp,
+    startTeachBack,
+    setTeachBackDraft,
+    submitTeachBackExplanation
   }), [
     advance,
     advanceScaffold,
@@ -384,7 +421,10 @@ export function useReviewInteractionSession({
     setDraft,
     setFollowUpDraft,
     setRating,
+    setTeachBackDraft,
+    startTeachBack,
     submitResponse,
+    submitTeachBackExplanation,
     toggleOutcomeOverride,
     togglePromptProblem,
     toggleReveal

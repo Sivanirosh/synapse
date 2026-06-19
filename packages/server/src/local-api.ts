@@ -67,6 +67,8 @@ import {
   submitCalibrationOutcomeRoute,
   submitLearnerResponseRoute,
   submitMemoryOutcomeRoute,
+  submitTeachBackExplanationRoute,
+  startTeachBackAttemptRoute,
   updateAuthoringCandidateRoute
 } from "./routes/index.ts";
 
@@ -374,6 +376,27 @@ export function createSynapseLocalApi(options: SynapseLocalApiOptions = {}): Syn
               store,
               reviewCardId: parts[1]!,
               now
+            })
+          );
+        }
+
+        if (request.method === "POST" && parts.length === 4 && parts[0] === "review-cards" && parts[2] === "teach-back" && parts[3] === "attempts") {
+          return routeResponse(
+            startTeachBackAttemptRoute({
+              store,
+              reviewCardId: parts[1]!,
+              now
+            })
+          );
+        }
+
+        if (request.method === "POST" && parts.length === 4 && parts[0] === "teach-back" && parts[1] === "attempts" && parts[3] === "explanation") {
+          return routeResponse(
+            submitTeachBackExplanationRoute({
+              store,
+              attemptId: parts[2]!,
+              now,
+              body: await requiredJson(request)
             })
           );
         }
@@ -994,6 +1017,8 @@ function createApiIndex() {
       decks: "GET /api/decks",
       deckReviewCards: "GET /api/decks/:deckId/review-cards",
       reviewCard: "GET /api/review-cards/:reviewCardId",
+      teachBackAttempt: "POST /api/review-cards/:reviewCardId/teach-back/attempts",
+      teachBackExplanation: "POST /api/teach-back/attempts/:attemptId/explanation",
       studyContexts: "GET/POST /api/study-contexts",
       studyContext: "GET/PATCH /api/study-contexts/:studyContextId",
       archiveStudyContext: "POST /api/study-contexts/:studyContextId/archive",

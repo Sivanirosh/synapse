@@ -9,3 +9,4 @@ export * from "./review.ts";
 export * from "./settings.ts";
 export * from "./statistics.ts";
 export * from "./study-contexts.ts";
+export * from "./teach-back.ts";

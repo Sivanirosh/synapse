@@ -485,6 +485,43 @@ export type FeedbackVerdict = {
   readonly createdAt: string;
 };
 
+export type TeachBackAttemptStatus = "awaiting_explanation" | "question_asked";
+
+export type TeachBackTurn = {
+  readonly id: string;
+  readonly role: "learner" | "assistant";
+  readonly kind: "explanation" | "candid_question";
+  readonly text: string;
+  readonly createdAt: string;
+};
+
+export type TeachBackAttempt = {
+  readonly id: string;
+  readonly studyContextId: string;
+  readonly retrievalFacetId: string;
+  readonly answerKey: AnswerKey;
+  readonly sourceAnchorIds: readonly string[];
+  readonly status: TeachBackAttemptStatus;
+  readonly prompt: string;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+  readonly turns: readonly TeachBackTurn[];
+};
+
+export type StartTeachBackAttemptResult = {
+  readonly attempt: TeachBackAttempt;
+};
+
+export type SubmitTeachBackExplanationRequest = {
+  readonly explanation: string;
+};
+
+export type SubmitTeachBackExplanationResult = {
+  readonly attempt: TeachBackAttempt;
+  readonly learnerTurn: TeachBackTurn;
+  readonly assistantQuestion: TeachBackTurn;
+};
+
 export type ChatTurnEvent =
   | {
       readonly kind: "grounded-response";

@@ -89,6 +89,8 @@ import type {
   StudyContextStatistics,
   SubmitCalibrationOutcomeInput,
   StartReviewSessionInput,
+  StartTeachBackAttemptInput,
+  StartTeachBackAttemptResult,
   SubmitMemoryOutcomeInput,
   SourceChunk,
   SourceInboxEntry,
@@ -102,6 +104,10 @@ import type {
   StudyContextMode,
   StoredLearningEvent,
   StartFeedbackJobInput,
+  SubmitTeachBackExplanationInput,
+  SubmitTeachBackExplanationResult,
+  TeachBackAttempt,
+  TeachBackTurn,
   SubmitLearnerResponseInput,
   SubmitLearnerResponseResult,
   ArchiveStudyContextDeckInput,
@@ -114,6 +120,7 @@ const LEARNING_EVIDENCE_CATEGORIES = new Set([
   "memory",
   "calibration",
   "efficacy",
+  "teachback",
   "source",
   "provenance",
   "ratification",
@@ -130,6 +137,7 @@ const SOURCE_CLASSIFICATIONS = new Set([
   "learner_overlay",
   "unclassified"
 ]);
+const TEACH_BACK_PROMPT = "Explain this Review Card to a curious beginner. I will ask one question if anything is unclear.";
 
 export class LearningEvidenceValidationError extends Error {
   constructor(message: string) {
@@ -190,6 +198,13 @@ export class FeedbackJobError extends Error {
   constructor(readonly issues: readonly ValidationIssue[]) {
     super("Feedback job request is invalid");
     this.name = "FeedbackJobError";
+  }
+}
+
+export class TeachBackError extends Error {
+  constructor(readonly issues: readonly ValidationIssue[]) {
+    super("Teach-back request is invalid");
+    this.name = "TeachBackError";
   }
 }
 
@@ -291,6 +306,12 @@ export type FeedbackStore = {
   readonly getFeedbackJobContext: (id: string) => FeedbackJobContext;
   readonly recordFeedbackVerdict: (input: RecordFeedbackVerdictInput) => FeedbackJob;
   readonly markFeedbackJobFailed: (input: MarkFeedbackJobFailedInput) => FeedbackJob;
+};
+
+export type TeachBackStore = {
+  readonly startTeachBackAttempt: (input: StartTeachBackAttemptInput) => StartTeachBackAttemptResult;
+  readonly getTeachBackAttempt: (attemptId: string) => TeachBackAttempt | undefined;
+  readonly submitTeachBackExplanation: (input: SubmitTeachBackExplanationInput) => SubmitTeachBackExplanationResult;
 };
 
 export type StatisticsStore = {
@@ -427,6 +448,7 @@ export type SynapsePersistenceStore = LearningEvidenceStore &
   FlashcardStore &
   ReviewOrchestratorStore &
   FeedbackStore &
+  TeachBackStore &
   StatisticsStore &
   SemanticMemoryIndexStore &
   AuthoringStore & {
@@ -2354,6 +2376,171 @@ class SqliteLearningEvidenceStore implements SynapsePersistenceStore {
     }
 
     return failedJob;
+  }
+
+  startTeachBackAttempt(input: StartTeachBackAttemptInput): StartTeachBackAttemptResult {
+    const facet = this.getRetrievalFacet(input.retrievalFacetId);
+    const startedAt = normalizeTeachBackDate(input.startedAt ?? new Date().toISOString(), "startedAt");
+
+    if (!facet) {
+      throw new TeachBackError([
+        {
+          field: "retrievalFacetId",
+          code: "not_found",
+          message: "Review Card does not exist"
+        }
+      ]);
+    }
+
+    const attemptId = input.id ?? randomUUID();
+    assertTeachBackUuid(attemptId, "id");
+
+    this.appendLearningEvent({
+      type: "TeachBackAttemptStarted",
+      category: "teachback",
+      aggregateId: attemptId,
+      studyContextId: facet.studyContextId,
+      payload: {
+        attemptId,
+        retrievalFacetId: facet.id,
+        answerKey: facet.answerKey as unknown as JsonObject,
+        sourceAnchorIds: facet.sourceAnchorIds,
+        prompt: TEACH_BACK_PROMPT
+      },
+      occurredAt: startedAt
+    });
+
+    return {
+      attempt: this.getTeachBackAttempt(attemptId)!
+    };
+  }
+
+  getTeachBackAttempt(attemptId: string): TeachBackAttempt | undefined {
+    const events = this.readLearningEvents({ aggregateId: attemptId });
+    const started = events.find((event) => event.type === "TeachBackAttemptStarted");
+    if (!started) return undefined;
+
+    const turns = events
+      .filter((event) => event.type === "TeachBackExplanationSubmitted" || event.type === "TeachBackQuestionAsked")
+      .map((event) => event.payload.turn)
+      .filter(isTeachBackTurnPayload);
+    const latest = events.at(-1) ?? started;
+    const sourceAnchorIds = readUnknownArray(started.payload.sourceAnchorIds) ?? [];
+    const retrievalFacetId = readStringPayload(started.payload.retrievalFacetId, "retrievalFacetId");
+    const prompt = readStringPayload(started.payload.prompt, "prompt");
+
+    return {
+      id: attemptId,
+      studyContextId: started.studyContextId ?? "",
+      retrievalFacetId,
+      answerKey: started.payload.answerKey as unknown as AnswerKey,
+      sourceAnchorIds,
+      status: turns.some((turn) => turn.role === "assistant" && turn.kind === "candid_question")
+        ? "question_asked"
+        : "awaiting_explanation",
+      prompt,
+      createdAt: started.occurredAt,
+      updatedAt: latest.occurredAt,
+      turns
+    };
+  }
+
+  submitTeachBackExplanation(input: SubmitTeachBackExplanationInput): SubmitTeachBackExplanationResult {
+    const attempt = this.getTeachBackAttempt(input.attemptId);
+    const submittedAt = normalizeTeachBackDate(input.submittedAt ?? new Date().toISOString(), "submittedAt");
+    const explanation = normalizeTeachBackText(input.explanation, "explanation");
+
+    if (!attempt) {
+      throw new TeachBackError([
+        {
+          field: "attemptId",
+          code: "not_found",
+          message: "Teach-back attempt does not exist"
+        }
+      ]);
+    }
+
+    if (attempt.turns.length > 0) {
+      throw new TeachBackError([
+        {
+          field: "attemptId",
+          code: "already_answered",
+          message: "This Teach-back attempt already has a learner explanation"
+        }
+      ]);
+    }
+
+    const learnerTurn: TeachBackTurn = {
+      id: randomUUID(),
+      role: "learner",
+      kind: "explanation",
+      text: explanation,
+      createdAt: submittedAt
+    };
+    const questionAt = submittedAt;
+    const assistantQuestion: TeachBackTurn = {
+      id: randomUUID(),
+      role: "assistant",
+      kind: "candid_question",
+      text: deterministicTeachBackQuestion(attempt),
+      createdAt: questionAt
+    };
+
+    this.database.exec("BEGIN IMMEDIATE");
+
+    try {
+      this.appendLearningEvent({
+        type: "TeachBackExplanationSubmitted",
+        category: "teachback",
+        aggregateId: attempt.id,
+        studyContextId: attempt.studyContextId,
+        payload: {
+          attemptId: attempt.id,
+          retrievalFacetId: attempt.retrievalFacetId,
+          turn: learnerTurn as unknown as JsonObject
+        },
+        occurredAt: learnerTurn.createdAt
+      });
+      this.appendLearningEvent({
+        type: "TeachBackQuestionAsked",
+        category: "teachback",
+        aggregateId: attempt.id,
+        studyContextId: attempt.studyContextId,
+        payload: {
+          attemptId: attempt.id,
+          retrievalFacetId: attempt.retrievalFacetId,
+          answerWithheld: true,
+          turn: assistantQuestion as unknown as JsonObject
+        },
+        occurredAt: assistantQuestion.createdAt
+      });
+      this.appendLearningEvent({
+        type: "EfficacyEvidenceRecorded",
+        category: "efficacy",
+        aggregateId: attempt.id,
+        studyContextId: attempt.studyContextId,
+        payload: {
+          workflow: "teach-back",
+          move: "candid_question",
+          attemptId: attempt.id,
+          retrievalFacetId: attempt.retrievalFacetId,
+          learnerExplainedFirst: true,
+          answerWithheld: true,
+          message: assistantQuestion.text
+        },
+        occurredAt: assistantQuestion.createdAt
+      });
+      this.database.exec("COMMIT");
+    } catch (error) {
+      this.database.exec("ROLLBACK");
+      throw error;
+    }
+
+    return {
+      attempt: this.getTeachBackAttempt(attempt.id)!,
+      learnerTurn,
+      assistantQuestion
+    };
   }
 
   getStudyContextStatistics(input: GetStudyContextStatisticsInput): StudyContextStatistics {
@@ -4788,6 +4975,61 @@ function readUnknownArray(value: unknown): readonly string[] | undefined {
   return Array.isArray(value) ? (value.filter((item) => typeof item === "string") as string[]) : undefined;
 }
 
+function readStringPayload(value: unknown, field: string): string {
+  if (typeof value !== "string" || value.trim().length === 0) {
+    throw new TeachBackError([
+      {
+        field,
+        code: "invalid_payload",
+        message: `Teach-back event payload ${field} is invalid`
+      }
+    ]);
+  }
+
+  return value;
+}
+
+function isTeachBackTurnPayload(value: unknown): value is TeachBackTurn {
+  if (!value || typeof value !== "object") return false;
+  const turn = value as Partial<TeachBackTurn>;
+  return typeof turn.id === "string" &&
+    (turn.role === "learner" || turn.role === "assistant") &&
+    (turn.kind === "explanation" || turn.kind === "candid_question") &&
+    typeof turn.text === "string" &&
+    typeof turn.createdAt === "string";
+}
+
+function normalizeTeachBackText(value: unknown, field: string): string {
+  const text = typeof value === "string" ? value.trim().replace(/\s+/g, " ") : "";
+  if (!text) {
+    throw new TeachBackError([
+      {
+        field,
+        code: "required",
+        message: "Teach-back explanation is required"
+      }
+    ]);
+  }
+
+  return text;
+}
+
+function assertTeachBackUuid(value: string, field: string): void {
+  if (!LEARNING_EVENT_ID_PATTERN.test(value)) {
+    throw new TeachBackError([
+      {
+        field,
+        code: "invalid",
+        message: "Teach-back id must be a UUID string"
+      }
+    ]);
+  }
+}
+
+function deterministicTeachBackQuestion(_attempt: TeachBackAttempt): string {
+  return "Can you give a concrete example and explain why your explanation would still work there?";
+}
+
 function removeUndefinedObjectFields<T extends Record<string, unknown>>(value: T): Partial<T> {
   return Object.fromEntries(Object.entries(value).filter(([, nested]) => nested !== undefined)) as Partial<T>;
 }
@@ -5137,6 +5379,30 @@ function normalizeFeedbackDate(value: unknown, field: string): string {
 
   if (Number.isNaN(new Date(value).getTime())) {
     throw new FeedbackJobError([
+      {
+        field,
+        code: "invalid",
+        message: `${field} must be a valid date`
+      }
+    ]);
+  }
+
+  return new Date(value).toISOString();
+}
+
+function normalizeTeachBackDate(value: unknown, field: string): string {
+  if (typeof value !== "string" || value.trim().length === 0) {
+    throw new TeachBackError([
+      {
+        field,
+        code: "required",
+        message: `${field} is required`
+      }
+    ]);
+  }
+
+  if (Number.isNaN(new Date(value).getTime())) {
+    throw new TeachBackError([
       {
         field,
         code: "invalid",

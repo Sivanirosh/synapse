@@ -8,7 +8,8 @@ import type {
   FeedbackJob,
   FeedbackVerdict,
   LearnerResponsePayload,
-  PromptInstance
+  PromptInstance,
+  TeachBackAttempt
 } from "@synapse/contracts";
 import {
   MEMORY_RATINGS,
@@ -68,6 +69,11 @@ export type ReviewInteractionState = {
   readonly followUpDraft: string;
   readonly followUpSending: boolean;
   readonly followUpError: string | null;
+  readonly teachBackAttempt: TeachBackAttempt | null;
+  readonly teachBackDraft: string;
+  readonly teachBackStarting: boolean;
+  readonly teachBackSubmitting: boolean;
+  readonly teachBackError: string | null;
 };
 
 export type ReviewInteractionView = {
@@ -135,7 +141,13 @@ export type ReviewInteractionAction =
       readonly events: readonly ChatTurnEvent[];
     }
   | { readonly type: "followUpFailed"; readonly message: string }
-  | { readonly type: "followUpSendingFinished" };
+  | { readonly type: "followUpSendingFinished" }
+  | { readonly type: "teachBackStarting" }
+  | { readonly type: "teachBackStarted"; readonly attempt: TeachBackAttempt }
+  | { readonly type: "teachBackDraftChanged"; readonly draft: string }
+  | { readonly type: "teachBackSubmitting" }
+  | { readonly type: "teachBackSubmitted"; readonly attempt: TeachBackAttempt }
+  | { readonly type: "teachBackFailed"; readonly message: string };
 
 export function createInitialReviewInteractionState(contextId: string): ReviewInteractionState {
   return {
@@ -167,7 +179,12 @@ export function createInitialReviewInteractionState(contextId: string): ReviewIn
     followUpTurns: [],
     followUpDraft: "",
     followUpSending: false,
-    followUpError: null
+    followUpError: null,
+    teachBackAttempt: null,
+    teachBackDraft: "",
+    teachBackStarting: false,
+    teachBackSubmitting: false,
+    teachBackError: null
   };
 }
 
@@ -377,6 +394,45 @@ export function reviewInteractionReducer(
         ...state,
         followUpSending: false
       };
+    case "teachBackStarting":
+      return {
+        ...state,
+        teachBackStarting: true,
+        teachBackError: null
+      };
+    case "teachBackStarted":
+      return {
+        ...state,
+        teachBackAttempt: action.attempt,
+        teachBackStarting: false,
+        teachBackError: null
+      };
+    case "teachBackDraftChanged":
+      return {
+        ...state,
+        teachBackDraft: action.draft
+      };
+    case "teachBackSubmitting":
+      return {
+        ...state,
+        teachBackSubmitting: true,
+        teachBackError: null
+      };
+    case "teachBackSubmitted":
+      return {
+        ...state,
+        teachBackAttempt: action.attempt,
+        teachBackDraft: "",
+        teachBackSubmitting: false,
+        teachBackError: null
+      };
+    case "teachBackFailed":
+      return {
+        ...state,
+        teachBackStarting: false,
+        teachBackSubmitting: false,
+        teachBackError: action.message
+      };
   }
 }
 
@@ -562,6 +618,11 @@ function resetCardInteraction(state: ReviewInteractionState, card: ReviewCard): 
     followUpDraft: "",
     followUpSending: false,
     followUpError: null,
+    teachBackAttempt: null,
+    teachBackDraft: "",
+    teachBackStarting: false,
+    teachBackSubmitting: false,
+    teachBackError: null,
     draft: createDraft(card.promptInstance)
   };
 }

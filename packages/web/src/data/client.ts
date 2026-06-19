@@ -62,6 +62,8 @@ function createUnavailableDataClient(): DataClient {
     getFeedbackJob: fail,
     submitMemoryOutcome: fail,
     submitCalibrationOutcome: fail,
+    startTeachBackAttempt: fail,
+    submitTeachBackExplanation: fail,
     getAuthoringWorkspace: fail,
     addSourceToInbox: fail,
     listVersionedSkillAssets: fail,
