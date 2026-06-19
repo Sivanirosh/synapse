@@ -808,12 +808,13 @@ export function createSynapseLocalApi(options: SynapseLocalApiOptions = {}): Syn
 
         if (request.method === "POST" && parts.length === 1 && parts[0] === "voice-transcript") {
           const body = await requiredJson<{
-            readonly target: "review" | "chat";
+            readonly target: "review" | "chat" | "teach-back";
             readonly text: string;
             readonly sessionId?: string;
             readonly promptInstanceId?: string;
             readonly threadId?: string;
             readonly studyContextId?: string;
+            readonly attemptId?: string;
           }>(request);
           return json({
             result: {
@@ -823,7 +824,8 @@ export function createSynapseLocalApi(options: SynapseLocalApiOptions = {}): Syn
               sessionId: body.sessionId,
               promptInstanceId: body.promptInstanceId,
               threadId: body.threadId,
-              studyContextId: body.studyContextId
+              studyContextId: body.studyContextId,
+              attemptId: body.attemptId
             }
           });
         }

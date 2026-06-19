@@ -39,8 +39,14 @@ export type ChatTranscriptInput = {
   readonly text: string;
 };
 
+export type TeachBackTranscriptInput = {
+  readonly attemptId: string;
+  readonly transcriptId: string;
+  readonly text: string;
+};
+
 export type VoiceTranscriptRoutingWarning = {
-  readonly code: "stale_review_context" | "stale_chat_context";
+  readonly code: "stale_review_context" | "stale_chat_context" | "stale_teach_back_context";
   readonly message: string;
 };
 
@@ -60,14 +66,20 @@ export type VoiceTranscriptRoutingResult =
       readonly studyContextId: string;
     }
   | {
+      readonly status: "routed";
+      readonly target: "teach-back";
+      readonly transcriptId: string;
+      readonly attemptId: string;
+    }
+  | {
       readonly status: "ignored";
-      readonly target: "review" | "chat";
+      readonly target: "review" | "chat" | "teach-back";
       readonly transcriptId: string;
       readonly warning: VoiceTranscriptRoutingWarning;
     };
 
 export type VoiceTranscriptTarget = {
-  readonly name: "review" | "chat";
+  readonly name: "review" | "chat" | "teach-back";
   readonly routeTranscript: (event: VoiceTranscriptEvent) => Promise<VoiceTranscriptRoutingResult>;
 };
 

@@ -130,12 +130,13 @@ export type InsightsView = {
 
 export type VoiceTranscriptRouteResult = {
   readonly status: "routed" | "ignored";
-  readonly target: "review" | "chat";
+  readonly target: "review" | "chat" | "teach-back";
   readonly transcriptId: string;
   readonly sessionId?: string;
   readonly promptInstanceId?: string;
   readonly threadId?: string;
   readonly studyContextId?: string;
+  readonly attemptId?: string;
 };
 
 export type DataClient = {
@@ -219,11 +220,12 @@ export type DataClient = {
   readonly getInsights: (studyContextId: string) => MaybePromise<InsightsView>;
   readonly rebuildSemanticMemory: (studyContextId: string) => MaybePromise<unknown>;
   readonly routeVoiceTranscript: (input: {
-    readonly target: "review" | "chat";
+    readonly target: "review" | "chat" | "teach-back";
     readonly text: string;
     readonly sessionId?: string;
     readonly promptInstanceId?: string;
     readonly threadId?: string;
     readonly studyContextId?: string;
+    readonly attemptId?: string;
   }) => MaybePromise<VoiceTranscriptRouteResult>;
 };

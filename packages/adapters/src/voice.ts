@@ -1,7 +1,8 @@
-import type { ActivePromptContext } from "@synapse/domain";
+import type { ActivePromptContext, TeachBackAttempt } from "@synapse/domain";
 import type {
   ChatTranscriptInput,
   ReviewTranscriptInput,
+  TeachBackTranscriptInput,
   VoiceCaptureResult,
   VoicePipelineResult,
   VoiceTranscriptAdapter,
@@ -33,6 +34,12 @@ export type ChatTranscriptTargetInput = {
   readonly studyContextId: string;
   readonly isThreadActive: (threadId: string) => boolean;
   readonly appendChatInput: (input: ChatTranscriptInput) => void;
+};
+
+export type TeachBackTranscriptTargetInput = {
+  readonly activeAttemptId: string;
+  readonly getTeachBackAttempt: (attemptId: string) => TeachBackAttempt | undefined;
+  readonly appendTeachBackInput: (input: TeachBackTranscriptInput) => void;
 };
 
 export function createFakeVoiceTranscriptAdapter(
@@ -112,6 +119,32 @@ export function createReviewTranscriptTarget(input: ReviewTranscriptTargetInput)
   };
 }
 
+export function createTeachBackTranscriptTarget(input: TeachBackTranscriptTargetInput): VoiceTranscriptTarget {
+  return {
+    name: "teach-back",
+    async routeTranscript(event: VoiceTranscriptEvent): Promise<VoiceTranscriptRoutingResult> {
+      const attempt = input.getTeachBackAttempt(input.activeAttemptId);
+
+      if (!attempt || attempt.status === "turn_cap_reached" || attempt.status === "completed") {
+        return staleTeachBackContext(event.id);
+      }
+
+      input.appendTeachBackInput({
+        attemptId: input.activeAttemptId,
+        transcriptId: event.id,
+        text: event.text
+      });
+
+      return {
+        status: "routed",
+        target: "teach-back",
+        transcriptId: event.id,
+        attemptId: input.activeAttemptId
+      };
+    }
+  };
+}
+
 export function createChatTranscriptTarget(input: ChatTranscriptTargetInput): VoiceTranscriptTarget {
   return {
     name: "chat",
@@ -169,6 +202,18 @@ function staleReviewContext(transcriptId: string): VoiceTranscriptRoutingResult 
     warning: {
       code: "stale_review_context",
       message: "Transcript target no longer matches the active Review prompt"
+    }
+  };
+}
+
+function staleTeachBackContext(transcriptId: string): VoiceTranscriptRoutingResult {
+  return {
+    status: "ignored",
+    target: "teach-back",
+    transcriptId,
+    warning: {
+      code: "stale_teach_back_context",
+      message: "Teach-back attempt is no longer active or accepting explanations"
     }
   };
 }

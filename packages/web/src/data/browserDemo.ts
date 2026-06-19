@@ -983,12 +983,13 @@ export function createBrowserDemoDataClient(options: BrowserDemoDataClientOption
       return { studyContextId, status: "ready" };
     },
     routeVoiceTranscript(input: {
-      readonly target: "review" | "chat";
+      readonly target: "review" | "chat" | "teach-back";
       readonly text: string;
       readonly sessionId?: string;
       readonly promptInstanceId?: string;
       readonly threadId?: string;
       readonly studyContextId?: string;
+      readonly attemptId?: string;
     }): VoiceTranscriptRouteResult {
       return {
         status: "routed",
@@ -997,7 +998,8 @@ export function createBrowserDemoDataClient(options: BrowserDemoDataClientOption
         sessionId: input.sessionId,
         promptInstanceId: input.promptInstanceId,
         threadId: input.threadId,
-        studyContextId: input.studyContextId
+        studyContextId: input.studyContextId,
+        attemptId: input.attemptId
       };
     }
   };
