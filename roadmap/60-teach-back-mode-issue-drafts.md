@@ -182,7 +182,8 @@ The summary should be grounded in the Answer Key and permitted source context. I
 - [ ] Any suggested Memory outcome is advisory only.
 - [ ] Scheduler state does not change until an explicit Memory outcome flows through Review Orchestrator.
 - [ ] Learning evidence records the completed attempt and summary.
-- [ ] Tests cover grounded summary, invalid summary rejection, and no-Scheduler-update invariant.
+- [ ] Statistics / Open Learner Model projection accounts for Teach-back `candid_question` Efficacy evidence without treating it as a Memory outcome.
+- [ ] Tests cover grounded summary, invalid summary rejection, projected Teach-back Efficacy evidence, and no-Scheduler-update invariant.
 
 ## Blocked by
 
