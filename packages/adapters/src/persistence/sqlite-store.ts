@@ -45,6 +45,8 @@ import type {
   AuthoringSkillAsset,
   AuthoringValidationIssue,
   CalibrationOutcomeResult,
+  CompleteTeachBackAttemptInput,
+  CompleteTeachBackAttemptResult,
   GetStudyContextStatisticsInput,
   JsonObject,
   JsonValue,
@@ -108,6 +110,7 @@ import type {
   SubmitTeachBackExplanationResult,
   SubmitTeachBackQuestionSource,
   TeachBackAttempt,
+  TeachBackSummary,
   TeachBackTurn,
   SubmitLearnerResponseInput,
   SubmitLearnerResponseResult,
@@ -315,6 +318,7 @@ export type TeachBackStore = {
   readonly getTeachBackAttempt: (attemptId: string) => TeachBackAttempt | undefined;
   readonly getLatestTeachBackAttemptForRetrievalFacet: (retrievalFacetId: string) => TeachBackAttempt | undefined;
   readonly submitTeachBackExplanation: (input: SubmitTeachBackExplanationInput) => SubmitTeachBackExplanationResult;
+  readonly completeTeachBackAttempt: (input: CompleteTeachBackAttemptInput) => CompleteTeachBackAttemptResult;
 };
 
 export type StatisticsStore = {
@@ -2427,6 +2431,8 @@ class SqliteLearningEvidenceStore implements SynapsePersistenceStore {
       .filter((event) => event.type === "TeachBackExplanationSubmitted" || event.type === "TeachBackQuestionAsked")
       .map((event) => event.payload.turn)
       .filter(isTeachBackTurnPayload);
+    const completed = events.find((event) => event.type === "TeachBackAttemptCompleted");
+    const summary = completed ? readTeachBackSummaryPayload(completed.payload.summary) : undefined;
     const latest = events.at(-1) ?? started;
     const sourceAnchorIds = readUnknownArray(started.payload.sourceAnchorIds) ?? [];
     const retrievalFacetId = readStringPayload(started.payload.retrievalFacetId, "retrievalFacetId");
@@ -2438,11 +2444,12 @@ class SqliteLearningEvidenceStore implements SynapsePersistenceStore {
       retrievalFacetId,
       answerKey: started.payload.answerKey as unknown as AnswerKey,
       sourceAnchorIds,
-      status: teachBackAttemptStatus(turns),
+      status: summary ? "completed" : teachBackAttemptStatus(turns),
       prompt,
       createdAt: started.occurredAt,
       updatedAt: latest.occurredAt,
-      turns
+      turns,
+      ...(summary ? { summary } : {})
     };
   }
 
@@ -2471,12 +2478,14 @@ class SqliteLearningEvidenceStore implements SynapsePersistenceStore {
       ]);
     }
 
-    if (attempt.status === "turn_cap_reached") {
+    if (attempt.status === "turn_cap_reached" || attempt.status === "completed") {
       throw new TeachBackError([
         {
           field: "attemptId",
-          code: "turn_cap_reached",
-          message: "This Teach-back attempt has reached the question cap"
+          code: attempt.status === "completed" ? "already_completed" : "turn_cap_reached",
+          message: attempt.status === "completed"
+            ? "This Teach-back attempt is already completed"
+            : "This Teach-back attempt has reached the question cap"
         }
       ]);
     }
@@ -2571,6 +2580,87 @@ class SqliteLearningEvidenceStore implements SynapsePersistenceStore {
       attempt: this.getTeachBackAttempt(attempt.id)!,
       learnerTurn,
       assistantQuestion
+    };
+  }
+
+  completeTeachBackAttempt(input: CompleteTeachBackAttemptInput): CompleteTeachBackAttemptResult {
+    const attempt = this.getTeachBackAttempt(input.attemptId);
+    const completedAt = normalizeTeachBackDate(input.completedAt ?? input.summary.createdAt ?? new Date().toISOString(), "completedAt");
+
+    if (!attempt) {
+      throw new TeachBackError([
+        {
+          field: "attemptId",
+          code: "not_found",
+          message: "Teach-back attempt does not exist"
+        }
+      ]);
+    }
+
+    if (attempt.summary) {
+      return {
+        attempt,
+        summary: attempt.summary
+      };
+    }
+
+    if (attempt.turns.filter((turn) => turn.role === "learner").length === 0) {
+      throw new TeachBackError([
+        {
+          field: "attemptId",
+          code: "insufficient_effort",
+          message: "Teach-back completion requires learner effort first"
+        }
+      ]);
+    }
+
+    const summary = normalizeTeachBackSummary(input.summary, completedAt, attempt);
+
+    this.database.exec("BEGIN IMMEDIATE");
+
+    try {
+      this.appendLearningEvent({
+        type: "TeachBackAttemptCompleted",
+        category: "teachback",
+        aggregateId: attempt.id,
+        studyContextId: attempt.studyContextId,
+        payload: {
+          attemptId: attempt.id,
+          retrievalFacetId: attempt.retrievalFacetId,
+          summary: summary as unknown as JsonObject
+        },
+        occurredAt: completedAt
+      });
+      this.appendLearningEvent({
+        type: "EfficacyEvidenceRecorded",
+        category: "efficacy",
+        aggregateId: attempt.id,
+        studyContextId: attempt.studyContextId,
+        payload: {
+          workflow: "teach-back",
+          move: "summary",
+          attemptId: attempt.id,
+          retrievalFacetId: attempt.retrievalFacetId,
+          summaryId: summary.id,
+          missingPieces: summary.missingPieces,
+          misconceptionTags: summary.misconceptionTags,
+          ...(summary.suggestedMemoryOutcome ? { suggestedMemoryOutcome: summary.suggestedMemoryOutcome } : {}),
+          advisoryOnly: true,
+          schedulerUpdated: false,
+          modelResponseId: summary.model.responseId,
+          model: summary.model.model
+        },
+        occurredAt: completedAt
+      });
+      this.database.exec("COMMIT");
+    } catch (error) {
+      this.database.exec("ROLLBACK");
+      throw error;
+    }
+
+    return {
+      attempt: this.getTeachBackAttempt(attempt.id)!,
+      summary
     };
   }
 
@@ -5115,6 +5205,90 @@ function teachBackQuestionSourcePayload(value: SubmitTeachBackQuestionSource): J
   };
 }
 
+function normalizeTeachBackSummary(
+  value: CompleteTeachBackAttemptInput["summary"],
+  completedAt: string,
+  attempt: TeachBackAttempt
+): TeachBackSummary {
+  const id = value.id ?? randomUUID();
+  assertTeachBackUuid(id, "summary.id");
+  const explainedWell = normalizeStringArray(readUnknownArray(value.explainedWell)) ?? [];
+  const missingPieces = normalizeStringArray(readUnknownArray(value.missingPieces)) ?? [];
+  const misconceptionTags = normalizeStringArray(readUnknownArray(value.misconceptionTags)) ?? [];
+  const sourceAnchorIds = normalizeStringArray(readUnknownArray(value.sourceAnchorIds)) ?? [];
+  const summaryText = normalizeTeachBackText(value.summaryText, "summary.summaryText");
+  const allowedSourceAnchors = new Set([
+    ...attempt.sourceAnchorIds,
+    ...(attempt.answerKey.sourceAnchorIds ?? []),
+    ...(attempt.answerKey.sourceQuotes ?? []).map((quote) => quote.sourceId)
+  ]);
+
+  if (explainedWell.length === 0) {
+    throw new TeachBackError([
+      {
+        field: "summary.explainedWell",
+        code: "required",
+        message: "Teach-back summary must state what the learner explained well"
+      }
+    ]);
+  }
+
+  if (sourceAnchorIds.some((sourceAnchorId) => !allowedSourceAnchors.has(sourceAnchorId))) {
+    throw new TeachBackError([
+      {
+        field: "summary.sourceAnchorIds",
+        code: "ungrounded_source_anchor",
+        message: "Teach-back summary source anchors must belong to the attempt context"
+      }
+    ]);
+  }
+
+  const suggestedMemoryOutcome = value.suggestedMemoryOutcome;
+  if (suggestedMemoryOutcome !== undefined && !isMemoryRating(suggestedMemoryOutcome)) {
+    throw new TeachBackError([
+      {
+        field: "summary.suggestedMemoryOutcome",
+        code: "invalid_memory_outcome",
+        message: "Teach-back summary suggested Memory outcome is advisory but must use a known rating"
+      }
+    ]);
+  }
+
+  if (!value.model || typeof value.model.responseId !== "string" || typeof value.model.model !== "string") {
+    throw new TeachBackError([
+      {
+        field: "summary.model",
+        code: "required",
+        message: "Teach-back summary requires model provenance"
+      }
+    ]);
+  }
+
+  return {
+    id,
+    explainedWell,
+    missingPieces,
+    misconceptionTags,
+    sourceAnchorIds,
+    ...(suggestedMemoryOutcome ? { suggestedMemoryOutcome } : {}),
+    summaryText,
+    model: {
+      responseId: value.model.responseId,
+      model: value.model.model
+    },
+    createdAt: completedAt
+  };
+}
+
+function readTeachBackSummaryPayload(value: unknown): TeachBackSummary | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const summary = value as Partial<TeachBackSummary>;
+  if (typeof summary.id !== "string" || typeof summary.summaryText !== "string" || typeof summary.createdAt !== "string") return undefined;
+  if (!Array.isArray(summary.explainedWell) || !Array.isArray(summary.missingPieces) || !Array.isArray(summary.misconceptionTags) || !Array.isArray(summary.sourceAnchorIds)) return undefined;
+  if (!summary.model || typeof summary.model.responseId !== "string" || typeof summary.model.model !== "string") return undefined;
+  return summary as TeachBackSummary;
+}
+
 function removeUndefinedObjectFields<T extends Record<string, unknown>>(value: T): Partial<T> {
   return Object.fromEntries(Object.entries(value).filter(([, nested]) => nested !== undefined)) as Partial<T>;
 }
@@ -5668,6 +5842,7 @@ function countEfficacyMoves(events: readonly StoredLearningEvent[]): OpenLearner
   const counts = {
     hint: 0,
     socratic_question: 0,
+    candid_question: 0,
     worked_example: 0,
     answer_reveal: 0
   };
@@ -5679,6 +5854,9 @@ function countEfficacyMoves(events: readonly StoredLearningEvent[]): OpenLearner
         break;
       case "socratic_question":
         counts.socratic_question += 1;
+        break;
+      case "candid_question":
+        counts.candid_question += 1;
         break;
       case "worked_example":
         counts.worked_example += 1;

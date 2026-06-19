@@ -41,6 +41,7 @@ export type ReviewInteractionCommands = {
   readonly startTeachBack: () => Promise<void>;
   readonly setTeachBackDraft: (draft: string) => void;
   readonly submitTeachBackExplanation: () => Promise<void>;
+  readonly completeTeachBackAttempt: () => Promise<void>;
 };
 
 export type ReviewInteractionSession = {
@@ -356,7 +357,7 @@ export function useReviewInteractionSession({
   const submitTeachBackExplanation = useCallback(async () => {
     const attempt = state.teachBackAttempt;
     const explanation = state.teachBackDraft.trim();
-    if (!attempt || attempt.status === "turn_cap_reached" || !explanation || state.teachBackSubmitting) return;
+    if (!attempt || attempt.status === "turn_cap_reached" || attempt.status === "completed" || !explanation || state.teachBackSubmitting) return;
 
     dispatch({ type: "teachBackSubmitting" });
     try {
@@ -366,6 +367,19 @@ export function useReviewInteractionSession({
       dispatch({ type: "teachBackFailed", message: caught instanceof Error ? caught.message : "Teach-back explanation could not be submitted." });
     }
   }, [client, state.teachBackAttempt, state.teachBackDraft, state.teachBackSubmitting]);
+
+  const completeTeachBackAttempt = useCallback(async () => {
+    const attempt = state.teachBackAttempt;
+    if (!attempt || attempt.summary || state.teachBackSummarizing) return;
+
+    dispatch({ type: "teachBackSummarizing" });
+    try {
+      const result = await client.completeTeachBackAttempt(attempt.id);
+      dispatch({ type: "teachBackSummarized", attempt: result.attempt });
+    } catch (caught) {
+      dispatch({ type: "teachBackFailed", message: caught instanceof Error ? caught.message : "Teach-back summary could not be created." });
+    }
+  }, [client, state.teachBackAttempt, state.teachBackSummarizing]);
 
   const startFreshReviewFollowUpThread = useCallback(async () => {
     if (!state.sessionId || !state.feedbackVerdict || !state.submittedPayload) {
@@ -433,7 +447,8 @@ export function useReviewInteractionSession({
     sendReviewFollowUp,
     startTeachBack,
     setTeachBackDraft,
-    submitTeachBackExplanation
+    submitTeachBackExplanation,
+    completeTeachBackAttempt
   }), [
     advance,
     advanceScaffold,
@@ -446,6 +461,7 @@ export function useReviewInteractionSession({
     startTeachBack,
     submitResponse,
     submitTeachBackExplanation,
+    completeTeachBackAttempt,
     toggleOutcomeOverride,
     togglePromptProblem,
     toggleReveal

@@ -73,6 +73,7 @@ export type ReviewInteractionState = {
   readonly teachBackDraft: string;
   readonly teachBackStarting: boolean;
   readonly teachBackSubmitting: boolean;
+  readonly teachBackSummarizing: boolean;
   readonly teachBackError: string | null;
 };
 
@@ -148,6 +149,8 @@ export type ReviewInteractionAction =
   | { readonly type: "teachBackDraftChanged"; readonly draft: string }
   | { readonly type: "teachBackSubmitting" }
   | { readonly type: "teachBackSubmitted"; readonly attempt: TeachBackAttempt }
+  | { readonly type: "teachBackSummarizing" }
+  | { readonly type: "teachBackSummarized"; readonly attempt: TeachBackAttempt }
   | { readonly type: "teachBackFailed"; readonly message: string };
 
 export function createInitialReviewInteractionState(contextId: string): ReviewInteractionState {
@@ -185,6 +188,7 @@ export function createInitialReviewInteractionState(contextId: string): ReviewIn
     teachBackDraft: "",
     teachBackStarting: false,
     teachBackSubmitting: false,
+    teachBackSummarizing: false,
     teachBackError: null
   };
 }
@@ -434,11 +438,25 @@ export function reviewInteractionReducer(
         teachBackSubmitting: false,
         teachBackError: null
       };
+    case "teachBackSummarizing":
+      return {
+        ...state,
+        teachBackSummarizing: true,
+        teachBackError: null
+      };
+    case "teachBackSummarized":
+      return {
+        ...state,
+        teachBackAttempt: action.attempt,
+        teachBackSummarizing: false,
+        teachBackError: null
+      };
     case "teachBackFailed":
       return {
         ...state,
         teachBackStarting: false,
         teachBackSubmitting: false,
+        teachBackSummarizing: false,
         teachBackError: action.message
       };
   }
@@ -630,6 +648,7 @@ function resetCardInteraction(state: ReviewInteractionState, card: ReviewCard): 
     teachBackDraft: "",
     teachBackStarting: false,
     teachBackSubmitting: false,
+    teachBackSummarizing: false,
     teachBackError: null,
     draft: createDraft(card.promptInstance)
   };

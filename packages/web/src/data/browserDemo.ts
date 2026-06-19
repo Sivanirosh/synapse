@@ -651,6 +651,7 @@ export function createBrowserDemoDataClient(options: BrowserDemoDataClientOption
       const attempt = state.teachBackAttempts[attemptId];
       if (!attempt) throw new Error("Teach-back attempt does not exist");
       if (attempt.status === "turn_cap_reached") throw new Error("Teach-back turn cap reached");
+      if (attempt.status === "completed") throw new Error("Teach-back attempt already completed");
       const assistantQuestionCount = attempt.turns.filter((turn) => turn.role === "assistant").length;
       const learnerTurn = {
         id: `${attemptId}_learner_${attempt.turns.length + 1}`,
@@ -683,6 +684,37 @@ export function createBrowserDemoDataClient(options: BrowserDemoDataClientOption
         learnerTurn,
         assistantQuestion
       };
+    },
+    completeTeachBackAttempt(attemptId: string) {
+      const attempt = state.teachBackAttempts[attemptId];
+      if (!attempt) throw new Error("Teach-back attempt does not exist");
+      if (attempt.summary) return { attempt, summary: attempt.summary };
+      const createdAt = now();
+      const summary = {
+        id: `${attemptId}_summary`,
+        explainedWell: ["You explained the core idea in your own words."],
+        missingPieces: ["Tie the explanation back to the Answer Key before rating memory."],
+        misconceptionTags: ["needs-answer-key-link"],
+        sourceAnchorIds: attempt.sourceAnchorIds,
+        suggestedMemoryOutcome: "Hard" as const,
+        summaryText: "You made a grounded Teach-back attempt. The suggested Memory outcome is advisory only; choose your own rating below.",
+        model: {
+          responseId: `${attemptId}_summary_model`,
+          model: "browser-demo-teach-back-summary"
+        },
+        createdAt
+      };
+      const completedAttempt: TeachBackAttempt = {
+        ...attempt,
+        status: "completed",
+        summary,
+        updatedAt: createdAt
+      };
+      updateState((currentState) => ({
+        ...currentState,
+        teachBackAttempts: { ...currentState.teachBackAttempts, [attempt.id]: completedAttempt }
+      }));
+      return { attempt: completedAttempt, summary };
     },
     getAuthoringWorkspace(studyContextId: string): AuthoringWorkspaceState {
       return buildAuthoringWorkspace(state, studyContextId);

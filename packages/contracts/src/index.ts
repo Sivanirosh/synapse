@@ -485,13 +485,28 @@ export type FeedbackVerdict = {
   readonly createdAt: string;
 };
 
-export type TeachBackAttemptStatus = "awaiting_explanation" | "question_asked" | "turn_cap_reached";
+export type TeachBackAttemptStatus = "awaiting_explanation" | "question_asked" | "turn_cap_reached" | "completed";
 
 export type TeachBackTurn = {
   readonly id: string;
   readonly role: "learner" | "assistant";
   readonly kind: "explanation" | "candid_question";
   readonly text: string;
+  readonly createdAt: string;
+};
+
+export type TeachBackSummary = {
+  readonly id: string;
+  readonly explainedWell: readonly string[];
+  readonly missingPieces: readonly string[];
+  readonly misconceptionTags: readonly string[];
+  readonly sourceAnchorIds: readonly string[];
+  readonly suggestedMemoryOutcome?: "Again" | "Hard" | "Good" | "Easy";
+  readonly summaryText: string;
+  readonly model: {
+    readonly responseId: string;
+    readonly model: string;
+  };
   readonly createdAt: string;
 };
 
@@ -506,6 +521,7 @@ export type TeachBackAttempt = {
   readonly createdAt: string;
   readonly updatedAt: string;
   readonly turns: readonly TeachBackTurn[];
+  readonly summary?: TeachBackSummary;
 };
 
 export type StartTeachBackAttemptResult = {
@@ -524,6 +540,11 @@ export type SubmitTeachBackExplanationResult = {
   readonly attempt: TeachBackAttempt;
   readonly learnerTurn: TeachBackTurn;
   readonly assistantQuestion: TeachBackTurn;
+};
+
+export type CompleteTeachBackAttemptResult = {
+  readonly attempt: TeachBackAttempt;
+  readonly summary: TeachBackSummary;
 };
 
 export type ChatTurnEvent =

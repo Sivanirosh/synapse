@@ -29,6 +29,7 @@ import type {
   ReviewCardSummary,
   StartLocalModelRuntimeRequest,
   StartAuthoringRunRequest,
+  CompleteTeachBackAttemptResult,
   SubmitTeachBackExplanationResult,
   TeachBackAttempt,
   StorageBackupRequest,
@@ -181,6 +182,7 @@ export type DataClient = {
     attemptId: string,
     explanation: string
   ) => MaybePromise<SubmitTeachBackExplanationResult>;
+  readonly completeTeachBackAttempt: (attemptId: string) => MaybePromise<CompleteTeachBackAttemptResult>;
   readonly getAuthoringWorkspace: (studyContextId: string) => MaybePromise<AuthoringWorkspaceState>;
   readonly addSourceToInbox: (
     studyContextId: string,

@@ -6,12 +6,13 @@ import type {
   NormalizedSourceRecord,
   RetrievalFacet,
   TeachBackAttempt,
+  TeachBackSummary,
   RetrievalFacetCandidate,
   SourceAuthorityEligibility,
   StudyContext
 } from "@synapse/domain";
 import { ModelGatewayError, type ModelGateway, type ModelGatewayJsonObject, type ModelGatewayTeachBackSourceContext } from "@synapse/domain/model-gateway";
-import { generateTeachBackQuestionWithModelGateway } from "./model-gateway.ts";
+import { generateTeachBackQuestionWithModelGateway, generateTeachBackSummaryWithModelGateway } from "./model-gateway.ts";
 
 export type LearningCopilotProposalIssue = {
   readonly field: string;
@@ -83,6 +84,15 @@ export type LearningCopilotTeachBackQuestionRequest = {
   readonly timeoutMs?: number;
 };
 
+export type LearningCopilotTeachBackSummaryRequest = {
+  readonly store: LearningCopilotTeachBackStore;
+  readonly modelGateway: ModelGateway;
+  readonly attempt: TeachBackAttempt;
+  readonly requestedAt: string;
+  readonly model?: string;
+  readonly timeoutMs?: number;
+};
+
 export type LearningCopilotTeachBackQuestionResult = {
   readonly question: string;
   readonly answerWithheld: true;
@@ -91,6 +101,8 @@ export type LearningCopilotTeachBackQuestionResult = {
   readonly modelResponseId?: string;
   readonly model?: string;
 };
+
+export type LearningCopilotTeachBackSummaryResult = Omit<TeachBackSummary, "id" | "createdAt">;
 
 export type LearningCopilotTutorTurnRequest = {
   readonly store: LearningCopilotTutorStore;
@@ -259,6 +271,69 @@ export async function generateTeachBackQuestion(
   }
 }
 
+export async function generateTeachBackSummary(
+  input: LearningCopilotTeachBackSummaryRequest
+): Promise<LearningCopilotTeachBackSummaryResult> {
+  normalizeDate(input.requestedAt, "requestedAt");
+
+  if (input.attempt.turns.filter((turn) => turn.role === "learner").length === 0) {
+    throw new LearningCopilotTutorError([
+      {
+        field: "attemptId",
+        code: "insufficient_effort",
+        message: "Teach-back summary requires learner effort first"
+      }
+    ]);
+  }
+
+  try {
+    const response = await generateTeachBackSummaryWithModelGateway(input.modelGateway, {
+      model: input.model ?? "local-learning-copilot-teach-back-summary",
+      attemptId: input.attempt.id,
+      retrievalFacetId: input.attempt.retrievalFacetId,
+      answerKey: toModelGatewayJsonObject(input.attempt.answerKey, "Answer Key"),
+      turnHistory: input.attempt.turns.map((turn) => ({
+        role: turn.role,
+        kind: turn.kind,
+        text: turn.text
+      })),
+      sourceContext: buildTeachBackSourceContext(input.store, input.attempt),
+      timeoutMs: input.timeoutMs ?? 20_000,
+      metadata: {
+        studyContextId: input.attempt.studyContextId,
+        attemptId: input.attempt.id,
+        retrievalFacetId: input.attempt.retrievalFacetId,
+        requestedAt: input.requestedAt
+      }
+    });
+
+    return validateTeachBackSummary({
+      explainedWell: response.value.explainedWell,
+      missingPieces: response.value.missingPieces,
+      misconceptionTags: response.value.misconceptionTags,
+      sourceAnchorIds: response.value.sourceAnchorIds,
+      ...(response.value.suggestedMemoryOutcome ? { suggestedMemoryOutcome: response.value.suggestedMemoryOutcome } : {}),
+      summaryText: response.value.summaryText,
+      model: {
+        responseId: response.id,
+        model: response.model
+      }
+    }, input.attempt);
+  } catch (error) {
+    if (error instanceof LearningCopilotTutorError) throw error;
+    if (error instanceof ModelGatewayError) {
+      throw new LearningCopilotTutorError([
+        {
+          field: "modelResponse",
+          code: error.code === "model_unavailable" ? "model_unavailable" : "invalid_teach_back_summary",
+          message: error.message
+        }
+      ]);
+    }
+    throw error;
+  }
+}
+
 export async function nextTutorTurn(input: LearningCopilotTutorTurnRequest): Promise<LearningCopilotTutorTurnResult> {
   const requestedAt = normalizeDate(input.requestedAt, "requestedAt");
   const learnerRequest = typeof input.learnerRequest === "string" ? input.learnerRequest.trim() : "";
@@ -375,6 +450,68 @@ function toModelGatewayJsonObject(value: AnswerKey, label: string): ModelGateway
       `${label} is not serializable for Model Gateway use: ${error instanceof Error ? error.message : "unknown serialization error"}`
     );
   }
+}
+
+function validateTeachBackSummary(
+  value: LearningCopilotTeachBackSummaryResult,
+  attempt: TeachBackAttempt
+): LearningCopilotTeachBackSummaryResult {
+  const explainedWell = normalizeStringList(value.explainedWell);
+  const missingPieces = normalizeStringList(value.missingPieces);
+  const misconceptionTags = normalizeStringList(value.misconceptionTags).map((tag) => tag.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-|-$/g, ""));
+  const allowedSourceAnchors = new Set([
+    ...attempt.sourceAnchorIds,
+    ...(attempt.answerKey.sourceAnchorIds ?? []),
+    ...(attempt.answerKey.sourceQuotes ?? []).map((quote) => quote.sourceId)
+  ]);
+  const sourceAnchorIds = normalizeStringList(value.sourceAnchorIds);
+  const summaryText = typeof value.summaryText === "string" ? value.summaryText.trim() : "";
+
+  if (explainedWell.length === 0) {
+    throw new LearningCopilotTutorError([
+      {
+        field: "explainedWell",
+        code: "required",
+        message: "Teach-back summary must state what the learner explained well"
+      }
+    ]);
+  }
+
+  if (!summaryText) {
+    throw new LearningCopilotTutorError([
+      {
+        field: "summaryText",
+        code: "required",
+        message: "Teach-back summary text is required"
+      }
+    ]);
+  }
+
+  if (sourceAnchorIds.some((sourceAnchorId) => !allowedSourceAnchors.has(sourceAnchorId))) {
+    throw new LearningCopilotTutorError([
+      {
+        field: "sourceAnchorIds",
+        code: "ungrounded_source_anchor",
+        message: "Teach-back summary source anchors must belong to the attempt context"
+      }
+    ]);
+  }
+
+  return {
+    explainedWell,
+    missingPieces,
+    misconceptionTags: misconceptionTags.filter((tag) => tag.length > 0),
+    sourceAnchorIds,
+    ...(value.suggestedMemoryOutcome ? { suggestedMemoryOutcome: value.suggestedMemoryOutcome } : {}),
+    summaryText,
+    model: value.model
+  };
+}
+
+function normalizeStringList(value: readonly string[] | undefined): readonly string[] {
+  return Array.isArray(value)
+    ? [...new Set(value.map((item) => item.trim()).filter((item) => item.length > 0))]
+    : [];
 }
 
 function normalizeTeachBackQuestion(question: string, answerKey: AnswerKey): string {

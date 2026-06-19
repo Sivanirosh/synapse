@@ -291,10 +291,12 @@ export function ReviewScreen({
                   draft={state.teachBackDraft}
                   starting={state.teachBackStarting}
                   submitting={state.teachBackSubmitting}
+                  summarizing={state.teachBackSummarizing}
                   error={state.teachBackError}
                   onStart={() => void commands.startTeachBack()}
                   onDraftChange={commands.setTeachBackDraft}
                   onSubmit={submitTeachBack}
+                  onComplete={() => void commands.completeTeachBackAttempt()}
                 />
                 <form className="review-answer" onSubmit={submitResponse}>
                   <PromptResponseControl
@@ -601,22 +603,27 @@ function TeachBackPanel({
   draft,
   starting,
   submitting,
+  summarizing,
   error,
   onStart,
   onDraftChange,
-  onSubmit
+  onSubmit,
+  onComplete
 }: {
   readonly attempt: TeachBackAttempt | null;
   readonly draft: string;
   readonly starting: boolean;
   readonly submitting: boolean;
+  readonly summarizing: boolean;
   readonly error: string | null;
   readonly onStart: () => void;
   readonly onDraftChange: (draft: string) => void;
   readonly onSubmit: (event: FormEvent<HTMLFormElement>) => void;
+  readonly onComplete: () => void;
 }) {
   const text = useInterfaceText();
-  const canRespond = attempt && attempt.status !== "turn_cap_reached" && attempt.turns.at(-1)?.role !== "learner";
+  const canRespond = attempt && attempt.status !== "turn_cap_reached" && attempt.status !== "completed" && attempt.turns.at(-1)?.role !== "learner";
+  const canComplete = attempt && !attempt.summary && attempt.status === "turn_cap_reached";
   return (
     <section className="review-teach-back" aria-label={text.message("review.teachBackMode")}>
       {!attempt ? (
@@ -668,6 +675,32 @@ function TeachBackPanel({
               <span className="review-avatar" aria-hidden="true">Sy</span>
               <div className="review-bubble review-bubble--sy">
                 <p>{text.message("review.teachBackCapReached")}</p>
+                {canComplete && (
+                  <Button type="button" variant="outline" onClick={onComplete} disabled={summarizing}>
+                    {summarizing ? text.message("review.teachBackSummarizing") : text.message("review.teachBackSummaryRequest")}
+                  </Button>
+                )}
+              </div>
+            </article>
+          )}
+          {attempt.summary && (
+            <article className="review-msg review-msg--sy review-msg--summary">
+              <span className="review-avatar" aria-hidden="true">Sy</span>
+              <div className="review-bubble review-bubble--sy">
+                <p className="chat-meta">{text.message("review.teachBackSummaryTitle")}</p>
+                <InlineMessageText text={attempt.summary.summaryText} />
+                <dl className="review-teach-back-summary">
+                  <dt>{text.message("review.teachBackExplainedWell")}</dt>
+                  <dd>{attempt.summary.explainedWell.join(" · ")}</dd>
+                  <dt>{text.message("review.teachBackMissingPieces")}</dt>
+                  <dd>{attempt.summary.missingPieces.length > 0 ? attempt.summary.missingPieces.join(" · ") : text.message("review.teachBackNoMissingPieces")}</dd>
+                  {attempt.summary.suggestedMemoryOutcome && (
+                    <>
+                      <dt>{text.message("review.teachBackSuggestedOutcome")}</dt>
+                      <dd>{text.message("review.teachBackSuggestedOutcomeValue", { rating: attempt.summary.suggestedMemoryOutcome })}</dd>
+                    </>
+                  )}
+                </dl>
               </div>
             </article>
           )}

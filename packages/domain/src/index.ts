@@ -541,7 +541,7 @@ export type FeedbackVerdict = {
   readonly createdAt: string;
 };
 
-export type TeachBackAttemptStatus = "awaiting_explanation" | "question_asked" | "turn_cap_reached";
+export type TeachBackAttemptStatus = "awaiting_explanation" | "question_asked" | "turn_cap_reached" | "completed";
 
 export type TeachBackTurnRole = "learner" | "assistant";
 
@@ -552,6 +552,21 @@ export type TeachBackTurn = {
   readonly role: TeachBackTurnRole;
   readonly kind: TeachBackTurnKind;
   readonly text: string;
+  readonly createdAt: string;
+};
+
+export type TeachBackSummary = {
+  readonly id: string;
+  readonly explainedWell: readonly string[];
+  readonly missingPieces: readonly string[];
+  readonly misconceptionTags: readonly string[];
+  readonly sourceAnchorIds: readonly string[];
+  readonly suggestedMemoryOutcome?: MemoryRating;
+  readonly summaryText: string;
+  readonly model: {
+    readonly responseId: string;
+    readonly model: string;
+  };
   readonly createdAt: string;
 };
 
@@ -566,6 +581,7 @@ export type TeachBackAttempt = {
   readonly createdAt: string;
   readonly updatedAt: string;
   readonly turns: readonly TeachBackTurn[];
+  readonly summary?: TeachBackSummary;
 };
 
 export type StartTeachBackAttemptInput = {
@@ -602,6 +618,20 @@ export type SubmitTeachBackExplanationResult = {
   readonly attempt: TeachBackAttempt;
   readonly learnerTurn: TeachBackTurn;
   readonly assistantQuestion: TeachBackTurn;
+};
+
+export type CompleteTeachBackAttemptInput = {
+  readonly attemptId: string;
+  readonly summary: Omit<TeachBackSummary, "id" | "createdAt"> & {
+    readonly id?: string;
+    readonly createdAt?: string;
+  };
+  readonly completedAt?: string;
+};
+
+export type CompleteTeachBackAttemptResult = {
+  readonly attempt: TeachBackAttempt;
+  readonly summary: TeachBackSummary;
 };
 
 export type RecordFeedbackVerdictInput = {
@@ -727,6 +757,7 @@ export type OpenLearnerConceptMastery = {
   readonly efficacyEvidenceCounts: {
     readonly hint: number;
     readonly socratic_question: number;
+    readonly candid_question: number;
     readonly worked_example: number;
     readonly answer_reveal: number;
   };

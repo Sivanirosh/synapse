@@ -1487,6 +1487,7 @@ export const fixtureDataClient: DataClient & {
     const attempt = fixtureTeachBackAttempts.get(attemptId);
     if (!attempt) throw new Error("Teach-back attempt does not exist");
     if (attempt.status === "turn_cap_reached") throw new Error("Teach-back turn cap reached");
+    if (attempt.status === "completed") throw new Error("Teach-back attempt already completed");
     const assistantQuestionCount = attempt.turns.filter((turn) => turn.role === "assistant").length;
     const learnerTurn = {
       id: `${attemptId}_learner_${attempt.turns.length + 1}`,
@@ -1517,6 +1518,35 @@ export const fixtureDataClient: DataClient & {
       learnerTurn,
       assistantQuestion
     };
+  },
+  completeTeachBackAttempt(attemptId: string) {
+    const attempt = fixtureTeachBackAttempts.get(attemptId);
+    if (!attempt) throw new Error("Teach-back attempt does not exist");
+    if (attempt.summary) {
+      return { attempt, summary: attempt.summary };
+    }
+    const summary = {
+      id: `${attemptId}_summary`,
+      explainedWell: ["You explained the core idea in your own words."],
+      missingPieces: ["Tie the explanation back to the Answer Key before rating memory."],
+      misconceptionTags: ["needs-answer-key-link"],
+      sourceAnchorIds: attempt.sourceAnchorIds,
+      suggestedMemoryOutcome: "Hard" as const,
+      summaryText: "You made a grounded Teach-back attempt. The suggested Memory outcome is advisory only; choose your own rating below.",
+      model: {
+        responseId: `${attemptId}_summary_model`,
+        model: "fixture-teach-back-summary"
+      },
+      createdAt: RENDERED_AT
+    };
+    const completedAttempt: TeachBackAttempt = {
+      ...attempt,
+      status: "completed",
+      summary,
+      updatedAt: RENDERED_AT
+    };
+    fixtureTeachBackAttempts.set(attempt.id, completedAttempt);
+    return { attempt: completedAttempt, summary };
   },
   getAuthoringWorkspace(studyContextId: string): AuthoringWorkspaceState {
     return buildAuthoringWorkspace(studyContextId);

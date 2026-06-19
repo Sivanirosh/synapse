@@ -40,6 +40,7 @@ import {
   LocalModelLibraryRouteError,
   type LocalModelRuntimeController,
   continueChatApprovalRoute,
+  completeTeachBackAttemptRoute,
   discardAuthoringCandidateRoute,
   listAuthoringCandidatesRoute,
   listDeckReviewCardsRoute,
@@ -408,6 +409,17 @@ export function createSynapseLocalApi(options: SynapseLocalApiOptions = {}): Syn
               attemptId: parts[2]!,
               now,
               body: await requiredJson(request)
+            })
+          );
+        }
+
+        if (request.method === "POST" && parts.length === 4 && parts[0] === "teach-back" && parts[1] === "attempts" && parts[3] === "summary") {
+          return routeResponse(
+            await completeTeachBackAttemptRoute({
+              store,
+              modelGateway,
+              attemptId: parts[2]!,
+              now
             })
           );
         }
@@ -1031,6 +1043,7 @@ function createApiIndex() {
       teachBackAttempt: "POST /api/review-cards/:reviewCardId/teach-back/attempts",
       latestTeachBackAttempt: "GET /api/review-cards/:reviewCardId/teach-back/attempts/latest",
       teachBackExplanation: "POST /api/teach-back/attempts/:attemptId/explanation",
+      teachBackSummary: "POST /api/teach-back/attempts/:attemptId/summary",
       studyContexts: "GET/POST /api/study-contexts",
       studyContext: "GET/PATCH /api/study-contexts/:studyContextId",
       archiveStudyContext: "POST /api/study-contexts/:studyContextId/archive",
@@ -1155,6 +1168,22 @@ function createDeterministicSynapseModelGateway(): ModelGateway {
         const candidate = candidates.find((item) => item.promptFormatPolicy.primary === requestedPromptKind) ?? candidates[0]!;
         const text = JSON.stringify(requestedPromptKind ? { candidate } : { candidates });
         return modelResponse({ id, model: request.model, text });
+      }
+
+      if (request.model.includes("teach-back-summary")) {
+        const sourceAnchorIds = readFeedbackRequestSourceAnchors(request);
+        return modelResponse({
+          id,
+          model: request.model,
+          text: JSON.stringify({
+            explainedWell: ["You explained that evidence changes a prior belief."],
+            missingPieces: ["Name how the posterior relates likelihood to the prior."],
+            misconceptionTags: ["normalizer-omitted"],
+            sourceAnchorIds,
+            suggestedMemoryOutcome: "Hard",
+            summaryText: "You captured the update idea. The missing piece is the grounded relation between posterior, likelihood, and prior. Treat this as guidance only; choose your own Memory outcome."
+          })
+        });
       }
 
       if (request.model.includes("teach-back")) {

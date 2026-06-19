@@ -102,11 +102,15 @@ test("local API backed review records response, feedback, memory outcome, and in
   await page.getByRole("button", { name: "Send explanation" }).click();
   await expect(page.getByText(/Can you give a concrete example/)).toHaveCount(3);
   await expect(page.getByText(/Teach-back practice is capped here/)).toBeVisible();
+  await page.getByRole("button", { name: "Create Teach-back summary" }).click();
+  await expect(page.getByText("Teach-back summary")).toBeVisible();
+  await expect(page.getByText(/advisory only/)).toBeVisible();
   await page.reload();
   await page.getByRole("button", { name: "Study now" }).click();
   await expect(page.getByRole("heading", { name: "Write the answer from memory." })).toBeVisible();
   await expect(page.getByText(/Can you give a concrete example/)).toHaveCount(3);
-  await expect(page.getByText(/Teach-back practice is capped here/)).toBeVisible();
+  await expect(page.getByText("Teach-back summary")).toBeVisible();
+  await expect(page.getByText(/advisory only/)).toBeVisible();
 
   await page.getByLabel("Write your answer").fill("posterior is likelihood times prior");
   await page.getByRole("button", { name: "Submit answer" }).click();

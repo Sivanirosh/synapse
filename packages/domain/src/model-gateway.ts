@@ -143,6 +143,15 @@ export type ModelGatewayTeachBackQuestionValue = ModelGatewayJsonObject & {
   readonly answerWithheld: true;
 };
 
+export type ModelGatewayTeachBackSummaryValue = ModelGatewayJsonObject & {
+  readonly explainedWell: readonly string[];
+  readonly missingPieces: readonly string[];
+  readonly misconceptionTags: readonly string[];
+  readonly sourceAnchorIds: readonly string[];
+  readonly suggestedMemoryOutcome?: "Again" | "Hard" | "Good" | "Easy" | null;
+  readonly summaryText: string;
+};
+
 export type ModelGatewayTeachBackTurnContext = ModelGatewayJsonObject & {
   readonly role: "learner" | "assistant";
   readonly kind: "explanation" | "candid_question";
@@ -156,6 +165,17 @@ export type ModelGatewayTeachBackQuestionInput = {
   readonly answerKey: ModelGatewayJsonValue;
   readonly learnerExplanation: string;
   readonly turnHistory?: readonly ModelGatewayTeachBackTurnContext[];
+  readonly sourceContext: readonly ModelGatewayTeachBackSourceContext[];
+  readonly timeoutMs?: number;
+  readonly metadata?: ModelGatewayJsonObject;
+};
+
+export type ModelGatewayTeachBackSummaryInput = {
+  readonly model?: string;
+  readonly attemptId: string;
+  readonly retrievalFacetId: string;
+  readonly answerKey: ModelGatewayJsonValue;
+  readonly turnHistory: readonly ModelGatewayTeachBackTurnContext[];
   readonly sourceContext: readonly ModelGatewayTeachBackSourceContext[];
   readonly timeoutMs?: number;
   readonly metadata?: ModelGatewayJsonObject;
@@ -207,6 +227,9 @@ export type ModelGateway = {
   readonly generateTeachBackQuestion?: (
     input: ModelGatewayTeachBackQuestionInput
   ) => Promise<ModelGatewayStructuredResult<ModelGatewayTeachBackQuestionValue>>;
+  readonly generateTeachBackSummary?: (
+    input: ModelGatewayTeachBackSummaryInput
+  ) => Promise<ModelGatewayStructuredResult<ModelGatewayTeachBackSummaryValue>>;
   readonly streamAgentTurn?: (input: ModelGatewayAgentTurnInput) => Promise<ModelGatewayAgentTurnResult>;
   readonly embedTexts?: (input: ModelGatewayEmbeddingInput) => Promise<ModelGatewayEmbeddingResult>;
 };

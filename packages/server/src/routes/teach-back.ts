@@ -1,5 +1,6 @@
-import { LearningCopilotTutorError, TeachBackError, generateTeachBackQuestion, type SynapsePersistenceStore } from "@synapse/adapters";
+import { LearningCopilotTutorError, TeachBackError, generateTeachBackQuestion, generateTeachBackSummary, type SynapsePersistenceStore } from "@synapse/adapters";
 import type {
+  CompleteTeachBackAttemptResult,
   GetLatestTeachBackAttemptResult,
   StartTeachBackAttemptResult,
   SubmitTeachBackExplanationRequest,
@@ -84,6 +85,58 @@ export async function submitTeachBackExplanationRoute(request: {
             ...(question.model ? { model: question.model } : {})
           }
         } : {})
+      })
+    };
+  } catch (error) {
+    return teachBackRouteError(error);
+  }
+}
+
+export async function completeTeachBackAttemptRoute(request: {
+  readonly store: SynapsePersistenceStore;
+  readonly modelGateway: ModelGateway;
+  readonly attemptId: string;
+  readonly now: string;
+}): Promise<RouteResult<CompleteTeachBackAttemptResult | { readonly error: RouteErrorBody }>> {
+  try {
+    const attempt = request.store.getTeachBackAttempt(request.attemptId);
+
+    if (attempt?.summary) {
+      return {
+        status: 200,
+        body: {
+          attempt,
+          summary: attempt.summary
+        }
+      };
+    }
+
+    if (!attempt) {
+      return {
+        status: 404,
+        body: {
+          error: {
+            code: "teach_back_not_found",
+            message: "Teach-back attempt does not exist",
+            issues: [{ field: "attemptId", code: "not_found", message: "Teach-back attempt does not exist" }]
+          }
+        }
+      };
+    }
+
+    const summary = await generateTeachBackSummary({
+      store: request.store,
+      modelGateway: request.modelGateway,
+      attempt,
+      requestedAt: request.now
+    });
+
+    return {
+      status: 201,
+      body: request.store.completeTeachBackAttempt({
+        attemptId: request.attemptId,
+        summary,
+        completedAt: request.now
       })
     };
   } catch (error) {

@@ -21,6 +21,8 @@ import {
   type ModelGatewayQuestionCandidateValue,
   type ModelGatewayTeachBackQuestionInput,
   type ModelGatewayTeachBackQuestionValue,
+  type ModelGatewayTeachBackSummaryInput,
+  type ModelGatewayTeachBackSummaryValue,
   type ModelGatewayRequest,
   type ModelGatewayResponse,
   type ModelGatewayStructuredResult
@@ -318,6 +320,17 @@ export async function generateTeachBackQuestionWithModelGateway(
   return generateTeachBackQuestionWithRun(gateway.run, input);
 }
 
+export async function generateTeachBackSummaryWithModelGateway(
+  gateway: ModelGateway,
+  input: ModelGatewayTeachBackSummaryInput
+) {
+  if (gateway.generateTeachBackSummary) {
+    return gateway.generateTeachBackSummary(input);
+  }
+
+  return generateTeachBackSummaryWithRun(gateway.run, input);
+}
+
 export async function streamAgentTurnWithModelGateway(gateway: ModelGateway, input: ModelGatewayAgentTurnInput) {
   if (gateway.streamAgentTurn) {
     return gateway.streamAgentTurn(input);
@@ -341,6 +354,9 @@ function createTaskShapedModelGateway(run: ModelGateway["run"]): ModelGateway {
     generateTeachBackQuestion(input) {
       return generateTeachBackQuestionWithRun(run, input);
     },
+    generateTeachBackSummary(input) {
+      return generateTeachBackSummaryWithRun(run, input);
+    },
     streamAgentTurn(input) {
       return streamAgentTurnWithRun(run, input);
     },
@@ -362,6 +378,39 @@ const TEACH_BACK_QUESTION_RESPONSE_SCHEMA = {
     }
   },
   required: ["question", "answerWithheld"]
+} as const;
+
+const TEACH_BACK_SUMMARY_RESPONSE_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  properties: {
+    explainedWell: {
+      type: "array",
+      items: { type: "string" }
+    },
+    missingPieces: {
+      type: "array",
+      items: { type: "string" }
+    },
+    misconceptionTags: {
+      type: "array",
+      items: { type: "string" }
+    },
+    sourceAnchorIds: {
+      type: "array",
+      items: { type: "string" }
+    },
+    suggestedMemoryOutcome: {
+      anyOf: [
+        { type: "string", enum: ["Again", "Hard", "Good", "Easy"] },
+        { type: "null" }
+      ]
+    },
+    summaryText: {
+      type: "string"
+    }
+  },
+  required: ["explainedWell", "missingPieces", "misconceptionTags", "sourceAnchorIds", "suggestedMemoryOutcome", "summaryText"]
 } as const;
 
 const FEEDBACK_VERDICT_RESPONSE_SCHEMA = {
@@ -585,6 +634,46 @@ async function generateTeachBackQuestionWithRun(
   return toTeachBackQuestionResult(response);
 }
 
+async function generateTeachBackSummaryWithRun(
+  run: ModelGateway["run"],
+  input: ModelGatewayTeachBackSummaryInput
+) {
+  const response = await run({
+    model: input.model ?? "local-learning-copilot-teach-back-summary",
+    messages: [
+      {
+        role: "system",
+        content:
+          "Return only a TeachBackSummary JSON object matching the provided JSON Schema. Summarize the learner's Teach-back attempt against the Answer Key and permitted source context. State what was explained well, missing or weak pieces, and grounded misconception tags when present. suggestedMemoryOutcome is advisory only and must not update scheduling. Do not create new cards or Ratification output here."
+      },
+      {
+        role: "user",
+        content: JSON.stringify({
+          attemptId: input.attemptId,
+          retrievalFacetId: input.retrievalFacetId,
+          answerKey: input.answerKey,
+          turnHistory: input.turnHistory,
+          sourceContext: input.sourceContext
+        })
+      }
+    ],
+    responseFormat: "json",
+    responseJsonSchema: TEACH_BACK_SUMMARY_RESPONSE_SCHEMA,
+    responseJsonName: "TeachBackSummary",
+    responseJsonDescription:
+      "A grounded advisory summary for a Synapse Teach-back attempt. It is Learning evidence and never mutates scheduling.",
+    toolCallPolicy: "none",
+    timeoutMs: input.timeoutMs ?? 20_000,
+    metadata: {
+      ...(input.metadata ?? {}),
+      attemptId: input.attemptId,
+      retrievalFacetId: input.retrievalFacetId
+    }
+  });
+
+  return toTeachBackSummaryResult(response);
+}
+
 async function runAuthoringCandidatesRequest(
   run: ModelGateway["run"],
   input: ModelGatewayAuthoringCandidatesInput
@@ -661,6 +750,19 @@ function toTeachBackQuestionResult(
     id: response.id,
     model: response.model,
     value: parseTeachBackQuestionValue(response.text),
+    text: response.text,
+    chunks: response.chunks,
+    finishReason: response.finishReason
+  };
+}
+
+function toTeachBackSummaryResult(
+  response: ModelGatewayResponse
+): ModelGatewayStructuredResult<ModelGatewayTeachBackSummaryValue> {
+  return {
+    id: response.id,
+    model: response.model,
+    value: parseTeachBackSummaryValue(response.text),
     text: response.text,
     chunks: response.chunks,
     finishReason: response.finishReason
@@ -813,6 +915,37 @@ function parseTeachBackQuestionValue(text: string): ModelGatewayTeachBackQuestio
   return {
     question,
     answerWithheld: true
+  };
+}
+
+function parseTeachBackSummaryValue(text: string): ModelGatewayTeachBackSummaryValue {
+  const value = parseJsonObject(text, "Teach-back summary");
+  const summaryText = readRequiredString(value.summaryText);
+  const explainedWell = readFeedbackStringArray(value.explainedWell).filter((item) => item.length > 0);
+  const missingPieces = readFeedbackStringArray(value.missingPieces).filter((item) => item.length > 0);
+  const misconceptionTags = readFeedbackStringArray(value.misconceptionTags).filter((item) => item.length > 0);
+  const sourceAnchorIds = readFeedbackStringArray(value.sourceAnchorIds).filter((item) => item.length > 0);
+  const suggestedMemoryOutcome = readFeedbackSuggestedMemoryOutcome(value.suggestedMemoryOutcome);
+
+  if (!summaryText) {
+    throw new ModelGatewayError("structured_output_invalid", "Teach-back summary text is required");
+  }
+
+  if (explainedWell.length === 0) {
+    throw new ModelGatewayError("structured_output_invalid", "Teach-back summary needs at least one explainedWell item");
+  }
+
+  if (suggestedMemoryOutcome === undefined) {
+    throw new ModelGatewayError("structured_output_invalid", "Teach-back summary suggestedMemoryOutcome is invalid");
+  }
+
+  return {
+    explainedWell,
+    missingPieces,
+    misconceptionTags,
+    sourceAnchorIds,
+    ...(suggestedMemoryOutcome ? { suggestedMemoryOutcome } : {}),
+    summaryText
   };
 }
 

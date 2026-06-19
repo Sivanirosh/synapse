@@ -199,6 +199,9 @@ export function createHttpDataClient(baseUrl: string): DataClient {
     async submitTeachBackExplanation(attemptId: string, explanation: string) {
       return postJson(`${api}/teach-back/attempts/${attemptId}/explanation`, { explanation });
     },
+    async completeTeachBackAttempt(attemptId: string) {
+      return postJson(`${api}/teach-back/attempts/${attemptId}/summary`, {});
+    },
     async getAuthoringWorkspace(studyContextId: string) {
       return (await getJson<{ workspace: Awaited<ReturnType<DataClient["getAuthoringWorkspace"]>> }>(
         `${api}/contexts/${studyContextId}/authoring-workspace`
