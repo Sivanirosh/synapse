@@ -107,6 +107,7 @@ pnpm install
 pnpm typecheck
 pnpm check:boundaries
 pnpm test
+pnpm test:evals
 pnpm test:workflow
 pnpm test:production
 pnpm check:model
@@ -118,6 +119,8 @@ demo data and fixture mode disabled, drives the Deck -> source -> Authoring ->
 Ratification -> Review -> Statistics path, simulates slow local-model feedback
 for the written answer fallback, restarts the app, and verifies the persisted
 single-card/single-Memory-outcome invariant.
+
+`pnpm test:evals` runs the replayable AI Workflow Trace / Teach-back quality evals without requiring a real local model; `pnpm check` runs this eval command explicitly before the full test suite.
 
 `pnpm check` runs the full local verification path.
 `pnpm check:model` verifies the configured local model runtime through the

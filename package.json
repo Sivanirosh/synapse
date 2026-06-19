@@ -11,13 +11,14 @@
     "dev:deterministic": "node scripts/dev.mjs --deterministic",
     "dev:api": "node --experimental-transform-types scripts/start-local-api.mjs",
     "test": "vitest run",
+    "test:evals": "vitest run tests/ai-workflow-trace/evals.test.ts tests/teach-back-quality-evals.test.ts",
     "test:workflow": "playwright test",
     "test:production": "node scripts/run-production-readiness.mjs",
     "check:model": "node scripts/check-local-model.mjs",
     "inventory:locale-copy": "node scripts/check-locale-copy.mjs",
     "check:locale-copy": "node scripts/check-locale-copy.mjs --strict",
     "check:boundaries": "node scripts/check-boundaries.mjs",
-    "check": "pnpm typecheck && pnpm check:boundaries && pnpm test && pnpm test:workflow"
+    "check": "pnpm typecheck && pnpm check:boundaries && pnpm test:evals && pnpm test && pnpm test:workflow"
   },
   "devDependencies": {
     "@playwright/test": "^1.53.0",
