@@ -351,7 +351,7 @@ describe("Native Authoring pipeline", () => {
     expect(result.candidates.every((candidate) => candidate.status === "valid")).toBe(true);
   });
 
-  it("does not multiply atomic Authoring tasks across every Source section in large Source packs", async () => {
+  it("plans about one atomic Authoring task per eligible Source section in large Source packs", async () => {
     const store = createInMemoryLearningEvidenceStore();
     const context = store.createStudyContext({
       name: "Large source revision",
@@ -478,14 +478,19 @@ describe("Native Authoring pipeline", () => {
       return (JSON.parse(userMessage?.content ?? "{}") as { readonly promptKind?: string }).promptKind;
     });
 
-    expect(promptKinds).toEqual(["recall", "cloze", "choice"]);
-    expect(requests).toHaveLength(3);
-    expect(result.candidates).toHaveLength(3);
+    expect(promptKinds.slice(0, 6)).toEqual(["recall", "cloze", "choice", "recall", "cloze", "choice"]);
+    expect(requests).toHaveLength(20);
+    expect(result.candidates).toHaveLength(20);
+    expect(new Set(requests.map((request) => {
+      const userMessage = request.messages.find((message) => message.role === "user");
+      return (JSON.parse(userMessage?.content ?? "{}") as { readonly sourceChunk?: { readonly id?: string } }).sourceChunk?.id;
+    }))).toEqual(new Set(chunks.map((chunk) => chunk.id)));
     expect(readAiWorkflowTrace(result.run.generationTraceId!)).toMatchObject({
       task: {
         request: expect.objectContaining({
-          eligibleTaskCount: 60,
-          taskCount: 3
+          eligibleTaskCount: 20,
+          selectedSkillCount: 3,
+          taskCount: 20
         })
       }
     });
@@ -647,7 +652,28 @@ describe("Native Authoring pipeline", () => {
         })
       ])
     );
+    expect(result.candidates.flatMap((candidate) => candidate.validationIssues.map((issue) => issue.code))).toEqual([
+      "invalid_model_output",
+      "invalid_model_output",
+      "invalid_model_output"
+    ]);
     expect(result.candidates.every((candidate) => candidate.expectedRecall !== chunks[0]!.text)).toBe(true);
+    expect(store.getAuthoringRun(result.run.id)).toEqual(result.run);
+    expect(store.getLatestAuthoringRun(context.id)?.run).toEqual(result.run);
+
+    const database = (store as unknown as {
+      readonly database: {
+        readonly prepare: (sql: string) => { readonly run: (...values: unknown[]) => unknown };
+      };
+    }).database;
+    const legacyRunJson = JSON.stringify({ ...result.run, modelResponseId: null }).replace(
+      '"modelResponseId":null',
+      '"modelResponseId":undefined'
+    );
+    expect(legacyRunJson).toContain('"modelResponseId":undefined');
+    database.prepare("UPDATE authoring_runs SET run_json = ? WHERE id = ?").run(legacyRunJson, result.run.id);
+    expect(store.getAuthoringRun(result.run.id)).toEqual(result.run);
+    expect(store.getLatestAuthoringRun(context.id)?.run).toEqual(result.run);
   });
 
   it("keeps recall candidates valid when a model incorrectly puts selected skills in alternates", async () => {

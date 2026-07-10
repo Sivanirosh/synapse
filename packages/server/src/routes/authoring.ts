@@ -3,7 +3,6 @@ export {
   listAuthoringCandidatesRoute,
   listVersionedSkillAssetsRoute,
   getAuthoringRunRoute,
-  getLatestAuthoringRunRoute,
   previewAuthoringRunRoute,
   sendAuthoringCandidateToRatificationRoute,
   startAuthoringRunRoute,

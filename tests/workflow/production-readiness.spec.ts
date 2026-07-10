@@ -268,8 +268,8 @@ class ProductionGateRuntime {
     pipeProcessOutput(this.apiProcess, "api");
     await waitForOk(`${apiBaseUrl}/health`);
 
-    this.webProcess = spawn(process.execPath, [join(process.cwd(), "node_modules/vite/bin/vite.js"), "--host", "127.0.0.1", "--port", String(webPort), "--strictPort"], {
-      cwd: join(process.cwd(), "packages/web"),
+    this.webProcess = spawn("pnpm", ["--filter", "@synapse/web", "exec", "vite", "--host", "127.0.0.1", "--port", String(webPort), "--strictPort"], {
+      cwd: process.cwd(),
       detached: true,
       env: {
         ...process.env,

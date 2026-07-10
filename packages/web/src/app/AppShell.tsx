@@ -1,20 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type {
-  DeleteLocalModelRequest,
-  HealthStatus,
-  ImportLocalModelOptions,
-  ImportLocalModelResult,
-  LocalModelLibrary,
-  LocalModelHealthStatus,
-  LocalModelRuntimeStatus,
-  ModelConnectionConfig,
-  StartLocalModelRuntimeRequest,
-  StorageBackupResult,
-  StorageInfo,
-  StorageResetRequest,
-  StorageRestoreRequest,
-  UpdateModelConnectionRequest
-} from "@synapse/contracts";
 import type { AppearanceMode, InterfaceLocale, ResolvedAppearanceMode } from "@synapse/ui-system";
 import { Shell } from "../components/Shell";
 import { LoadingState, RecoveryNotice } from "../components/UxState";
@@ -30,8 +14,8 @@ import { TeachBackScreen } from "../screens/TeachBackScreen";
 import { InsightsScreen } from "../screens/InsightsScreen";
 import { SettingsScreen } from "../screens/SettingsScreen";
 import type { Screen } from "./nav";
-import { loadModelConnectionSnapshot } from "./modelConnectionStatus";
-import { toast } from "sonner";
+import { useLocalModelSettingsState } from "./useLocalModelSettingsState";
+import { useStorageSettingsState } from "./useStorageSettingsState";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { useInterfaceText } from "./locale";
@@ -50,23 +34,6 @@ export function AppShell(props: AppShellProps) {
   const [dashboardError, setDashboardError] = useState<string | null>(null);
   const [screen, setScreen] = useState<Screen>("home");
   const [reviewContextId, setReviewContextId] = useState<string | null>(null);
-  const [localModel, setLocalModel] = useState<LocalModelHealthStatus | null>(null);
-  const [runtimeHealth, setRuntimeHealth] = useState<HealthStatus | null>(null);
-  const [storageInfo, setStorageInfo] = useState<StorageInfo | null>(null);
-  const [storageBusy, setStorageBusy] = useState(false);
-  const [storageError, setStorageError] = useState<string | null>(null);
-  const [lastBackup, setLastBackup] = useState<StorageBackupResult | null>(null);
-  const [localModels, setLocalModels] = useState<LocalModelLibrary | null>(null);
-  const [localModelLibraryBusy, setLocalModelLibraryBusy] = useState(false);
-  const [localModelLibraryError, setLocalModelLibraryError] = useState<string | null>(null);
-  const [localModelRuntime, setLocalModelRuntime] = useState<LocalModelRuntimeStatus | null>(null);
-  const [localModelRuntimeBusy, setLocalModelRuntimeBusy] = useState(false);
-  const [localModelRuntimeError, setLocalModelRuntimeError] = useState<string | null>(null);
-  const [modelConnection, setModelConnection] = useState<ModelConnectionConfig | null>(null);
-  const [localModelChecking, setLocalModelChecking] = useState(true);
-  const [modelConnectionSaving, setModelConnectionSaving] = useState(false);
-  const [modelConnectionError, setModelConnectionError] = useState<string | null>(null);
-  const activeContext = resolveActiveContext(dashboard, reviewContextId);
   const hasLoadedDashboard = useRef(false);
 
   const refreshDashboard = useCallback(async () => {
@@ -79,6 +46,43 @@ export function AppShell(props: AppShellProps) {
       setDashboardError(error instanceof Error ? error.message : "Dashboard failed to load");
     }
   }, []);
+
+  const {
+    localModel,
+    localModels,
+    localModelRuntime,
+    modelConnection,
+    localModelChecking,
+    modelConnectionSaving,
+    modelConnectionError,
+    localModelLibraryBusy,
+    localModelLibraryError,
+    localModelRuntimeBusy,
+    localModelRuntimeError,
+    saveModelConnection,
+    refreshModelHealth,
+    importLocalModel,
+    selectLocalModel,
+    scanLocalModels,
+    deleteLocalModel,
+    openLocalModelFolder,
+    startLocalModelRuntime,
+    stopLocalModelRuntime,
+    checkLocalModelRuntime
+  } = useLocalModelSettingsState();
+
+  const {
+    runtimeHealth,
+    storageInfo,
+    storageBusy,
+    storageError,
+    lastBackup,
+    createStorageBackup,
+    restoreStorageBackup,
+    resetStorage
+  } = useStorageSettingsState({ onLearningDataChanged: refreshDashboard });
+
+  const activeContext = resolveActiveContext(dashboard, reviewContextId);
 
   useEffect(() => {
     void refreshDashboard();
@@ -95,293 +99,6 @@ export function AppShell(props: AppShellProps) {
     }
   }, [screen, refreshDashboard]);
 
-  useEffect(() => {
-    let cancelled = false;
-
-    async function loadModelConnection() {
-      setLocalModelChecking(true);
-      const [snapshot, health] = await Promise.all([
-        loadModelConnectionSnapshot(dataClient),
-        Promise.resolve(dataClient.getHealth()).catch(() => null)
-      ]);
-      const [storage, library, localRuntime] = await Promise.all([
-        Promise.resolve(dataClient.getStorageInfo()).catch(() => null),
-        Promise.resolve(dataClient.getLocalModels()).catch(() => null),
-        Promise.resolve(dataClient.getLocalModelRuntime()).catch(() => null)
-      ]);
-      if (!cancelled) {
-        setModelConnection(snapshot.modelConnection);
-        setLocalModel(snapshot.localModel);
-        setModelConnectionError(snapshot.modelConnectionError);
-        setRuntimeHealth(health);
-        setStorageInfo(storage);
-        setLocalModels(library);
-        setLocalModelRuntime(localRuntime);
-        setLocalModelChecking(false);
-      }
-    }
-
-    void loadModelConnection();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  async function saveModelConnection(input: UpdateModelConnectionRequest) {
-    setModelConnectionSaving(true);
-    setModelConnectionError(null);
-    try {
-      const nextConnection = await dataClient.updateModelConnection(input);
-      setModelConnection(nextConnection);
-      setLocalModelChecking(true);
-      const nextModel = await dataClient.checkLocalModel();
-      setLocalModel(nextModel);
-      toast.success(text.message("toast.modelConnectionSaved"));
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "Model connection update failed";
-      setModelConnectionError(message);
-      toast.error(message);
-    } finally {
-      setLocalModelChecking(false);
-      setModelConnectionSaving(false);
-    }
-  }
-
-  async function refreshModelHealth() {
-    setLocalModelChecking(true);
-    try {
-      setLocalModel(await dataClient.checkLocalModel());
-    } catch (error) {
-      setLocalModel({
-        status: "unavailable",
-        checkedAt: new Date().toISOString(),
-        latencyMs: 0,
-        errorMessage: error instanceof Error ? error.message : "Model health check failed"
-      });
-    } finally {
-      setLocalModelChecking(false);
-    }
-  }
-
-  async function refreshStorageInfo() {
-    const [health, storage] = await Promise.all([
-      Promise.resolve(dataClient.getHealth()).catch(() => null),
-      Promise.resolve(dataClient.getStorageInfo())
-    ]);
-    setRuntimeHealth(health);
-    setStorageInfo(storage);
-    return storage;
-  }
-
-  async function importLocalModel(file: File, options?: ImportLocalModelOptions): Promise<ImportLocalModelResult | undefined> {
-    setLocalModelLibraryBusy(true);
-    setLocalModelLibraryError(null);
-    try {
-      const result = await dataClient.importLocalModel(file, options);
-      setLocalModels(result.localModels);
-      setModelConnection(result.modelConnection);
-      setLocalModelChecking(true);
-      const nextModel = await dataClient.checkLocalModel();
-      setLocalModel(nextModel);
-      toast.success(text.message("toast.modelImported"));
-      return result;
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "Local model import failed";
-      setLocalModelLibraryError(message);
-      toast.error(message);
-      return undefined;
-    } finally {
-      setLocalModelChecking(false);
-      setLocalModelLibraryBusy(false);
-    }
-  }
-
-  async function selectLocalModel(modelId: string): Promise<ImportLocalModelResult | undefined> {
-    setLocalModelLibraryBusy(true);
-    setLocalModelLibraryError(null);
-    try {
-      const result = await dataClient.selectLocalModel(modelId);
-      setLocalModels(result.localModels);
-      setModelConnection(result.modelConnection);
-      setLocalModelChecking(true);
-      const nextModel = await dataClient.checkLocalModel();
-      setLocalModel(nextModel);
-      toast.success(text.message("toast.modelSelected"));
-      return result;
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "Local model selection failed";
-      setLocalModelLibraryError(message);
-      toast.error(message);
-      return undefined;
-    } finally {
-      setLocalModelChecking(false);
-      setLocalModelLibraryBusy(false);
-    }
-  }
-
-  async function scanLocalModels(): Promise<ImportLocalModelResult | undefined> {
-    setLocalModelLibraryBusy(true);
-    setLocalModelLibraryError(null);
-    try {
-      const result = await dataClient.scanLocalModels();
-      setLocalModels(result.localModels);
-      setModelConnection(result.modelConnection);
-      setLocalModelChecking(true);
-      const nextModel = await dataClient.checkLocalModel();
-      setLocalModel(nextModel);
-      toast.success(text.message("toast.modelScan", { count: result.localModels.models.length }));
-      return result;
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "Local model scan failed";
-      setLocalModelLibraryError(message);
-      toast.error(message);
-      return undefined;
-    } finally {
-      setLocalModelChecking(false);
-      setLocalModelLibraryBusy(false);
-    }
-  }
-
-  async function deleteLocalModel(modelId: string, input: DeleteLocalModelRequest): Promise<ImportLocalModelResult | undefined> {
-    setLocalModelLibraryBusy(true);
-    setLocalModelLibraryError(null);
-    try {
-      const result = await dataClient.deleteLocalModel(modelId, input);
-      setLocalModels(result.localModels);
-      setModelConnection(result.modelConnection);
-      setLocalModelChecking(true);
-      const nextModel = await dataClient.checkLocalModel();
-      setLocalModel(nextModel);
-      toast.success(input.deleteFile ? text.message("toast.modelFileDeleted") : text.message("toast.modelRemoved"));
-      return result;
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "Local model removal failed";
-      setLocalModelLibraryError(message);
-      toast.error(message);
-      return undefined;
-    } finally {
-      setLocalModelChecking(false);
-      setLocalModelLibraryBusy(false);
-    }
-  }
-
-  async function openLocalModelFolder() {
-    setLocalModelLibraryError(null);
-    try {
-      await dataClient.openLocalModelFolder();
-    } catch (error) {
-      setLocalModelLibraryError(error instanceof Error ? error.message : "Could not open the local model folder");
-    }
-  }
-
-  async function startLocalModelRuntime(input?: StartLocalModelRuntimeRequest) {
-    setLocalModelRuntimeBusy(true);
-    setLocalModelRuntimeError(null);
-    try {
-      const runtime = await dataClient.startLocalModelRuntime(input);
-      setLocalModelRuntime(runtime);
-      setLocalModelChecking(true);
-      const [connection, nextModel] = await Promise.all([
-        dataClient.getModelConnection(),
-        dataClient.checkLocalModel()
-      ]);
-      setModelConnection(connection);
-      setLocalModel(nextModel);
-      toast.success(text.message("toast.runtimeStarted", { port: runtime.port }));
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "llama.cpp could not be started";
-      setLocalModelRuntimeError(message);
-      toast.error(message);
-    } finally {
-      setLocalModelChecking(false);
-      setLocalModelRuntimeBusy(false);
-    }
-  }
-
-  async function stopLocalModelRuntime() {
-    setLocalModelRuntimeBusy(true);
-    setLocalModelRuntimeError(null);
-    try {
-      setLocalModelRuntime(await dataClient.stopLocalModelRuntime());
-      toast.success(text.message("toast.runtimeStopped"));
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "llama.cpp could not be stopped";
-      setLocalModelRuntimeError(message);
-      toast.error(message);
-    } finally {
-      setLocalModelRuntimeBusy(false);
-    }
-  }
-
-  async function checkLocalModelRuntime() {
-    setLocalModelRuntimeBusy(true);
-    setLocalModelRuntimeError(null);
-    try {
-      setLocalModelRuntime(await dataClient.checkLocalModelRuntime());
-      await refreshModelHealth();
-      toast.success(text.message("toast.runtimeCheckComplete"));
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "llama.cpp runtime check failed";
-      setLocalModelRuntimeError(message);
-      toast.error(message);
-    } finally {
-      setLocalModelRuntimeBusy(false);
-    }
-  }
-
-  async function createStorageBackup() {
-    setStorageBusy(true);
-    setStorageError(null);
-    try {
-      const backup = await dataClient.createStorageBackup();
-      setLastBackup(backup);
-      await refreshStorageInfo();
-      toast.success(text.message("toast.backupCreated"));
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "Backup failed";
-      setStorageError(message);
-      toast.error(message);
-    } finally {
-      setStorageBusy(false);
-    }
-  }
-
-  async function restoreStorageBackup(input: StorageRestoreRequest) {
-    setStorageBusy(true);
-    setStorageError(null);
-    try {
-      const backup = await dataClient.restoreStorageBackup(input);
-      setLastBackup(backup);
-      await refreshStorageInfo();
-      await refreshDashboard();
-      toast.success(text.message("toast.backupRestored"));
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "Restore failed";
-      setStorageError(message);
-      toast.error(message);
-    } finally {
-      setStorageBusy(false);
-    }
-  }
-
-  async function resetStorage(input: StorageResetRequest) {
-    setStorageBusy(true);
-    setStorageError(null);
-    try {
-      await dataClient.resetStorage(input);
-      setLastBackup(null);
-      await refreshStorageInfo();
-      await refreshDashboard();
-      toast.success(input.mode === "demo" ? text.message("toast.demoDataReset") : text.message("toast.localDataReset"));
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "Reset failed";
-      setStorageError(message);
-      toast.error(message);
-    } finally {
-      setStorageBusy(false);
-    }
-  }
-
   function startReview(contextId: string) {
     setReviewContextId(contextId);
     setScreen("review");
@@ -392,24 +109,6 @@ export function AppShell(props: AppShellProps) {
     setReviewContextId(deck.id);
     await refreshDashboard();
     return deck;
-  }
-
-  async function renameDeck(contextId: string, name: string) {
-    const deck = await dataClient.renameDeck(contextId, name);
-    await refreshDashboard();
-    return deck;
-  }
-
-  async function archiveDeck(contextId: string) {
-    const deck = await dataClient.archiveDeck(contextId);
-    setReviewContextId((current) => current === contextId ? null : current);
-    await refreshDashboard();
-    return deck;
-  }
-
-  function openDeck(contextId: string) {
-    setReviewContextId(contextId);
-    setScreen("authoring");
   }
 
   return (
@@ -440,7 +139,6 @@ export function AppShell(props: AppShellProps) {
       {dashboard && screen === "home" && (
         <HomeScreen
           dashboard={dashboard}
-          locale={props.locale}
           appearanceMode={props.resolvedMode}
           onStartReview={startReview}
           onCreateDeck={createDeck}

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { PromptInstance } from "@synapse/contracts";
-import { dataClient } from "../packages/web/src/data/fixtures";
+import { fixtureDataClient as dataClient } from "../packages/web/src/data/fixtures";
 
 describe("web review contract fixtures", () => {
   it("covers recall, cloze, and choice prompt instances without importing learning truth", () => {

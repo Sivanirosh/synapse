@@ -26,7 +26,7 @@ const FEEDBACK_MAX_POLL_ATTEMPTS = 80;
 // the 1-4 keyboard shortcuts.
 const FEEDBACK_MANUAL_WAIT_MS = 12000;
 
-export type ReviewInteractionCommands = {
+type ReviewInteractionCommands = {
   readonly setDraft: (draft: ResponseDraft) => void;
   readonly submitResponse: () => Promise<void>;
   readonly toggleReveal: () => void;

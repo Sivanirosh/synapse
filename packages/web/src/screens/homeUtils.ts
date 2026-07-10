@@ -11,7 +11,7 @@ import type { Dashboard, DeckSummary } from "@synapse/contracts";
  */
 export const SECONDS_PER_CARD = 90;
 
-export type HomeState = "single" | "multi" | "caught" | "first-run";
+type HomeState = "single" | "multi" | "caught" | "first-run";
 
 export type HomeView = {
   readonly state: HomeState;

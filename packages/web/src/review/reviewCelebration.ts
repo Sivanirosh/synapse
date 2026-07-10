@@ -49,7 +49,7 @@ export const COMPLETE_CHECK_GLYPH = {
 
 export { CHECK_SPINE };
 
-export type GeoCellState = "on" | "arm" | "empty";
+type GeoCellState = "on" | "arm" | "empty";
 
 export type GeometricBurstCluster = {
   readonly tx: number;
@@ -127,10 +127,3 @@ export function generateGeometricBurst(count = 22, sessionSalt = 0): readonly Ge
     };
   });
 }
-
-/** @deprecated Use generateGeometricBurst — kept for test migration. */
-export function generatePixelConfetti(count = 22, sessionSalt = 0): readonly GeometricBurstCluster[] {
-  return generateGeometricBurst(count, sessionSalt);
-}
-
-export type PixelConfettiPiece = GeometricBurstCluster;

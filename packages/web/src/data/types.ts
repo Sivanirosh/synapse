@@ -51,7 +51,7 @@ import type {
 } from "./model";
 import type { CalibrationReason, MemoryRating } from "./model";
 
-export type MaybePromise<T> = T | Promise<T>;
+type MaybePromise<T> = T | Promise<T>;
 
 export type ReviewSessionView = {
   readonly session: {
@@ -139,12 +139,18 @@ export type VoiceTranscriptRouteResult = {
   readonly attemptId?: string;
 };
 
-export type DataClient = {
+type RuntimeDataClient = {
   readonly getHealth: () => MaybePromise<HealthStatus>;
+};
+
+export type StorageDataClient = RuntimeDataClient & {
   readonly getStorageInfo: () => MaybePromise<StorageInfo>;
   readonly createStorageBackup: (input?: StorageBackupRequest) => MaybePromise<StorageBackupResult>;
   readonly restoreStorageBackup: (input: StorageRestoreRequest) => MaybePromise<StorageBackupResult>;
   readonly resetStorage: (input: StorageResetRequest) => MaybePromise<{ readonly ok: true; readonly storage: StorageInfo }>;
+};
+
+export type LocalModelDataClient = RuntimeDataClient & {
   readonly getLocalModels: () => MaybePromise<LocalModelLibrary>;
   readonly importLocalModel: (file: File, options?: ImportLocalModelOptions) => MaybePromise<ImportLocalModelResult>;
   readonly scanLocalModels: () => MaybePromise<ScanLocalModelLibraryResult>;
@@ -159,7 +165,13 @@ export type DataClient = {
   readonly checkLocalModel: () => MaybePromise<LocalModelHealthStatus>;
   readonly getModelConnection: () => MaybePromise<ModelConnectionConfig>;
   readonly updateModelConnection: (input: UpdateModelConnectionRequest) => MaybePromise<ModelConnectionConfig>;
+};
+
+type DashboardDataClient = {
   readonly getDashboard: () => MaybePromise<Dashboard>;
+};
+
+type DeckDataClient = {
   readonly createDeck: (input: CreateDeckRequest) => MaybePromise<DeckSummary>;
   readonly renameDeck: (id: string, name: string) => MaybePromise<DeckSummary>;
   readonly archiveDeck: (id: string) => MaybePromise<DeckSummary>;
@@ -168,6 +180,9 @@ export type DataClient = {
   readonly listContexts: () => MaybePromise<readonly StudyContextSummary[]>;
   readonly getContext: (id: string) => MaybePromise<StudyContextSummary | undefined>;
   readonly updateStudyContextLanguage: (id: string, studyLanguage: string) => MaybePromise<StudyContextSummary>;
+};
+
+type ReviewDataClient = {
   readonly getReviewQueue: (contextId: string) => MaybePromise<readonly ReviewCard[]>;
   readonly startReviewSession: (contextId: string) => MaybePromise<ReviewSessionView>;
   readonly submitLearnerResponse: (
@@ -187,6 +202,9 @@ export type DataClient = {
     promptInstanceId: string,
     outcome: CalibrationReason
   ) => MaybePromise<unknown>;
+};
+
+type TeachBackDataClient = {
   readonly startTeachBackAttempt: (reviewCardId: string) => MaybePromise<TeachBackAttempt>;
   readonly getLatestTeachBackAttempt: (reviewCardId: string) => MaybePromise<TeachBackAttempt | undefined>;
   readonly submitTeachBackExplanation: (
@@ -195,6 +213,9 @@ export type DataClient = {
   ) => MaybePromise<SubmitTeachBackExplanationResult>;
   readonly completeTeachBackAttempt: (attemptId: string) => MaybePromise<CompleteTeachBackAttemptResult>;
   readonly proposeTeachBackGapCandidate: (attemptId: string) => MaybePromise<TeachBackGapCandidateResult>;
+};
+
+type AuthoringDataClient = {
   readonly getAuthoringWorkspace: (studyContextId: string) => MaybePromise<AuthoringWorkspaceState>;
   readonly addSourceToInbox: (
     studyContextId: string,
@@ -213,12 +234,21 @@ export type DataClient = {
   readonly discardAuthoringCandidate: (candidateId: string) => MaybePromise<AuthoringCandidate>;
   readonly sendAuthoringCandidateToRatification: (candidateId: string) => MaybePromise<AuthoringCandidate>;
   readonly ratifyRetrievalFacet: (candidateId: string) => MaybePromise<unknown>;
+};
+
+type ChatDataClient = {
   readonly openContextChatThread: (studyContextId: string, notice?: string) => MaybePromise<ChatDockOpenResult>;
   readonly startReviewFollowUpThread: (input: ReviewFollowUpLaunch) => MaybePromise<ChatDockOpenResult>;
   readonly sendChatDockTurn: (thread: ChatDockThread, userTurn: string) => MaybePromise<ChatTurnResponse>;
   readonly sendChatTurn: (studyContextId: string, userTurn: string) => MaybePromise<ChatTurnResponse>;
+};
+
+type InsightsDataClient = {
   readonly getInsights: (studyContextId: string) => MaybePromise<InsightsView>;
   readonly rebuildSemanticMemory: (studyContextId: string) => MaybePromise<unknown>;
+};
+
+type VoiceDataClient = {
   readonly routeVoiceTranscript: (input: {
     readonly target: "review" | "chat" | "teach-back";
     readonly text: string;
@@ -229,3 +259,14 @@ export type DataClient = {
     readonly attemptId?: string;
   }) => MaybePromise<VoiceTranscriptRouteResult>;
 };
+
+export type DataClient = StorageDataClient &
+  LocalModelDataClient &
+  DashboardDataClient &
+  DeckDataClient &
+  ReviewDataClient &
+  TeachBackDataClient &
+  AuthoringDataClient &
+  ChatDataClient &
+  InsightsDataClient &
+  VoiceDataClient;

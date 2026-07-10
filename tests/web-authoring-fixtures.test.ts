@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dataClient } from "../packages/web/src/data/fixtures";
+import { fixtureDataClient as dataClient } from "../packages/web/src/data/fixtures";
 
 describe("web authoring contract fixtures", () => {
   it("exposes source inbox material, versioned skills, and native authoring results", () => {

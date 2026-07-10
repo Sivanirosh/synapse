@@ -117,15 +117,21 @@ is passed when Synapse builds the concrete language model. API keys are accepted
 on update but are never returned by the API; the response only reports
 `apiKeyConfigured`.
 
-Environment defaults can seed the same connection shape:
+Environment defaults can seed the same connection shape. DeepSeek is the default API preset:
 
 ```bash
+DEEPSEEK_API_KEY=...
+# Optional overrides; these are the defaults when an API key is present.
 SYNAPSE_MODEL_SOURCE=api
-SYNAPSE_MODEL_PROVIDER_NAME=openai-compatible
-SYNAPSE_MODEL_BASE_URL=https://api.openai.com/v1
-SYNAPSE_MODEL_API_KEY=...
-SYNAPSE_MODEL=gpt-4.1-mini
+SYNAPSE_MODEL_PROVIDER_NAME=deepseek
+SYNAPSE_MODEL_BASE_URL=https://api.deepseek.com/v1
+SYNAPSE_MODEL=deepseek-v4-flash
 ```
+
+`SYNAPSE_MODEL_API_KEY` is still accepted and takes precedence over
+`DEEPSEEK_API_KEY`. If neither `SYNAPSE_MODEL_SOURCE` nor a model API key is
+set, Synapse keeps the local runtime default. Set `SYNAPSE_MODEL_SOURCE=local`
+to force local model mode even when `DEEPSEEK_API_KEY` is present.
 
 ## Provider Boundary
 

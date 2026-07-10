@@ -10,7 +10,7 @@ import {
   validationMessage,
   type ResponseDraft
 } from "../packages/web/src/review/ReviewInteractionSession";
-import { dataClient } from "../packages/web/src/data/fixtures";
+import { fixtureDataClient as dataClient } from "../packages/web/src/data/fixtures";
 
 describe("ReviewInteractionSession", () => {
   const queue = dataClient.getReviewQueue("ctx-bayes");

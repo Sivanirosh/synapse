@@ -199,6 +199,14 @@ export type ModelConnectionConfig = {
   readonly apiKeyConfigured: boolean;
 };
 
+export const DEEPSEEK_MODEL_PROVIDER_NAME = "deepseek";
+export const DEEPSEEK_MODEL_BASE_URL = "https://api.deepseek.com/v1";
+export const DEEPSEEK_MODEL_NAME = "deepseek-v4-flash";
+
+export const OPENAI_CODEX_MODEL_PROVIDER_NAME = "openai-codex";
+export const OPENAI_CODEX_MODEL_BASE_URL = "https://api.openai.com/v1";
+export const OPENAI_CODEX_MODEL_NAME = "codex-mini-latest";
+
 export type StudyContextMode = "personal" | "course-exam";
 
 export type DeckStatus = "active" | "archived";

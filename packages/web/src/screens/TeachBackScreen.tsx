@@ -7,7 +7,6 @@ import { dataClient } from "../data/client";
 import { classifyRecovery, errorMessage } from "../data/recovery";
 import { TeachBackPracticePanel } from "../teach-back/TeachBackPracticePanel";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 
 export function TeachBackScreen({
   studyContextId,

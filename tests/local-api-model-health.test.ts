@@ -134,6 +134,87 @@ describe("local API model health", () => {
     }
   });
 
+  it("uses DeepSeek v4 Flash defaults when a DeepSeek API key is available", async () => {
+    const api = createSynapseLocalApi({
+      env: {
+        DEEPSEEK_API_KEY: "deepseek-secret"
+      },
+      seedDemoData: false
+    });
+
+    const getResponse = await api.handle(new Request("http://127.0.0.1:4184/api/model-connection"));
+    const getBody = await getResponse.json();
+    const healthResponse = await api.handle(new Request("http://127.0.0.1:4184/api/health"));
+    const health = await healthResponse.json();
+
+    expect(getResponse.status).toBe(200);
+    expect(getBody).toEqual({
+      modelConnection: {
+        source: "api",
+        runtime: "openai-compatible",
+        providerName: "deepseek",
+        baseUrl: "https://api.deepseek.com/v1",
+        model: "deepseek-v4-flash",
+        apiKeyConfigured: true
+      }
+    });
+    expect(JSON.stringify(getBody)).not.toContain("deepseek-secret");
+    expect(health.runtime).toMatchObject({
+      modelSource: "api",
+      modelRuntime: "openai-compatible"
+    });
+  });
+
+  it("uses OpenAI Codex defaults when an OpenAI API key is available", async () => {
+    const api = createSynapseLocalApi({
+      env: {
+        OPENAI_API_KEY: "openai-secret"
+      },
+      seedDemoData: false
+    });
+
+    const getResponse = await api.handle(new Request("http://127.0.0.1:4184/api/model-connection"));
+    const getBody = await getResponse.json();
+
+    expect(getResponse.status).toBe(200);
+    expect(getBody).toEqual({
+      modelConnection: {
+        source: "api",
+        runtime: "openai-compatible",
+        providerName: "openai-codex",
+        baseUrl: "https://api.openai.com/v1",
+        model: "codex-mini-latest",
+        apiKeyConfigured: true
+      }
+    });
+    expect(JSON.stringify(getBody)).not.toContain("openai-secret");
+  });
+
+  it("honors explicit local model mode even when a DeepSeek API key exists", async () => {
+    const api = createSynapseLocalApi({
+      env: {
+        SYNAPSE_MODEL_SOURCE: "local",
+        SYNAPSE_MODEL_RUNTIME: "ollama",
+        DEEPSEEK_API_KEY: "deepseek-secret"
+      },
+      seedDemoData: false
+    });
+
+    const response = await api.handle(new Request("http://127.0.0.1:4184/api/model-connection"));
+    const body = await response.json();
+
+    expect(body).toMatchObject({
+      modelConnection: {
+        source: "local",
+        runtime: "ollama",
+        providerName: "ollama",
+        baseUrl: "http://127.0.0.1:11434",
+        apiKeyConfigured: false
+      }
+    });
+    expect(JSON.stringify(body)).not.toContain("deepseek-secret");
+  });
+
   it("exposes and updates redacted model connection settings", async () => {
     const api = createSynapseLocalApi({
       env: {
@@ -170,8 +251,7 @@ describe("local API model health", () => {
         runtime: "ollama",
         providerName: "ollama",
         baseUrl: "http://127.0.0.1:11434",
-        model: "gemma4:e4b",
-        apiKey: ""
+        model: "gemma4:e4b"
       })
     }));
     const patchBody = await patchResponse.json();

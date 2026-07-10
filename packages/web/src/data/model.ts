@@ -11,9 +11,7 @@ import type {
   AuthoringRunResult,
   AuthoringSkillAsset,
   ChatDockThread,
-  ChatTurnEvent,
   Dashboard,
-  DashboardStat,
   DeckSummary,
   DeterministicFeedback,
   FeedbackJob,
@@ -21,8 +19,6 @@ import type {
   LearnerResponsePayload,
   PromptInstance
 } from "@synapse/contracts";
-
-export type StudyContextMode = DeckSummary["mode"];
 
 export type MemoryRating = "Again" | "Hard" | "Good" | "Easy";
 export const MEMORY_RATINGS: readonly MemoryRating[] = ["Again", "Hard", "Good", "Easy"];
@@ -49,9 +45,9 @@ export const MOVE_LABEL: Record<TutorMove, string> = {
   answer_reveal: "Answer"
 };
 
-export type SchedulerCardState = "New" | "Learning" | "Review" | "Relearning";
+type SchedulerCardState = "New" | "Learning" | "Review" | "Relearning";
 
-export type FsrsState = {
+type FsrsState = {
   readonly state: SchedulerCardState;
   readonly reps: number;
   readonly lapses: number;
@@ -61,7 +57,7 @@ export type FsrsState = {
 };
 
 export type StudyContextSummary = DeckSummary;
-export type { Dashboard, DashboardStat };
+export type { Dashboard };
 
 export type AuthoringSourceItem = {
   readonly id: string;
@@ -137,10 +133,3 @@ export type ChatDockOpenResult =
       readonly errorCode: "missing_review_anchor" | "feedback_verdict_required" | "tool_permission_denied" | "model_unavailable" | "thread_stale";
       readonly notice: string;
     };
-
-export type ChatDockTurn = {
-  readonly id: string;
-  readonly role: "learner" | "assistant" | "system";
-  readonly text: string;
-  readonly events?: readonly ChatTurnEvent[];
-};

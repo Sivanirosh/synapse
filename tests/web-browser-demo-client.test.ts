@@ -30,6 +30,9 @@ describe("browser demo data client", () => {
 
     expect(await client.getModelConnection()).toMatchObject({
       source: "api",
+      providerName: "deepseek",
+      baseUrl: "https://api.deepseek.com/v1",
+      model: "deepseek-v4-flash",
       apiKeyConfigured: false
     });
 
@@ -54,6 +57,19 @@ describe("browser demo data client", () => {
     });
     expect(calls[0]?.url).toBe("https://api.example.test/v1/chat/completions");
     expect((calls[0]?.init.headers as Record<string, string>).authorization).toBe("Bearer customer-key");
+
+    await client.updateModelConnection({
+      source: "local",
+      runtime: "ollama",
+      providerName: "ollama",
+      baseUrl: "http://127.0.0.1:11434",
+      model: "local-model"
+    });
+
+    expect(await client.getModelConnection()).toMatchObject({
+      source: "local",
+      apiKeyConfigured: false
+    });
   });
 
   it("generates Draft Cards with the browser model and ratifies them into Decks", async () => {

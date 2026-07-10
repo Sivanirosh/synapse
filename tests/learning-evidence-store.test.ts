@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { DatabaseSync } from "node:sqlite";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -86,6 +87,39 @@ describe("SQLite Learning evidence store", () => {
         type: "SourceAdded",
         category: "source"
       });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps filtered event-log reads backed by SQLite indexes", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "synapse-evidence-indexes-"));
+    const databasePath = path.join(root, "synapse.sqlite");
+
+    try {
+      const store = createLearningEvidenceStore(databasePath);
+      store.close();
+
+      const database = new DatabaseSync(databasePath, { readOnly: true });
+      try {
+        const indexNames = (database
+          .prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'learning_events'")
+          .all() as readonly { readonly name: string }[]).map((row) => row.name);
+        expect(indexNames).toEqual(expect.arrayContaining([
+          "idx_learning_events_study_context_sequence",
+          "idx_learning_events_aggregate_sequence",
+          "idx_learning_events_teachback_start_facet_sequence"
+        ]));
+
+        expect(queryPlan(database, "SELECT * FROM learning_events WHERE study_context_id = ? ORDER BY sequence ASC", "ctx-1"))
+          .toContain("idx_learning_events_study_context_sequence");
+        expect(queryPlan(database, "SELECT * FROM learning_events WHERE aggregate_id = ? ORDER BY sequence ASC", "facet-1"))
+          .toContain("idx_learning_events_aggregate_sequence");
+        expect(queryPlan(database, "SELECT * FROM learning_events WHERE event_type = 'TeachBackAttemptStarted' AND json_extract(payload_json, '$.retrievalFacetId') = ? ORDER BY sequence DESC LIMIT 1", "facet-1"))
+          .toContain("idx_learning_events_teachback_start_facet_sequence");
+      } finally {
+        database.close();
+      }
     } finally {
       await rm(root, { recursive: true, force: true });
     }
@@ -230,3 +264,9 @@ describe("SQLite Learning evidence store", () => {
     expect("deleteLearningEvent" in store).toBe(false);
   });
 });
+
+function queryPlan(database: DatabaseSync, sql: string, value: string): string {
+  return (database.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(value) as readonly { readonly detail: string }[])
+    .map((row) => row.detail)
+    .join("\n");
+}

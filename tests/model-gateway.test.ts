@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  createAiSdkOpenAiCompatibleModelGateway,
   createDeterministicModelGateway,
   generateAuthoringCandidatesWithModelGateway,
   generateQuestionCandidateWithModelGateway,
@@ -9,6 +10,11 @@ import {
   generateTeachBackQuestionWithModelGateway,
   type ModelGatewayHttpFetch
 } from "@synapse/adapters";
+import {
+  OPENAI_CODEX_MODEL_BASE_URL,
+  OPENAI_CODEX_MODEL_NAME,
+  OPENAI_CODEX_MODEL_PROVIDER_NAME
+} from "@synapse/contracts";
 import { ModelGatewayError, type ModelGateway, type ModelGatewayRequest } from "@synapse/domain/model-gateway";
 
 describe("Model Gateway seam", () => {
@@ -292,6 +298,72 @@ describe("Model Gateway seam", () => {
     });
   });
 
+  it("can call the OpenAI Codex model through the OpenAI-compatible adapter", async () => {
+    const requests: { readonly url: string; readonly headers: Record<string, string>; readonly body: Record<string, unknown> }[] = [];
+    const fetcher: ModelGatewayHttpFetch = async (url, request) => {
+      const body = JSON.parse(request.body) as Record<string, unknown>;
+      requests.push({ url, headers: request.headers, body });
+
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return {
+            id: "chatcmpl-openai-codex",
+            object: "chat.completion",
+            created: 1,
+            model: body.model,
+            choices: [
+              {
+                index: 0,
+                message: {
+                  role: "assistant",
+                  content: "Use Codex for source-grounded code reasoning."
+                },
+                finish_reason: "stop"
+              }
+            ],
+            usage: {
+              prompt_tokens: 8,
+              completion_tokens: 6,
+              total_tokens: 14
+            }
+          };
+        },
+        async text() {
+          return "";
+        }
+      };
+    };
+    const gateway = createAiSdkOpenAiCompatibleModelGateway({
+      providerName: OPENAI_CODEX_MODEL_PROVIDER_NAME,
+      baseUrl: OPENAI_CODEX_MODEL_BASE_URL,
+      model: OPENAI_CODEX_MODEL_NAME,
+      apiKey: "sk-openai",
+      fetch: fetcher
+    });
+
+    const response = await gateway.run({
+      model: "authoring-code-helper",
+      messages: [{ role: "user", content: "Explain the scheduler adapter." }],
+      toolCallPolicy: "none"
+    });
+
+    expect(requests).toHaveLength(1);
+    expect(requests[0]!.url).toBe("https://api.openai.com/v1/chat/completions");
+    expect(requests[0]!.headers.authorization).toBe("Bearer sk-openai");
+    expect(requests[0]!.body).toMatchObject({
+      model: OPENAI_CODEX_MODEL_NAME,
+      messages: [{ role: "user", content: "Explain the scheduler adapter." }]
+    });
+    expect(response).toMatchObject({
+      id: "chatcmpl-openai-codex",
+      model: OPENAI_CODEX_MODEL_NAME,
+      text: "Use Codex for source-grounded code reasoning.",
+      finishReason: "stop"
+    });
+  });
+
   it("falls back to prompted JSON when OpenAI-compatible providers reject response_format", async () => {
     const requests: { readonly url: string; readonly body: Record<string, unknown> }[] = [];
     const fetcher: ModelGatewayHttpFetch = async (url, request) => {
@@ -399,6 +471,88 @@ describe("Model Gateway seam", () => {
     // The json_object fallback (request 2) must also carry the schema in its prompt.
     const jsonObjectMessages = requests[1]!.body.messages as Array<{ readonly content: string }>;
     expect(jsonObjectMessages.map((message) => message.content).join("\n")).toContain("JSON Schema:");
+  });
+
+  it("falls back to prompted JSON when structured output parsing yields no object", async () => {
+    const requests: { readonly url: string; readonly body: Record<string, unknown> }[] = [];
+    const fetcher: ModelGatewayHttpFetch = async (url, request) => {
+      const body = JSON.parse(request.body) as Record<string, unknown>;
+      requests.push({ url, body });
+      const promptedFallback = !body.response_format;
+
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return {
+            id: promptedFallback ? "chatcmpl-prompted-json" : `chatcmpl-empty-object-${requests.length}`,
+            object: "chat.completion",
+            created: 1,
+            model: body.model,
+            choices: [
+              {
+                index: 0,
+                message: {
+                  role: "assistant",
+                  content: promptedFallback ? "{\"feedbackText\":\"Prompted JSON worked.\",\"correctness\":\"partial\"}" : ""
+                },
+                finish_reason: "stop"
+              }
+            ],
+            usage: {
+              prompt_tokens: 12,
+              completion_tokens: 7,
+              total_tokens: 19
+            }
+          };
+        },
+        async text() {
+          return "";
+        }
+      };
+    };
+    const gateway = createLocalModelGateway({
+      runtime: "llama.cpp",
+      baseUrl: "https://api.example.test/v1",
+      model: "deepseek-v4-flash",
+      apiKey: "test-key",
+      fetch: fetcher,
+      timeoutMs: 12_000
+    });
+
+    const response = await gateway.run({
+      model: "local-feedback-judge",
+      messages: [
+        { role: "system", content: "Return feedback JSON." },
+        { role: "user", content: "Answer: likelihood times prior." }
+      ],
+      responseFormat: "json",
+      responseJsonSchema: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          feedbackText: { type: "string" },
+          correctness: { type: "string", enum: ["partial"] }
+        },
+        required: ["feedbackText", "correctness"]
+      },
+      responseJsonName: "FeedbackVerdict",
+      toolCallPolicy: "none",
+      timeoutMs: 5_000
+    });
+
+    expect(requests.map((request) => request.body.response_format)).toEqual([
+      expect.objectContaining({ type: "json_schema" }),
+      expect.objectContaining({ type: "json_object" }),
+      undefined
+    ]);
+    expect(JSON.parse(response.text)).toEqual({
+      feedbackText: "Prompted JSON worked.",
+      correctness: "partial"
+    });
+    const promptText = (requests.at(-1)!.body.messages as Array<{ readonly content: string }>).map((message) => message.content).join("\n");
+    expect(promptText).toContain("Do not wrap the JSON in Markdown fences");
+    expect(promptText).toContain("JSON Schema:");
   });
 
   it("constrains authoring candidates with a named JSON schema and allowed source anchors", async () => {
@@ -581,6 +735,82 @@ describe("Model Gateway seam", () => {
           conceptLabel: "Bayes posterior update",
           sourceAnchorIds: ["source-1"]
         })
+      }
+    });
+  });
+
+  it("accepts recall question candidates when local models omit the duplicated recall prompt policy", async () => {
+    const gateway: ModelGateway = {
+      async run(request) {
+        const text = JSON.stringify({
+          candidate: {
+            conceptLabel: "Bayes posterior update",
+            promptText: "How does Bayes theorem relate the posterior to the likelihood and prior?",
+            expectedRecall: "Posterior is proportional to likelihood times prior.",
+            answerKey: {
+              expected: "Posterior is proportional to likelihood times prior.",
+              sourceQuotes: [
+                {
+                  sourceId: "source-1",
+                  sourceChunkId: "chunk-1",
+                  quote: "Posterior is proportional to likelihood times prior."
+                }
+              ]
+            },
+            promptFormatPolicy: {
+              primary: "recall",
+              alternates: []
+            },
+            sourceAnchorIds: ["source-1"],
+            sourceChunkIds: ["chunk-1"],
+            sourceQuotes: [
+              {
+                sourceId: "source-1",
+                sourceChunkId: "chunk-1",
+                quote: "Posterior is proportional to likelihood times prior."
+              }
+            ]
+          }
+        });
+
+        return {
+          id: "question-candidate-missing-recall-policy",
+          model: request.model,
+          text,
+          chunks: [
+            { type: "text-delta", text },
+            { type: "finish", finishReason: "stop" }
+          ],
+          finishReason: "stop"
+        };
+      }
+    };
+
+    const result = await generateQuestionCandidateWithModelGateway(gateway, {
+      model: "api-or-local-authoring",
+      promptKind: "recall",
+      sourceText: "Posterior is proportional to likelihood times prior.",
+      sourceChunk: {
+        id: "chunk-1",
+        sourceId: "source-1",
+        text: "Posterior is proportional to likelihood times prior."
+      },
+      languagePolicy: { sourceLanguage: "en", outputLanguage: "en" },
+      skillAsset: { id: "builtin.recall-from-source", version: "2026-05-31.1", promptKind: "recall" },
+      sessionId: "authoring-task-1",
+      metadata: {
+        studyContextId: "ctx-1",
+        sourceIds: ["source-1"]
+      }
+    });
+
+    expect(result.value.candidate).toMatchObject({
+      promptText: "How does Bayes theorem relate the posterior to the likelihood and prior?",
+      promptFormatPolicy: {
+        primary: "recall",
+        recall: {
+          promptText: "How does Bayes theorem relate the posterior to the likelihood and prior?"
+        }
       }
     });
   });

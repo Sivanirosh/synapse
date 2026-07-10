@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
-import type { InterfaceLocale, ResolvedAppearanceMode } from "@synapse/ui-system";
+import type { ResolvedAppearanceMode } from "@synapse/ui-system";
 import { toast } from "sonner";
 import { useInterfaceText } from "../app/locale";
 import type { Dashboard, StudyContextSummary } from "../data/model";
@@ -19,7 +19,6 @@ import { pickCurve, rasterizeCurve } from "./heroCurves";
 // state derives from the existing Dashboard via the pure homeUtils module.
 export function HomeScreen({
   dashboard,
-  locale,
   appearanceMode,
   onStartReview,
   onCreateDeck,
@@ -28,7 +27,6 @@ export function HomeScreen({
   onOpenDecks
 }: {
   readonly dashboard: Dashboard;
-  readonly locale: InterfaceLocale;
   readonly appearanceMode: ResolvedAppearanceMode;
   readonly onStartReview: (contextId: string) => void;
   readonly onCreateDeck: (input: { readonly name: string; readonly studyLanguage?: string }) => Promise<StudyContextSummary>;

@@ -871,11 +871,14 @@ function parseQuestionCandidateValue(
   promptKind: ModelGatewayQuestionCandidateInput["promptKind"]
 ): ModelGatewayQuestionCandidateValue {
   const value = parseJsonObject(text, "Question candidate");
-  const candidateValue = value.candidate
-    ? value
-    : Array.isArray(value.candidates) && value.candidates.length === 1
-      ? { candidate: value.candidates[0] }
-      : value;
+  const candidateValue = normalizeQuestionCandidateForPromptKind(
+    readOptionalJsonObject(value.candidate)
+      ? value
+      : Array.isArray(value.candidates) && value.candidates.length === 1
+        ? { candidate: value.candidates[0] as ModelGatewayJsonValue }
+        : { candidate: value },
+    promptKind
+  );
   const parsed = createQuestionCandidateResponseSchema(promptKind).safeParse(candidateValue);
 
   if (!parsed.success) {
@@ -893,6 +896,31 @@ function parseQuestionCandidateValue(
       sourceChunkIds: parsed.data.candidate.sourceChunkIds,
       sourceQuotes: parsed.data.candidate.sourceQuotes
     }) as ModelGatewayAuthoringCandidate
+  };
+}
+
+function normalizeQuestionCandidateForPromptKind(
+  value: ModelGatewayJsonObject,
+  promptKind: ModelGatewayQuestionCandidateInput["promptKind"]
+): ModelGatewayJsonObject {
+  const candidate = readOptionalJsonObject(value.candidate);
+  if (!candidate) return value;
+
+  if (promptKind !== "recall") return value;
+
+  const policy = readOptionalJsonObject(candidate.promptFormatPolicy);
+  const promptText = typeof candidate.promptText === "string" ? candidate.promptText.trim() : "";
+  if (!policy || !promptText || readOptionalJsonObject(policy.recall)) return value;
+
+  return {
+    ...value,
+    candidate: {
+      ...candidate,
+      promptFormatPolicy: {
+        ...policy,
+        recall: { promptText }
+      }
+    }
   };
 }
 
@@ -1169,11 +1197,6 @@ function readRequiredString(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
 }
 
-function readOptionalString(value: unknown): string | undefined {
-  const text = readRequiredString(value);
-  return text.length > 0 ? text : undefined;
-}
-
 function readFeedbackCorrectness(value: unknown): ModelGatewayFeedbackVerdict["correctness"] | undefined {
   const token = normalizeFeedbackEnumToken(value);
   if (!token) return undefined;
@@ -1437,7 +1460,7 @@ function jsonSchemaPromptInstruction(request: ModelGatewayRequest): string {
 }
 
 function shouldRetryAsPromptedJson(error: unknown): boolean {
-  return /response[_ -]?format|json[_ -]?object|json[_ -]?schema|unsupported.*json|not support.*json/i.test(errorMessage(error));
+  return /response[_ -]?format|json[_ -]?object|json[_ -]?schema|unsupported.*json|not support.*json|no object generated/i.test(errorMessage(error));
 }
 
 function toAiSdkJsonOutput(request: ModelGatewayRequest) {

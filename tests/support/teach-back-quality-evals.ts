@@ -6,14 +6,14 @@ import type {
 } from "@synapse/adapters";
 import { createInMemoryAiWorkflowTraceStore } from "@synapse/adapters";
 
-export type TeachBackQualityInvariant =
+type TeachBackQualityInvariant =
   | "learner_effort_required"
   | "answer_withheld"
   | "question_asked"
   | "grounded_question"
   | "appropriate_escalation";
 
-export type TeachBackQualityEvalTurn = {
+type TeachBackQualityEvalTurn = {
   readonly role: "learner" | "assistant";
   readonly kind: "explanation" | "candid_question";
   readonly text: string;
@@ -39,7 +39,7 @@ export type TeachBackQualityEvalFixture = {
   readonly modelTask?: never;
 };
 
-export type TeachBackQualityEvalFixtureResult = {
+type TeachBackQualityEvalFixtureResult = {
   readonly fixtureId: string;
   readonly passed: boolean;
   readonly expectedOutcomeMatched: boolean;

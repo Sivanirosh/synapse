@@ -18,10 +18,20 @@ import type {
 } from "@synapse/contracts";
 import {
   type AppearanceMode,
+  type InterfaceFormatter,
   type InterfaceLocale
 } from "@synapse/ui-system";
 import { ChevronDown } from "lucide-react";
 import { useInterfaceText } from "../app/locale";
+import {
+  API_MODEL_PROVIDER_OPTIONS,
+  createApiProviderModelConnectionInput,
+  createModelAccessSnapshot,
+  getApiProviderIdForConnection,
+  getApiProviderOption,
+  type ApiModelProviderId,
+  type ModelAccessStatus
+} from "../app/modelAccess";
 import { Icon } from "../components/Icon";
 import { RecoveryNotice } from "../components/UxState";
 import type { IconName } from "../components/Icon";
@@ -124,12 +134,15 @@ export function SettingsScreen({
     { value: "en", label: text.message("locale.english") },
     { value: "fr", label: text.message("locale.french") }
   ];
-  const [source, setSource] = useState<ModelConnectionSource>("local");
-  const [runtime, setRuntime] = useState<"ollama" | "llama.cpp">("ollama");
-  const [providerName, setProviderName] = useState("ollama");
-  const [baseUrl, setBaseUrl] = useState("http://127.0.0.1:11434");
-  const [model, setModel] = useState("");
+  const defaultApiProvider = getApiProviderOption("deepseek");
+  const [source, setSource] = useState<ModelConnectionSource>("api");
+  const [runtime, setRuntime] = useState<"ollama" | "llama.cpp">("llama.cpp");
+  const [providerName, setProviderName] = useState(defaultApiProvider.providerName);
+  const [baseUrl, setBaseUrl] = useState(defaultApiProvider.baseUrl);
+  const [model, setModel] = useState(defaultApiProvider.model);
   const [apiKey, setApiKey] = useState("");
+  const [apiSetupProvider, setApiSetupProvider] = useState<ApiModelProviderId>("deepseek");
+  const [apiSetupKey, setApiSetupKey] = useState("");
   const [restoreDirectory, setRestoreDirectory] = useState("");
   const [overwriteRestore, setOverwriteRestore] = useState(false);
   const [resetMode, setResetMode] = useState<"demo" | "all">("all");
@@ -145,7 +158,9 @@ export function SettingsScreen({
     setProviderName(modelConnection.providerName);
     setBaseUrl(modelConnection.baseUrl);
     setModel(modelConnection.model);
+    setApiSetupProvider(getApiProviderIdForConnection(modelConnection));
     setApiKey("");
+    setApiSetupKey("");
   }, [modelConnection]);
 
   useEffect(() => {
@@ -159,15 +174,27 @@ export function SettingsScreen({
   function selectSource(nextSource: ModelConnectionSource) {
     setSource(nextSource);
     if (nextSource === "api") {
+      const option = getApiProviderOption(apiSetupProvider);
       setRuntime("llama.cpp");
-      setProviderName("openai-compatible");
-      setBaseUrl("https://api.openai.com/v1");
+      setProviderName(option.providerName);
+      setBaseUrl(option.baseUrl);
+      setModel(option.model);
       return;
     }
 
     setRuntime("ollama");
     setProviderName("ollama");
     setBaseUrl("http://127.0.0.1:11434");
+  }
+
+  function selectApiSetupProvider(providerId: ApiModelProviderId) {
+    const option = getApiProviderOption(providerId);
+    setApiSetupProvider(providerId);
+    if (source === "api") {
+      setProviderName(option.providerName);
+      setBaseUrl(option.baseUrl);
+      setModel(option.model);
+    }
   }
 
   function selectRuntime(nextRuntime: "ollama" | "llama.cpp") {
@@ -186,6 +213,12 @@ export function SettingsScreen({
       model,
       ...(apiKey.length > 0 ? { apiKey } : {})
     });
+  }
+
+  function submitApiProvider(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void onSaveModelConnection(createApiProviderModelConnectionInput(apiSetupProvider, apiSetupKey));
+    setApiSetupKey("");
   }
 
   function importLocalModel(event: ChangeEvent<HTMLInputElement>) {
@@ -235,6 +268,14 @@ export function SettingsScreen({
   const resetPhrase = resetMode === "demo" ? "RESET DEMO DATA" : "RESET ALL LOCAL DATA";
   const selectedLocalProfile = localModels?.models.find((profile) => profile.selected);
   const hasUsableLocalModel = Boolean(selectedLocalProfile && selectedLocalProfile.filePresent !== false);
+  const modelAccess = createModelAccessSnapshot({
+    modelConnection,
+    localModel,
+    localModelRuntime,
+    localModels,
+    checking: modelChecking
+  });
+  const selectedApiProvider = getApiProviderOption(apiSetupProvider);
 
   return (
     <div className="mx-auto flex max-w-[760px] flex-col gap-6">
@@ -407,22 +448,71 @@ export function SettingsScreen({
 
       <Card>
         <CardHeader>
-          <CardTitle>{text.message("settings.localModel")}</CardTitle>
+          <CardTitle>{text.message("settings.aiModel")}</CardTitle>
           <CardDescription>
-            {text.message("settings.localModelBody")}
+            {text.message("settings.aiModelBody")}
           </CardDescription>
           <div className="col-start-2 row-span-2 row-start-1 self-start justify-self-end">
-            <Badge variant={localModel?.status === "available" ? "secondary" : "outline"}>
-              {formatModelStatus(localModel, modelChecking)}
+            <Badge variant={modelAccess.status === "connected" ? "secondary" : "outline"}>
+              {formatModelAccessStatus(modelAccess.status, text)}
             </Badge>
           </div>
         </CardHeader>
         <CardContent className="flex flex-col gap-5">
+          <div className="flex flex-col gap-4 rounded-lg border bg-muted/40 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-col gap-1">
+                <p className="text-sm font-semibold text-foreground">{text.message("settings.currentAiModel")}</p>
+                <p className="text-sm text-muted-foreground">{modelAccess.activeLabel || text.message("settings.notConfigured")}</p>
+              </div>
+              <Badge variant={modelAccess.profileKind === "local" ? "outline" : "secondary"}>
+                {formatModelAccessKind(modelAccess.profileKind, text)}
+              </Badge>
+            </div>
+
+            <form className="flex flex-col gap-3" onSubmit={submitApiProvider}>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-col gap-1">
+                  <p className="text-sm font-semibold text-foreground">{text.message("settings.setupApiKey")}</p>
+                  <p className="text-sm text-muted-foreground">{text.message("settings.setupApiKeyBody")}</p>
+                </div>
+                <ToggleGroup
+                  type="single"
+                  variant="outline"
+                  value={apiSetupProvider}
+                  onValueChange={(value) => value && selectApiSetupProvider(value as ApiModelProviderId)}
+                  aria-label={text.message("settings.apiProvider")}
+                >
+                  {API_MODEL_PROVIDER_OPTIONS.map((option) => (
+                    <ToggleGroupItem key={option.id} value={option.id} aria-label={option.label}>
+                      {option.label}
+                    </ToggleGroupItem>
+                  ))}
+                </ToggleGroup>
+              </div>
+              <div className="flex flex-wrap items-end gap-3">
+                <div className="flex min-w-56 flex-1 flex-col gap-1.5">
+                  <Label htmlFor="api-provider-key">{text.message("settings.apiKey")}</Label>
+                  <Input
+                    id="api-provider-key"
+                    value={apiSetupKey}
+                    onChange={(event) => setApiSetupKey(event.currentTarget.value)}
+                    type="password"
+                    placeholder={text.message("settings.apiKeyPlaceholder", { provider: selectedApiProvider.label })}
+                    required
+                  />
+                </div>
+                <Button type="submit" disabled={modelSaving || apiSetupKey.trim().length === 0}>
+                  {text.message("settings.connectApiProvider")}
+                </Button>
+              </div>
+            </form>
+          </div>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="space-y-1">
               <p className="text-sm font-semibold text-foreground">{text.message("settings.modelLibrary")}</p>
               <p className="text-sm break-words text-muted-foreground">
-                {localModels?.modelDirectory ?? "Loading local model folder"}
+                {localModels?.modelDirectory ?? text.message("settings.loadingLocalModelFolder")}
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -450,37 +540,17 @@ export function SettingsScreen({
           <div className="flex flex-col gap-3 rounded-lg border bg-muted/40 p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="space-y-1">
-                <p className="text-sm font-semibold text-foreground">{text.message("settings.llamaRuntime")}</p>
+                <p className="text-sm font-semibold text-foreground">{text.message("settings.localModelService")}</p>
                 <p className="text-xs break-words text-muted-foreground">
-                  {localModelRuntime?.baseUrl ?? "http://127.0.0.1:8081"}
+                  {text.message("settings.localModelServiceBody")}
                 </p>
               </div>
               <Badge variant={localModelRuntime?.status === "running" ? "secondary" : "outline"}>
-                {formatRuntimeStatus(localModelRuntime)}
+                {formatRuntimeStatus(localModelRuntime, text)}
               </Badge>
             </div>
             {localModelRuntimeError && <p className="text-sm text-destructive" role="alert">{localModelRuntimeError}</p>}
-            <div className="flex flex-wrap items-end gap-3">
-              <div className="flex w-24 flex-col gap-1.5">
-                <Label htmlFor="runtime-port">{text.message("settings.port")}</Label>
-                <Input
-                  id="runtime-port"
-                  value={runtimePort}
-                  onChange={(event) => setRuntimePort(event.currentTarget.value)}
-                  inputMode="numeric"
-                  placeholder="8081"
-                />
-              </div>
-              <div className="flex w-24 flex-col gap-1.5">
-                <Label htmlFor="runtime-context">{text.message("settings.context")}</Label>
-                <Input
-                  id="runtime-context"
-                  value={runtimeContextSize}
-                  onChange={(event) => setRuntimeContextSize(event.currentTarget.value)}
-                  inputMode="numeric"
-                  placeholder="8192"
-                />
-              </div>
+            <div className="flex flex-wrap items-center gap-3">
               <Button type="button" onClick={startManagedRuntime} disabled={localModelRuntimeBusy || !hasUsableLocalModel}>
                 {text.message("settings.start")}
               </Button>
@@ -491,6 +561,35 @@ export function SettingsScreen({
                 {text.message("settings.test")}
               </Button>
             </div>
+            <details className="group rounded-md border bg-background/70">
+              <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2 text-sm font-medium text-foreground">
+                {text.message("settings.advancedLocalRuntime")}
+                <ChevronDown className="size-4 text-muted-foreground transition-transform group-open:rotate-180" />
+              </summary>
+              <div className="flex flex-wrap items-end gap-3 px-3 pb-3">
+                <DiagnosticItem label={text.message("settings.baseUrl")} value={localModelRuntime?.baseUrl ?? "http://127.0.0.1:8081"} />
+                <div className="flex w-24 flex-col gap-1.5">
+                  <Label htmlFor="runtime-port">{text.message("settings.port")}</Label>
+                  <Input
+                    id="runtime-port"
+                    value={runtimePort}
+                    onChange={(event) => setRuntimePort(event.currentTarget.value)}
+                    inputMode="numeric"
+                    placeholder="8081"
+                  />
+                </div>
+                <div className="flex w-24 flex-col gap-1.5">
+                  <Label htmlFor="runtime-context">{text.message("settings.context")}</Label>
+                  <Input
+                    id="runtime-context"
+                    value={runtimeContextSize}
+                    onChange={(event) => setRuntimeContextSize(event.currentTarget.value)}
+                    inputMode="numeric"
+                    placeholder="8192"
+                  />
+                </div>
+              </div>
+            </details>
           </div>
 
           {localModels && localModels.models.length === 0 && (
@@ -551,7 +650,7 @@ export function SettingsScreen({
             </div>
           )}
 
-          <details className="group rounded-lg border bg-muted/40" open={source === "api" && !modelConnection?.apiKeyConfigured ? true : undefined}>
+          <details className="group rounded-lg border bg-muted/40">
             <summary className="flex cursor-pointer list-none items-center justify-between gap-2 p-4 text-sm font-semibold text-foreground">
               {text.message("settings.advancedProvider")}
               <ChevronDown className="size-4 text-muted-foreground transition-transform group-open:rotate-180" />
@@ -588,7 +687,7 @@ export function SettingsScreen({
                     id="provider-name"
                     value={providerName}
                     onChange={(event) => setProviderName(event.currentTarget.value)}
-                    placeholder={source === "api" ? "openai-compatible" : runtime}
+                    placeholder={source === "api" ? defaultApiProvider.providerName : runtime}
                   />
                 </div>
                 <div className="flex flex-col gap-1.5">
@@ -597,7 +696,7 @@ export function SettingsScreen({
                     id="base-url"
                     value={baseUrl}
                     onChange={(event) => setBaseUrl(event.currentTarget.value)}
-                    placeholder={source === "api" ? "https://api.openai.com/v1" : "http://127.0.0.1:11434"}
+                    placeholder={source === "api" ? defaultApiProvider.baseUrl : "http://127.0.0.1:11434"}
                   />
                 </div>
                 <div className="flex flex-col gap-1.5">
@@ -606,7 +705,7 @@ export function SettingsScreen({
                     id="model-name"
                     value={model}
                     onChange={(event) => setModel(event.currentTarget.value)}
-                    placeholder={source === "api" ? "gpt-4.1-mini" : "gemma4:e4b"}
+                    placeholder={source === "api" ? defaultApiProvider.model : "gemma4:e4b"}
                     required
                   />
                 </div>
@@ -688,19 +787,27 @@ function DiagnosticItem({ label, value }: { readonly label: string; readonly val
   );
 }
 
-function formatModelStatus(model: LocalModelHealthStatus | null, checking: boolean): string {
-  if (checking && !model) return "Checking";
-  if (model?.status === "available") return `Live · ${model.model ?? "configured"}`;
-  if (model?.status === "unavailable") return "Unavailable";
-  return "Unknown";
+function formatModelAccessStatus(status: ModelAccessStatus, text: InterfaceFormatter): string {
+  if (status === "checking") return text.message("settings.modelAccessChecking");
+  if (status === "connected") return text.message("settings.modelAccessConnected");
+  if (status === "local_stopped") return text.message("settings.modelAccessLocalStopped");
+  if (status === "needs_attention") return text.message("settings.modelAccessNeedsAttention");
+  return text.message("settings.modelAccessNotConfigured");
 }
 
-function formatRuntimeStatus(runtime: LocalModelRuntimeStatus | null): string {
-  if (!runtime) return "Unknown";
-  if (runtime.status === "running") return `Running · ${runtime.port}`;
-  if (runtime.status === "starting") return "Starting";
-  if (runtime.status === "error") return "Needs attention";
-  return "Stopped";
+function formatModelAccessKind(kind: "api" | "local" | "manual" | "none", text: InterfaceFormatter): string {
+  if (kind === "api") return text.message("settings.api");
+  if (kind === "local") return text.message("settings.local");
+  if (kind === "manual") return text.message("settings.manual");
+  return text.message("settings.notConfigured");
+}
+
+function formatRuntimeStatus(runtime: LocalModelRuntimeStatus | null, text: InterfaceFormatter): string {
+  if (!runtime) return text.message("settings.unknown");
+  if (runtime.status === "running") return text.message("settings.runtimeRunning");
+  if (runtime.status === "starting") return text.message("settings.runtimeStarting");
+  if (runtime.status === "error") return text.message("settings.modelAccessNeedsAttention");
+  return text.message("settings.runtimeStopped");
 }
 
 function formatRuntimeMode(health: HealthStatus | null): string {

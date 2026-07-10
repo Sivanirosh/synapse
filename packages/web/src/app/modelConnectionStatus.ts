@@ -1,7 +1,7 @@
 import type { LocalModelHealthStatus, ModelConnectionConfig } from "@synapse/contracts";
-import type { DataClient } from "../data/types";
+import type { LocalModelDataClient } from "../data/types";
 
-type ModelConnectionClient = Pick<DataClient, "checkLocalModel" | "getModelConnection">;
+type ModelConnectionClient = Pick<LocalModelDataClient, "checkLocalModel" | "getModelConnection">;
 
 export type ModelConnectionSnapshot = {
   readonly modelConnection: ModelConnectionConfig | null;

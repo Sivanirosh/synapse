@@ -9,7 +9,7 @@
 //
 // This module imports nothing — it is the testable seam for the hero visual.
 
-export type HeroPoint = { readonly x: number; readonly y: number };
+type HeroPoint = { readonly x: number; readonly y: number };
 
 export type HeroCurve = {
   readonly id: string;
@@ -17,7 +17,7 @@ export type HeroCurve = {
   readonly fn: (u: number) => HeroPoint;
 };
 
-export type HeroPixel = { readonly c: number; readonly r: number };
+type HeroPixel = { readonly c: number; readonly r: number };
 
 export type HeroRaster = {
   readonly size: number;

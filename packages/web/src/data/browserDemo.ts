@@ -1,8 +1,12 @@
+import {
+  DEEPSEEK_MODEL_BASE_URL,
+  DEEPSEEK_MODEL_NAME,
+  DEEPSEEK_MODEL_PROVIDER_NAME
+} from "@synapse/contracts";
 import type {
   AnswerKey,
   AnswerKeySourceQuote,
   AuthoringCandidate,
-  AuthoringLanguagePolicy,
   AuthoringRecipeProviderCapability,
   AuthoringRun,
   AuthoringRunPreview,
@@ -13,7 +17,6 @@ import type {
   ChatTurnResponse,
   ChoicePromptOption,
   ClozePromptSpec,
-  ContractJsonObject,
   CreateDeckRequest,
   DeleteLocalModelRequest,
   DeleteLocalModelResult,
@@ -65,9 +68,9 @@ const RENDERED_AT = "2026-05-31T12:00:00.000Z";
 const DEFAULT_MODEL_CONNECTION: ModelConnectionConfig = {
   source: "api",
   runtime: "openai-compatible",
-  providerName: "openai-compatible",
-  baseUrl: "https://api.openai.com/v1",
-  model: "gpt-4.1-mini",
+  providerName: DEEPSEEK_MODEL_PROVIDER_NAME,
+  baseUrl: DEEPSEEK_MODEL_BASE_URL,
+  model: DEEPSEEK_MODEL_NAME,
   temperature: 0.2,
   timeoutMs: 60000,
   apiKeyConfigured: false
@@ -391,22 +394,26 @@ export function createBrowserDemoDataClient(options: BrowserDemoDataClientOption
       const current = modelConnection();
       const nextSource = input.source ?? current.source;
       const nextRuntime = nextSource === "api" ? "openai-compatible" : input.runtime ?? current.runtime;
-      updateState((currentState) => ({
-        ...currentState,
-        modelConnection: {
-          source: nextSource,
-          runtime: nextRuntime,
-          providerName: input.providerName ?? (nextSource === "api" ? "openai-compatible" : nextRuntime),
-          baseUrl: input.baseUrl ?? current.baseUrl,
-          model: input.model ?? current.model,
-          temperature: input.temperature ?? current.temperature,
-          timeoutMs: input.timeoutMs ?? current.timeoutMs,
-          apiKeyConfigured: Boolean(input.apiKey?.trim() || currentState.modelApiKey)
-        },
-        ...(input.apiKey !== undefined && input.apiKey.trim().length > 0
-          ? { modelApiKey: input.apiKey.trim() }
-          : {})
-      }));
+      updateState((currentState) => {
+        const nextApiKey = input.apiKey === undefined
+          ? (nextSource === "local" && current.source === "api" ? undefined : currentState.modelApiKey)
+          : input.apiKey.trim() || undefined;
+
+        return {
+          ...currentState,
+          modelConnection: {
+            source: nextSource,
+            runtime: nextRuntime,
+            providerName: input.providerName ?? (nextSource === "api" ? DEEPSEEK_MODEL_PROVIDER_NAME : nextRuntime),
+            baseUrl: input.baseUrl ?? current.baseUrl,
+            model: input.model ?? current.model,
+            temperature: input.temperature ?? current.temperature,
+            timeoutMs: input.timeoutMs ?? current.timeoutMs,
+            apiKeyConfigured: Boolean(nextApiKey)
+          },
+          modelApiKey: nextApiKey
+        };
+      });
       return modelConnection();
     },
     getDashboard(): Dashboard {

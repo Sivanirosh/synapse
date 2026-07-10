@@ -12,7 +12,18 @@ import {
 } from "@synapse/adapters";
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
-import type { ChatDockThread, LocalModelProfile, ModelConnectionConfig, UpdateModelConnectionRequest } from "@synapse/contracts";
+import {
+  DEEPSEEK_MODEL_BASE_URL,
+  DEEPSEEK_MODEL_NAME,
+  DEEPSEEK_MODEL_PROVIDER_NAME,
+  OPENAI_CODEX_MODEL_BASE_URL,
+  OPENAI_CODEX_MODEL_NAME,
+  OPENAI_CODEX_MODEL_PROVIDER_NAME,
+  type ChatDockThread,
+  type LocalModelProfile,
+  type ModelConnectionConfig,
+  type UpdateModelConnectionRequest
+} from "@synapse/contracts";
 import { ModelGatewayError, type ModelGateway, type ModelGatewayRequest, type ModelGatewayResponse } from "@synapse/domain/model-gateway";
 import type { AgentRuntime } from "@synapse/domain/agent-runtime";
 import type { PromptFormat, RetrievalFacet } from "@synapse/domain";
@@ -74,6 +85,7 @@ import {
   startTeachBackAttemptRoute,
   updateAuthoringCandidateRoute
 } from "./routes/index.ts";
+import { parseLocalApiRoute, routeSegments } from "./local-api-router.ts";
 
 const JSON_HEADERS = {
   "content-type": "application/json; charset=utf-8",
@@ -85,7 +97,7 @@ const JSON_HEADERS = {
 const DEFAULT_NOW = "2026-05-31T12:00:00.000Z";
 const DEFAULT_LLAMA_CPP_BASE_URL = "http://127.0.0.1:8081";
 const DEFAULT_OLLAMA_BASE_URL = "http://127.0.0.1:11434";
-const DEFAULT_OPENAI_COMPATIBLE_BASE_URL = "https://api.openai.com/v1";
+const DEFAULT_API_MODEL_BASE_URL = DEEPSEEK_MODEL_BASE_URL;
 
 export type SynapseLocalApiOptions = {
   readonly store?: SynapsePersistenceStore;
@@ -166,15 +178,15 @@ export function createSynapseLocalApi(options: SynapseLocalApiOptions = {}): Syn
     async handle(request: Request): Promise<Response> {
       if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: JSON_HEADERS });
 
-      const url = new URL(request.url);
-      const parts = url.pathname.replace(/^\/api\/?/, "").split("/").filter(Boolean);
+      const route = parseLocalApiRoute(request);
+      const parts = routeSegments(route);
 
       try {
-        if (request.method === "GET" && parts.length === 0) {
+        if (route.is("GET", "")) {
           return json(createApiIndex());
         }
 
-        if (request.method === "POST" && parts.length === 2 && parts[0] === "test" && parts[1] === "reset") {
+        if (route.is("POST", "test/reset")) {
           if (env.SYNAPSE_MODEL_RUNTIME !== "deterministic") {
             return jsonError("test_reset_unavailable", "Test reset is available only for deterministic local API runs", 403);
           }
@@ -189,7 +201,7 @@ export function createSynapseLocalApi(options: SynapseLocalApiOptions = {}): Syn
           return json({ ok: true });
         }
 
-        if (request.method === "GET" && parts.length === 1 && parts[0] === "health") {
+        if (route.is("GET", "health")) {
           return json(createHealthStatus(createRuntimeHealth()));
         }
 
@@ -273,11 +285,11 @@ export function createSynapseLocalApi(options: SynapseLocalApiOptions = {}): Syn
           }, route.status);
         }
 
-        if (request.method === "GET" && parts.join("/") === "local-model/runtime") {
+        if (route.is("GET", "local-model/runtime")) {
           return json({ runtime: localModelRuntime.status() });
         }
 
-        if (request.method === "POST" && parts.join("/") === "local-model/runtime/start") {
+        if (route.is("POST", "local-model/runtime/start")) {
           const body = await optionalJson<{ readonly modelId?: string; readonly port?: number; readonly contextSize?: number }>(request);
           const runtime = await localModelRuntime.start({
             profile: getSelectedLocalModelProfile(typeof body.modelId === "string" ? body.modelId : undefined),
@@ -290,11 +302,11 @@ export function createSynapseLocalApi(options: SynapseLocalApiOptions = {}): Syn
           return json({ runtime });
         }
 
-        if (request.method === "POST" && parts.join("/") === "local-model/runtime/stop") {
+        if (route.is("POST", "local-model/runtime/stop")) {
           return json({ runtime: await localModelRuntime.stop() });
         }
 
-        if (request.method === "POST" && parts.join("/") === "local-model/runtime/restart") {
+        if (route.is("POST", "local-model/runtime/restart")) {
           const body = await optionalJson<{ readonly modelId?: string; readonly port?: number; readonly contextSize?: number }>(request);
           const runtime = await localModelRuntime.restart({
             profile: getSelectedLocalModelProfile(typeof body.modelId === "string" ? body.modelId : undefined),
@@ -307,7 +319,7 @@ export function createSynapseLocalApi(options: SynapseLocalApiOptions = {}): Syn
           return json({ runtime });
         }
 
-        if (request.method === "POST" && parts.join("/") === "local-model/runtime/check") {
+        if (route.is("POST", "local-model/runtime/check")) {
           return json({ runtime: await localModelRuntime.check() });
         }
 
@@ -332,7 +344,7 @@ export function createSynapseLocalApi(options: SynapseLocalApiOptions = {}): Syn
           }));
         }
 
-        if ((request.method === "GET" || request.method === "POST") && parts.join("/") === "local-model/check") {
+        if (route.is(["GET", "POST"], "local-model/check")) {
           return routeResponse(
             await checkLocalModelRoute({
               modelGateway,
@@ -367,7 +379,7 @@ export function createSynapseLocalApi(options: SynapseLocalApiOptions = {}): Syn
             listDeckReviewCardsRoute({
               store,
               deckId: parts[1]!,
-              query: Object.fromEntries(url.searchParams),
+              query: Object.fromEntries(route.searchParams),
               now
             })
           );
@@ -514,7 +526,7 @@ export function createSynapseLocalApi(options: SynapseLocalApiOptions = {}): Syn
         }
 
         if (request.method === "GET" && parts.length === 2 && parts[0] === "authoring" && parts[1] === "workspace") {
-          const studyContextId = url.searchParams.get("studyContextId");
+          const studyContextId = route.searchParams.get("studyContextId");
           if (!studyContextId) return jsonError("study_context_required", "studyContextId query parameter is required", 409);
           return json({ workspace: createAuthoringWorkspace(store, studyContextId, now) });
         }
@@ -767,7 +779,7 @@ export function createSynapseLocalApi(options: SynapseLocalApiOptions = {}): Syn
         }
 
         if (request.method === "GET" && parts.length === 3 && parts[0] === "contexts" && parts[2] === "insights") {
-          const query = Object.fromEntries(url.searchParams);
+          const query = Object.fromEntries(route.searchParams);
           const statistics = getStudyContextStatisticsRoute({
             store,
             studyContextId: parts[1]!,
@@ -960,6 +972,34 @@ function createModelGatewayForConnection(
   });
 }
 
+function resolveApiModelDefaults(env: Readonly<Record<string, string | undefined>>): {
+  readonly providerName: string;
+  readonly baseUrl: string;
+  readonly model: string;
+  readonly apiKey?: string;
+} {
+  const requestedProvider = env.SYNAPSE_MODEL_PROVIDER_NAME;
+  const useOpenAiCodex = requestedProvider === OPENAI_CODEX_MODEL_PROVIDER_NAME ||
+    requestedProvider === "openai" ||
+    (!requestedProvider && !env.SYNAPSE_MODEL_API_KEY && !env.DEEPSEEK_API_KEY && Boolean(env.OPENAI_API_KEY));
+
+  if (useOpenAiCodex) {
+    return {
+      providerName: OPENAI_CODEX_MODEL_PROVIDER_NAME,
+      baseUrl: OPENAI_CODEX_MODEL_BASE_URL,
+      model: OPENAI_CODEX_MODEL_NAME,
+      apiKey: env.SYNAPSE_MODEL_API_KEY ?? env.OPENAI_API_KEY
+    };
+  }
+
+  return {
+    providerName: DEEPSEEK_MODEL_PROVIDER_NAME,
+    baseUrl: DEFAULT_API_MODEL_BASE_URL,
+    model: DEEPSEEK_MODEL_NAME,
+    apiKey: env.SYNAPSE_MODEL_API_KEY ?? env.DEEPSEEK_API_KEY
+  };
+}
+
 function createModelConnectionState(env: Readonly<Record<string, string | undefined>>): ModelConnectionState {
   if (env.SYNAPSE_MODEL_RUNTIME === "deterministic") {
     return {
@@ -972,21 +1012,22 @@ function createModelConnectionState(env: Readonly<Record<string, string | undefi
     };
   }
 
-  const source = env.SYNAPSE_MODEL_SOURCE === "api" ? "api" : "local";
+  const apiDefaults = resolveApiModelDefaults(env);
+  const source = env.SYNAPSE_MODEL_SOURCE === "api" || (!env.SYNAPSE_MODEL_SOURCE && Boolean(apiDefaults.apiKey)) ? "api" : "local";
+  const apiKey = source === "api" ? apiDefaults.apiKey : env.SYNAPSE_MODEL_API_KEY;
   const runtime = source === "api" ? "openai-compatible" : parseModelConnectionLocalRuntime(env.SYNAPSE_MODEL_RUNTIME);
   const baseUrl =
     source === "api"
-      ? env.SYNAPSE_MODEL_BASE_URL ?? env.SYNAPSE_MODEL_API_BASE_URL ?? DEFAULT_OPENAI_COMPATIBLE_BASE_URL
+      ? env.SYNAPSE_MODEL_BASE_URL ?? env.SYNAPSE_MODEL_API_BASE_URL ?? apiDefaults.baseUrl
       : env.SYNAPSE_MODEL_BASE_URL ??
         (runtime === "ollama" ? env.OLLAMA_BASE_URL ?? DEFAULT_OLLAMA_BASE_URL : env.LLAMA_CPP_BASE_URL ?? DEFAULT_LLAMA_CPP_BASE_URL);
-  const apiKey = env.SYNAPSE_MODEL_API_KEY;
 
   return {
     source,
     runtime,
-    providerName: env.SYNAPSE_MODEL_PROVIDER_NAME ?? (source === "api" ? "openai-compatible" : runtime),
+    providerName: env.SYNAPSE_MODEL_PROVIDER_NAME ?? (source === "api" ? apiDefaults.providerName : runtime),
     baseUrl,
-    model: env.SYNAPSE_MODEL ?? env.LLAMA_CPP_MODEL ?? env.OLLAMA_MODEL ?? defaultModelForRuntime(runtime),
+    model: env.SYNAPSE_MODEL ?? (source === "api" ? apiDefaults.model : env.LLAMA_CPP_MODEL ?? env.OLLAMA_MODEL ?? defaultModelForRuntime(runtime)),
     temperature: parseOptionalPositiveNumber(env.SYNAPSE_MODEL_TEMPERATURE),
     timeoutMs: parseOptionalPositiveNumber(env.SYNAPSE_MODEL_TIMEOUT_MS),
     apiKey,
@@ -1003,7 +1044,9 @@ function updateModelConnectionState(
   const baseUrl = normalizeRequiredString(request.baseUrl ?? current.baseUrl, "baseUrl");
   const model = normalizeRequiredString(request.model ?? current.model, "model");
   const providerName = normalizeRequiredString(request.providerName ?? (source === "api" ? current.providerName : runtime), "providerName");
-  const apiKey = request.apiKey === undefined ? current.apiKey : request.apiKey.trim() || undefined;
+  const apiKey = request.apiKey === undefined
+    ? (source === "local" && current.source === "api" ? undefined : current.apiKey)
+    : request.apiKey.trim() || undefined;
 
   return {
     source,
@@ -1541,31 +1584,6 @@ function createPromptFormatPolicy(promptFormat: PromptFormat, expectedRecall: st
   };
 }
 
-function createDashboard(store: SynapsePersistenceStore, now: string) {
-  const contexts = store.listStudyContexts().map((context) => toContextSummary(store, context.id, now)).filter(Boolean);
-  const primaryContextId = contexts[0]?.id ?? "";
-  const primaryStats = primaryContextId
-    ? store.getStudyContextStatistics({ studyContextId: primaryContextId, now })
-    : undefined;
-
-  return {
-    dueTotal: contexts.reduce((total, context) => total + (context?.due ?? 0), 0),
-    primaryContextId,
-    stats: [
-      { key: "due", label: "Due now", value: String(contexts.reduce((total, context) => total + (context?.due ?? 0), 0)) },
-      { key: "retention", label: "Retention", value: `${Math.round((primaryStats?.observedRetention.rate ?? 0) * 100)}%` },
-      { key: "calibration", label: "Calibration", value: `${Math.round((primaryStats?.calibrationRate.rate ?? 0) * 100)}%` },
-      { key: "reviewed", label: "Reviewed", value: String(primaryStats?.reviewVolume ?? 0) }
-    ],
-    contexts,
-    recent: [
-      `${contexts.length} Study Context${contexts.length === 1 ? "" : "s"} loaded from backend`,
-      `${primaryStats?.dueCount ?? 0} Retrieval Facets due in the primary context`,
-      "Learning truth is served by the local API"
-    ]
-  };
-}
-
 function toContextSummary(store: SynapsePersistenceStore, contextId: string, now: string) {
   const context = store.getStudyContext(contextId);
   if (!context) return undefined;
@@ -1766,6 +1784,7 @@ function normalizeModelConnectionRuntime(value: ModelConnectionConfig["runtime"]
 }
 
 function defaultModelForRuntime(runtime: ModelConnectionConfig["runtime"]): string {
+  if (runtime === "openai-compatible") return DEEPSEEK_MODEL_NAME;
   if (runtime === "ollama") return "llama3.2";
   if (runtime === "deterministic") return "deterministic-local";
   return "local-model";

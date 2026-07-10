@@ -25,18 +25,18 @@ export type ResponseDraft =
   | { readonly kind: "choice"; readonly selectedOptionId: string | null }
   | { readonly kind: "cloze"; readonly answers: Record<string, string> };
 
-export type FollowUpTurn = {
+type FollowUpTurn = {
   readonly id: string;
   readonly role: "learner" | "assistant";
   readonly text: string;
   readonly events?: readonly ChatTurnEvent[];
 };
 
-export type SubmittedOutcome =
+type SubmittedOutcome =
   | { readonly kind: "memory"; readonly rating: MemoryRating }
   | { readonly kind: "calibration"; readonly calibration: CalibrationReason };
 
-export type ReviewInteractionStatus = "loading" | "error" | "empty" | "active" | "complete";
+type ReviewInteractionStatus = "loading" | "error" | "empty" | "active" | "complete";
 
 export type ReviewInteractionState = {
   readonly contextId: string;

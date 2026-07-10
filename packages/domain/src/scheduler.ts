@@ -130,7 +130,9 @@ export function validateReviewEvent(input: unknown): ReviewEvent {
   };
 }
 
-export const createReviewEvent = validateReviewEvent;
+export function createReviewEvent(input: unknown): ReviewEvent {
+  return validateReviewEvent(input);
+}
 
 export function schedule(reviewEvent: ReviewEvent): SchedulerState {
   const validEvent = validateReviewEvent(reviewEvent);

@@ -45,35 +45,6 @@ export function computeOverallMastery(
   return Math.round(mean * 100);
 }
 
-// 3×3 rank-glyph bit patterns (9 cells, row-major).
-// Each pattern has exactly `rank` cells set to 1.
-const RANK_GLYPHS: Readonly<Record<number, readonly number[]>> = {
-  1: [0, 0, 0,  0, 1, 0,  0, 0, 0], // center dot
-  2: [0, 1, 0,  0, 1, 0,  0, 0, 0], // vertical pair
-  3: [1, 0, 1,  0, 1, 0,  0, 0, 0], // cross upper arms
-  4: [1, 1, 0,  1, 1, 0,  0, 0, 0], // 2×2 corner block
-  5: [0, 0, 1,  0, 1, 1,  1, 1, 0], // tick
-};
-
-/**
- * Return the 9-cell bit pattern for a given rank (1-indexed).
- * Falls back to sequential fill for ranks > 5.
- */
-export function getRankGlyphPattern(rank: number): readonly number[] {
-  const n = Math.max(1, Math.min(9, rank));
-  return (
-    RANK_GLYPHS[n] ??
-    Array.from({ length: 9 }, (_, i) => (i < n ? 1 : 0))
-  );
-}
-
-/**
- * Format a rate (0–1) as a rounded percentage string, e.g. 0.87 → "87%".
- */
-export function fmtPct(rate: number): string {
-  return `${Math.round(rate * 100)}%`;
-}
-
 // ─── Weak-signal severity ────────────────────────────────────────────────────
 
 export type SeverityTier = "critical" | "high" | "moderate";
@@ -100,7 +71,7 @@ export function trendSymbol(trend: Trend): string {
 
 // ─── Rank glyphs (mock 0.8.1: mixed pixel forms, `rank` filled units) ────────
 
-export type RankGlyphKind = "dot" | "strip-h" | "corner" | "block" | "tick";
+type RankGlyphKind = "dot" | "strip-h" | "corner" | "block" | "tick";
 
 export type RankGlyphSpec = {
   readonly kind: RankGlyphKind;

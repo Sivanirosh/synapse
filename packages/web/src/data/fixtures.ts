@@ -1,6 +1,11 @@
 // Fixture-backed data client. This is the SEAM that the local HTTP client will
 // replace (plan Phase 1 / ADR-0022). The UI talks to `dataClient`; only this
 // file knows the data is in-memory. No persistence, no real scheduler.
+import {
+  DEEPSEEK_MODEL_BASE_URL,
+  DEEPSEEK_MODEL_NAME,
+  DEEPSEEK_MODEL_PROVIDER_NAME
+} from "@synapse/contracts";
 import type {
   AnswerKey,
   AuthoringCandidate,
@@ -1341,9 +1346,9 @@ export const fixtureDataClient: DataClient & {
     return {
       source,
       runtime,
-      providerName: input.providerName ?? (source === "api" ? "openai-compatible" : runtime),
-      baseUrl: input.baseUrl ?? (source === "api" ? "https://api.openai.com/v1" : "http://127.0.0.1:11434"),
-      model: input.model ?? "fixture-local-model",
+      providerName: input.providerName ?? (source === "api" ? DEEPSEEK_MODEL_PROVIDER_NAME : runtime),
+      baseUrl: input.baseUrl ?? (source === "api" ? DEEPSEEK_MODEL_BASE_URL : "http://127.0.0.1:11434"),
+      model: input.model ?? (source === "api" ? DEEPSEEK_MODEL_NAME : "fixture-local-model"),
       temperature: input.temperature,
       timeoutMs: input.timeoutMs,
       apiKeyConfigured: Boolean(input.apiKey)
@@ -1760,5 +1765,3 @@ export const fixtureDataClient: DataClient & {
     };
   }
 };
-
-export const dataClient = fixtureDataClient;

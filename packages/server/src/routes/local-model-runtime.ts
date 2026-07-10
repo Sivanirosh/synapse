@@ -25,7 +25,7 @@ export class LocalModelRuntimeRouteError extends Error {
   }
 }
 
-export type LlamaProcessHandle = {
+type LlamaProcessHandle = {
   readonly pid?: number;
   readonly stop: () => void;
   readonly stderr?: () => string;

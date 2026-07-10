@@ -1,6 +1,5 @@
 export {
   getFeedbackJobRoute,
-  recordFeedbackVerdictRoute,
   startFeedbackJobRoute,
   startReviewSessionRoute,
   submitCalibrationOutcomeRoute,
