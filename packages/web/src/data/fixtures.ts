@@ -1036,6 +1036,7 @@ function fixtureLocalModelRuntimeStatus(input?: {
 }
 
 function toFixtureReviewCardSummary(card: ReviewCard): ReviewCardSummary {
+  const due = card.fsrs.due === "today" ? RENDERED_AT : card.fsrs.due;
   return {
     id: card.facetId,
     deckId: card.promptInstance.studyContextId,
@@ -1046,9 +1047,10 @@ function toFixtureReviewCardSummary(card: ReviewCard): ReviewCardSummary {
     expectedRecall: card.promptInstance.expectedRecall,
     answerKeySummary: card.promptInstance.answerKey.expected,
     sourceAnchorIds: card.promptInstance.scopeAnchor.sourceAnchorIds,
+    availableAt: due,
     scheduler: {
       state: card.fsrs.state,
-      due: card.fsrs.due === "today" ? RENDERED_AT : card.fsrs.due,
+      due,
       reps: card.fsrs.reps,
       lapses: card.fsrs.lapses,
       stability: card.fsrs.stability,

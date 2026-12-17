@@ -1,8 +1,8 @@
 # Synapse
 
-Synapse is a local-first web app for AI-native spaced retrieval practice. It
-preserves the core learning value of the legacy `sre-engine` app while moving
-to a web architecture designed for rapid, test-driven iteration.
+Synapse is a local-first web app for spaced retrieval practice. A Rust process serves the HTTP API on loopback. The React app uses TypeScript.
+
+[ADR 0026](docs/adr/0026-rust-local-backend.md) records the backend rewrite. References to TypeScript backend packages, Node SQLite and LangGraph in the earlier design documents describe the retired implementation.
 
 Start with:
 
@@ -36,7 +36,7 @@ Start with:
 
 ## Local Workflow
 
-Run the app with a single command:
+Development requires stable Rust with Cargo, Node.js 22.13 or later, and pnpm 11.5. The first build compiles the API. `cargo run --locked` starts the API alone.
 
 ```bash
 pnpm install
@@ -47,8 +47,9 @@ pnpm dev
 `http://127.0.0.1:4184/api`. By default it expects Ollama at
 `http://127.0.0.1:11434` with `gemma4:e4b`.
 
-Normal app runs use durable SQLite storage at `.synapse/synapse.sqlite` unless
-`SYNAPSE_DB` is set. Demo study content is opt-in:
+The Rust backend uses `.synapse/study.sqlite` unless `SYNAPSE_DB` is set. It cannot read or migrate the old `.synapse/synapse.sqlite` database or its backups. Keep those files separate. If `SYNAPSE_DB` points to an old database, unset it or select a new path.
+
+Demo study content is opt-in:
 
 ```bash
 SYNAPSE_DEMO_DATA=1 pnpm dev
@@ -104,6 +105,8 @@ and prints the URL to open.
 
 ```bash
 pnpm install
+pnpm exec playwright install chromium
+cargo test --locked
 pnpm typecheck
 pnpm check:boundaries
 pnpm test
@@ -119,7 +122,4 @@ Ratification -> Review -> Statistics path, simulates slow local-model feedback
 for the written answer fallback, restarts the app, and verifies the persisted
 single-card/single-Memory-outcome invariant.
 
-`pnpm check` runs the full local verification path.
-`pnpm check:model` verifies the configured local model runtime through the
-Model Gateway seam. On this workstation it auto-detects Ollama at
-`http://127.0.0.1:11434` and uses `gemma4:e4b`.
+`pnpm check` runs type checking, import checks, Cargo tests, Vitest and browser workflows. `pnpm check:model` calls the running API on `SYNAPSE_API_PORT` (default `4184`) to check the selected model.

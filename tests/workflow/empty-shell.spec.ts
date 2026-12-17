@@ -115,10 +115,26 @@ test("local API backed review records response, feedback, memory outcome, and in
   await page.getByRole("button", { name: "Insights" }).click();
   await expect(page.getByLabel("Deck Insights")).toBeVisible();
   await expect(page.getByLabel("Deck Insights")).toContainText("Reviews");
+  const { primaryContextId } = await (await fetch(`${apiBaseUrl}/dashboard`)).json();
+  const { openLearnerModel } = await (await fetch(`${apiBaseUrl}/contexts/${primaryContextId}/insights`)).json();
+  expect(openLearnerModel.concepts).toContainEqual(expect.objectContaining({
+    label: "Bayes theorem",
+    efficacyEvidenceCounts: expect.objectContaining({ hint: 1, socratic_question: 1, answer_reveal: 0 })
+  }));
   await page.getByText("Developer Diagnostics").click();
   await expect(page.getByText("Semantic Memory Index")).toBeVisible();
   await page.getByRole("button", { name: "Rebuild index" }).click();
   await expect(page.getByText(/ready|empty/)).toBeVisible();
+});
+
+test("changing model endpoints clears an unsaved provider key", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByText("Advanced Provider Settings").click();
+  const key = page.getByLabel("API key", { exact: true });
+  await key.fill("test-only");
+  await page.getByLabel("Base URL").fill("http://127.0.0.1:11434");
+  await expect(key).toHaveValue("");
 });
 
 test("Decks tab browses and filters all Review Cards", async ({ page }) => {
@@ -142,10 +158,19 @@ test("Decks tab browses and filters all Review Cards", async ({ page }) => {
   await expect(page.getByLabel("Review Cards")).toContainText("Conditional probability");
   await expect(page.getByLabel("Review Cards")).not.toContainText("Bayes theorem");
 
+  const { primaryContextId } = await (await fetch(`${apiBaseUrl}/dashboard`)).json();
+  const { session } = await (await fetch(`${apiBaseUrl}/contexts/${primaryContextId}/review/sessions`, { method: "POST" })).json();
+  const result = await fetch(`${apiBaseUrl}/review/sessions/${session.id}/calibration-outcome`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ promptInstanceId: session.promptInstanceId, outcome: "Bad prompt" })
+  });
+  expect(result.ok).toBe(true);
   await page.reload();
   await page.getByRole("button", { name: "Decks", exact: true }).click();
   await expect(page.getByRole("button", { name: /Bayes revision/ })).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByLabel("Review Cards")).toContainText("Bayes theorem");
+  await expect(page.locator(".card-row").filter({ hasText: "Bayes theorem" })).not.toHaveClass(/is-due/);
 });
 
 async function expectNoOverlap(first: Locator, second: Locator) {
@@ -166,6 +191,10 @@ test("review feedback conversation is anchored to persisted feedback context", a
   await page.getByRole("button", { name: "Submit answer" }).click();
   await expect(page.getByText(/Good core relation/)).toBeVisible();
   await expect(page.getByText("Why was this missing?")).toBeVisible();
+  await page.reload();
+  await page.getByRole("button", { name: "Study now" }).click();
+  await expect(page.getByText(/Good core relation/)).toBeVisible();
+  await expect(page.getByLabel("Write your answer")).toHaveCount(0);
 
   await page.getByLabel("Review feedback message").fill("Can you make this misconception into a card?");
   await page.getByRole("button", { name: "Send" }).click();

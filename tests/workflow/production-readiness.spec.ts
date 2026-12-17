@@ -251,12 +251,16 @@ class ProductionGateRuntime {
   }
 
   private async startApp() {
-    this.apiProcess = spawn(process.execPath, ["--experimental-transform-types", "scripts/start-local-api.mjs"], {
+    this.apiProcess = spawn("cargo", ["run", "--locked", "--quiet"], {
       cwd: process.cwd(),
       detached: true,
       env: {
         ...process.env,
         SYNAPSE_API_PORT: String(apiPort),
+        SYNAPSE_WEB_PORT: String(webPort),
+        SYNAPSE_MODEL_SOURCE: "local",
+        SYNAPSE_MODEL_API_KEY: "",
+        SYNAPSE_MODEL_DIRECTORY: join(this.tempDir, "models"),
         SYNAPSE_DB: this.dbPath,
         SYNAPSE_DEMO_DATA: "0",
         SYNAPSE_MODEL_RUNTIME: "llama.cpp",

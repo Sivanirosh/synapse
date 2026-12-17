@@ -1062,6 +1062,7 @@ function toReviewCardSummary(card: ReviewCard, reviewed: boolean): ReviewCardSum
     expectedRecall: card.promptInstance.expectedRecall,
     answerKeySummary: card.promptInstance.answerKey.expected,
     sourceAnchorIds: card.promptInstance.scopeAnchor.sourceAnchorIds,
+    availableAt: dueDate,
     scheduler: {
       state: reviewed ? "Review" : card.fsrs.state,
       due: dueDate,

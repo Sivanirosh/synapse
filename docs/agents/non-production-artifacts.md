@@ -4,8 +4,7 @@ Canonical inventory of repo files that support planning, audit, review,
 analysis, and documentation. They are **not** bundled into or required to run
 the Synapse app in production.
 
-Production runtime lives under `packages/` plus root build config
-(`package.json`, `pnpm-workspace.yaml`, `tsconfig.base.json`).
+The Rust backend lives under `src/`. The web app, UI system and contract types live under `packages/`.
 
 When you add a new audit, review, analysis, planning, or agent doc, register it
 here.
@@ -98,7 +97,7 @@ Listed in `.gitignore`; never ship with the app.
 | Path | Role |
 |---|---|
 | `node_modules/` | Package dependencies |
-| `dist/`, `build/`, `coverage/` | Build and coverage output |
+| `target/`, `dist/`, `build/`, `coverage/` | Build and coverage output |
 | `playwright-report/`, `test-results/` | Test run artifacts |
 | `.env`, `*.sqlite`, `*.db` | Local secrets and learner data |
 
@@ -106,10 +105,8 @@ Listed in `.gitignore`; never ship with the app.
 
 These **are** required for the local app. Do **not** add them here.
 
-- `packages/adapters/src/` (except docs)
+- `src/`, `Cargo.toml`, `Cargo.lock`
 - `packages/contracts/src/`
-- `packages/domain/src/` (except docs)
-- `packages/server/src/`
 - `packages/ui-system/src/`
 - `packages/web/src/`
 - `packages/web/index.html`, `packages/web/vite.config.ts`

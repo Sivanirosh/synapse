@@ -245,6 +245,7 @@ export type ReviewCardSummary = {
   readonly answerKeySummary: string;
   readonly sourceAnchorIds: readonly string[];
   readonly scheduler: ReviewCardSchedulerSummary;
+  readonly availableAt: string;
   readonly ratifiedAt: string;
 };
 

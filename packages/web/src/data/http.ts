@@ -158,6 +158,9 @@ export function createHttpDataClient(baseUrl: string): DataClient {
     async startReviewSession(contextId: string): Promise<ReviewSessionView> {
       return postJson(`${api}/contexts/${contextId}/review/sessions`, {});
     },
+    async recordScaffold(sessionId, promptInstanceId, step) {
+      await postJson(`${api}/review/sessions/${sessionId}/scaffold`, { promptInstanceId, step });
+    },
     async submitLearnerResponse(sessionId: string, promptInstanceId: string, response: LearnerResponsePayload) {
       return (await postJson<{ result: { learnerResponse: Awaited<ReturnType<DataClient["submitLearnerResponse"]>> } }>(
         `${api}/review/sessions/${sessionId}/learner-response`,

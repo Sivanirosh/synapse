@@ -480,13 +480,12 @@ export function DeckLibraryScreen({
                   {!loading && response && cards.length > 0 && (
                     <ol className="card-list">
                       {cards.map((card) => {
-                        const cardDue = isCardDue(card.scheduler.due);
-                        const dueLabel = formatDueLabel(card.scheduler.due);
+                        const dueLabel = formatDueLabel(card.availableAt);
                         const selected = card.id === selectedCardId;
                         return (
                           <li key={card.id}>
                             <div
-                              className={`card-row${selected ? " is-selected" : ""}${cardDue ? " is-due" : ""}`}
+                              className={`card-row${selected ? " is-selected" : ""}${dueLabel.isDue ? " is-due" : ""}`}
                               role="button"
                               tabIndex={0}
                               aria-pressed={selected}
@@ -645,9 +644,9 @@ function CardPeek({
               </div>
               <div>
                 <dt>{text.message("decks.scheduler")}</dt>
-                <dd className={isCardDue(card.scheduler.due) ? "is-due-today" : undefined}>
-                  {isCardDue(card.scheduler.due) && <span className="due-mark" aria-hidden />}
-                  {formatSchedulerState(card.scheduler.state)} · due {formatDueLabel(card.scheduler.due).label.toLowerCase()}
+                <dd className={isCardDue(card.availableAt) ? "is-due-today" : undefined}>
+                  {isCardDue(card.availableAt) && <span className="due-mark" aria-hidden />}
+                  {formatSchedulerState(card.scheduler.state)} · due {formatDueLabel(card.availableAt).label.toLowerCase()}
                 </dd>
               </div>
               <div>

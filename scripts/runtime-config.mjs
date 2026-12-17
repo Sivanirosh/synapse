@@ -25,7 +25,7 @@ export function ensureRuntimeStorage(config) {
 }
 
 function defaultDatabasePath(cwd) {
-  return join(cwd, ".synapse", "synapse.sqlite");
+  return join(cwd, ".synapse", "study.sqlite");
 }
 
 function parseBoolean(value) {

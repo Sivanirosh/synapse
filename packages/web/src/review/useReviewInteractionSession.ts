@@ -90,6 +90,13 @@ export function useReviewInteractionSession({
           card: next.card,
           totalDue: next.dueTotal
         });
+        for (let step = 0; step < (next.scaffoldStep ?? 0); step++) dispatch({ type: "scaffoldAdvanced" });
+        if (next.learnerResponse) {
+          const { id, payload } = next.learnerResponse;
+          dispatch({ type: "responseSubmitted", payload });
+          const job = next.feedbackJob ?? await client.startFeedbackJob(next.session.id, id);
+          if (!cancelled) dispatch({ type: "feedbackJobStarted", learnerResponseId: id, feedbackJobId: job.id });
+        }
       } catch (caught) {
         if (cancelled) return;
         const message = caught instanceof Error ? caught.message : "Review session failed to start";
@@ -304,9 +311,15 @@ export function useReviewInteractionSession({
     }
   }, [client, contextId, state.calibration, state.card?.promptInstance, state.rating, state.sessionId]);
 
-  const advanceScaffold = useCallback(() => {
-    dispatch({ type: "scaffoldAdvanced" });
-  }, []);
+  const advanceScaffold = useCallback(async () => {
+    if (!state.sessionId || !state.card) return;
+    try {
+      await client.recordScaffold?.(state.sessionId, state.card.promptInstance.id, state.scaffoldStep + 1);
+      dispatch({ type: "scaffoldAdvanced", sessionId: state.sessionId, step: state.scaffoldStep + 1 });
+    } catch (error) {
+      dispatch({ type: "advanceFailed", message: error instanceof Error ? error.message : "Hint unavailable" });
+    }
+  }, [client, state.sessionId, state.card, state.scaffoldStep]);
 
   const setFollowUpDraft = useCallback((draft: string) => {
     dispatch({ type: "followUpDraftChanged", draft });

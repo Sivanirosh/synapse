@@ -123,7 +123,7 @@ export type ReviewInteractionAction =
   | { readonly type: "calibrationSelected"; readonly calibration: CalibrationReason }
   | { readonly type: "outcomeSubmitted"; readonly outcome: SubmittedOutcome }
   | { readonly type: "reviewCounted" }
-  | { readonly type: "scaffoldAdvanced" }
+  | { readonly type: "scaffoldAdvanced"; readonly sessionId?: string; readonly step?: number }
   | { readonly type: "followUpDraftChanged"; readonly draft: string }
   | { readonly type: "followUpSendingStarted"; readonly text: string; readonly turnId: string }
   | { readonly type: "followUpThreadReady"; readonly thread: ChatDockThread }
@@ -324,9 +324,10 @@ export function reviewInteractionReducer(
         reviewedCount: state.reviewedCount + 1
       };
     case "scaffoldAdvanced":
+      if (action.sessionId && state.sessionId !== action.sessionId) return state;
       return {
         ...state,
-        scaffoldStep: state.card ? Math.min(state.scaffoldStep + 1, state.card.scaffold.length) : state.scaffoldStep
+        scaffoldStep: state.card ? Math.min(action.step ?? state.scaffoldStep + 1, state.card.scaffold.length) : state.scaffoldStep
       };
     case "followUpDraftChanged":
       return {

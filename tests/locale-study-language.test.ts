@@ -6,7 +6,6 @@ import {
   translate,
   validateInterfaceMessages
 } from "@synapse/ui-system";
-import { createInMemoryLearningEvidenceStore } from "@synapse/adapters";
 
 function createMemoryStorage(initial: Record<string, string> = {}) {
   const values = new Map(Object.entries(initial));
@@ -39,39 +38,5 @@ describe("Interface locale and Study language separation", () => {
     expect(result.keyCount).toBeGreaterThan(100);
     expect(result.missing).toEqual([]);
     expect(result.extra).toEqual([]);
-  });
-
-  it("changing Interface locale does not mutate Study language", () => {
-    const store = createInMemoryLearningEvidenceStore();
-    const context = store.createStudyContext({
-      name: "German exam",
-      mode: "course-exam",
-      studyLanguage: "de"
-    });
-    const preferences = createInterfaceLocalePreferenceStore(createMemoryStorage());
-
-    preferences.set({ interfaceLocale: "fr" });
-
-    expect(preferences.get()).toEqual({ interfaceLocale: "fr" });
-    expect(store.getStudyContext(context.id)!.studyLanguage).toBe("de");
-  });
-
-  it("changing Study language does not mutate Interface locale", () => {
-    const store = createInMemoryLearningEvidenceStore();
-    const context = store.createStudyContext({
-      name: "German exam",
-      mode: "course-exam",
-      studyLanguage: "de"
-    });
-    const preferences = createInterfaceLocalePreferenceStore(createMemoryStorage());
-    preferences.set({ interfaceLocale: "fr" });
-
-    const updated = store.updateStudyContextLanguage({
-      studyContextId: context.id,
-      studyLanguage: "es"
-    });
-
-    expect(updated.studyLanguage).toBe("es");
-    expect(preferences.get()).toEqual({ interfaceLocale: "fr" });
   });
 });

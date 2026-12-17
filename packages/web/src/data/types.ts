@@ -57,6 +57,9 @@ export type ReviewSessionView = {
   };
   readonly card: ReviewCard;
   readonly dueTotal: number;
+  readonly learnerResponse?: LearnerResponse | null;
+  readonly feedbackJob?: FeedbackJob | null;
+  readonly scaffoldStep?: number;
 };
 
 export type FeedbackJobSnapshot = {
@@ -156,6 +159,7 @@ export type DataClient = {
   readonly updateStudyContextLanguage: (id: string, studyLanguage: string) => MaybePromise<StudyContextSummary>;
   readonly getReviewQueue: (contextId: string) => MaybePromise<readonly ReviewCard[]>;
   readonly startReviewSession: (contextId: string) => MaybePromise<ReviewSessionView>;
+  readonly recordScaffold?: (sessionId: string, promptInstanceId: string, step: number) => Promise<void>;
   readonly submitLearnerResponse: (
     sessionId: string,
     promptInstanceId: string,

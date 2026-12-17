@@ -130,6 +130,9 @@ export function SettingsScreen({
   const [baseUrl, setBaseUrl] = useState("http://127.0.0.1:11434");
   const [model, setModel] = useState("");
   const [apiKey, setApiKey] = useState("");
+  const keyConfigured = modelConnection?.apiKeyConfigured && modelConnection.source === source
+    && modelConnection.providerName === providerName && modelConnection.baseUrl === baseUrl
+    && modelConnection.runtime === (source === "api" ? "openai-compatible" : runtime);
   const [restoreDirectory, setRestoreDirectory] = useState("");
   const [overwriteRestore, setOverwriteRestore] = useState(false);
   const [resetMode, setResetMode] = useState<"demo" | "all">("all");
@@ -157,6 +160,7 @@ export function SettingsScreen({
   }, [localModelRuntime?.port]);
 
   function selectSource(nextSource: ModelConnectionSource) {
+    setApiKey("");
     setSource(nextSource);
     if (nextSource === "api") {
       setRuntime("llama.cpp");
@@ -171,6 +175,7 @@ export function SettingsScreen({
   }
 
   function selectRuntime(nextRuntime: "ollama" | "llama.cpp") {
+    setApiKey("");
     setRuntime(nextRuntime);
     setProviderName(nextRuntime);
     setBaseUrl(nextRuntime === "ollama" ? "http://127.0.0.1:11434" : "http://127.0.0.1:8081");
@@ -587,7 +592,10 @@ export function SettingsScreen({
                   <Input
                     id="provider-name"
                     value={providerName}
-                    onChange={(event) => setProviderName(event.currentTarget.value)}
+                    onChange={(event) => {
+                      setApiKey("");
+                      setProviderName(event.currentTarget.value);
+                    }}
                     placeholder={source === "api" ? "openai-compatible" : runtime}
                   />
                 </div>
@@ -596,7 +604,10 @@ export function SettingsScreen({
                   <Input
                     id="base-url"
                     value={baseUrl}
-                    onChange={(event) => setBaseUrl(event.currentTarget.value)}
+                    onChange={(event) => {
+                      setApiKey("");
+                      setBaseUrl(event.currentTarget.value);
+                    }}
                     placeholder={source === "api" ? "https://api.openai.com/v1" : "http://127.0.0.1:11434"}
                   />
                 </div>
@@ -617,8 +628,8 @@ export function SettingsScreen({
                     value={apiKey}
                     onChange={(event) => setApiKey(event.currentTarget.value)}
                     type="password"
-                    required={source === "api" && !modelConnection?.apiKeyConfigured}
-                    placeholder={modelConnection?.apiKeyConfigured ? text.message("settings.configured") : source === "api" ? text.message("settings.requiredApi") : text.message("settings.optional")}
+                    required={source === "api" && !keyConfigured}
+                    placeholder={keyConfigured ? text.message("settings.configured") : source === "api" ? text.message("settings.requiredApi") : text.message("settings.optional")}
                   />
                 </div>
               </div>
