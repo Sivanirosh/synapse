@@ -30,6 +30,16 @@ fn iso(date: DateTime<Utc>) -> String {
     date.to_rfc3339_opts(SecondsFormat::Millis, true)
 }
 
+fn inclusive_start(start: DateTime<Utc>) -> Result<String> {
+    if start.timestamp_subsec_nanos().is_multiple_of(1_000_000) {
+        return Ok(iso(start));
+    }
+    start
+        .checked_add_signed(chrono::Duration::milliseconds(1))
+        .map(iso)
+        .ok_or_else(|| Error::bad("windowStart is out of range"))
+}
+
 async fn insights(
     State(app): State<App>,
     Path(deck): Path<String>,
@@ -201,7 +211,7 @@ fn project(db: &Connection, deck: &str, window: &Window) -> Result<Value> {
         AND (?2 IS NULL OR occurred>=?2) AND (?3 IS NULL OR occurred<=?3) ORDER BY sequence")?;
     let mut rows = stmt.query(params![
         deck,
-        window.window_start.map(iso),
+        window.window_start.map(inclusive_start).transpose()?,
         window.window_end.map(iso)
     ])?;
     while let Some(row) = rows.next()? {
@@ -591,12 +601,16 @@ mod tests {
     fn database() -> Connection {
         let db = Connection::open_in_memory().unwrap();
         db.execute_batch(include_str!("schema.sql")).unwrap();
+        seed_decks(&db);
+        db
+    }
+
+    fn seed_decks(db: &Connection) {
         db.execute_batch(r#"
             INSERT INTO decks(id,name,language,created,updated) VALUES ('d','Deck','en','',''), ('other','Other','en','','');
             INSERT INTO cards VALUES ('c','d','candidate','concept','Recall','Effortful recall','{"expected":"Effortful recall"}','{}','["s"]','',
                 '{"due":"2026-04-02T00:00:00.000Z","reps":1,"stability":2,"difficulty":5,"lastReview":"2026-04-01T00:00:00.000Z"}');
         "#).unwrap();
-        db
     }
 
     #[test]
@@ -658,6 +672,45 @@ mod tests {
         assert_eq!(concepts[0]["weakRetrievalFacets"][0]["severityScore"], 75);
         assert_eq!(concepts[1]["candidateOnlyCount"], 1);
         assert!(concepts[1]["masteryScore"].is_null());
+    }
+
+    #[tokio::test]
+    async fn insights_exclude_outcomes_before_a_fractional_millisecond_start() {
+        use axum::{
+            body::{Body, to_bytes},
+            http::Request,
+        };
+        use tower::ServiceExt;
+
+        let root = tempfile::tempdir().unwrap();
+        let app = App::open(root.path().join("insights.sqlite"), false).unwrap();
+        let good = {
+            let db = app.db().unwrap();
+            seed_decks(&db);
+            event(&db, "d", "memory", "c", &json!({"rating":"Again"}), AT).unwrap();
+            event(
+                &db,
+                "d",
+                "memory",
+                "c",
+                &json!({"rating":"Good"}),
+                "2026-04-01T00:00:00.001Z",
+            )
+            .unwrap()
+        };
+        let request = Request::get("/contexts/d/insights?windowStart=2026-04-01T00:00:00.000500Z")
+            .body(Body::empty())
+            .unwrap();
+        let response = routes().with_state(app).oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = to_bytes(response.into_body(), 65536).await.unwrap();
+        let view: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(view["statistics"]["reviewVolume"], 1);
+        assert_eq!(view["statistics"]["observedRetention"]["rate"], 1.0);
+        assert_eq!(
+            view["openLearnerModel"]["concepts"][0]["evidenceTraceIds"]["memory"],
+            json!([good])
+        );
     }
 
     #[test]

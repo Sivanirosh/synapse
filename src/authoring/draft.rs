@@ -153,10 +153,18 @@ fn valid_choice(options: &[Choice]) -> bool {
     options.len() >= 2
         && options.iter().filter(|o| o.is_correct).count() == 1
         && options.iter().all(|o| {
-            !o.id.trim().is_empty()
-                && ids.insert(o.id.trim())
+            !o.id.is_empty()
+                && o.id == o.id.trim()
+                && ids.insert(&o.id)
                 && !o.text.trim().is_empty()
-                && texts.insert(o.text.trim().to_lowercase())
+                && texts.insert(
+                    o.text
+                        .trim()
+                        .split_ascii_whitespace()
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                        .to_lowercase(),
+                )
                 && (o.is_correct || o.rationale.as_ref().is_some_and(|s| !s.trim().is_empty()))
         })
 }

@@ -69,6 +69,27 @@ async function archiveAllDecks() {
   }
 }
 
+test("Review keeps a rejected answer editable until retry succeeds", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Study now" }).click();
+  const editor = page.getByLabel("Write your answer");
+  const submit = page.getByRole("button", { name: "Submit answer" });
+  const answer = "posterior is likelihood times prior";
+  await editor.fill(answer);
+  await page.route("**/learner-response", route => route.abort(), { times: 1 });
+  await submit.click();
+  await expect(page.getByRole("alert")).toContainText("Try submitting again");
+  await expect(editor).toBeEditable();
+  await expect(editor).toHaveValue(answer);
+  await expect(page.getByRole("button", { name: /^Good/ })).toHaveCount(0);
+  await expect(page.getByText(/Your answer was kept/)).toHaveCount(0);
+
+  const retry = page.waitForRequest("**/learner-response");
+  await submit.click();
+  expect((await retry).postDataJSON().response.text).toBe(answer);
+  await expect(page.getByText("Rating suggestion ready")).toBeVisible();
+});
+
 test("local API backed review records response, feedback, memory outcome, and insights", async ({ page }) => {
   await page.goto("/");
 
@@ -218,6 +239,35 @@ test("review mode keeps chat separate until a feedback verdict exists", async ({
   await expect(page.getByText(/read this Deck/)).toBeVisible();
 });
 
+test("repairing a rejected Choice uses the learner's rationale", async ({ page, request }) => {
+  const { primaryContextId } = await (await request.get(`${apiBaseUrl}/dashboard`)).json();
+  const context = `${apiBaseUrl}/contexts/${primaryContextId}`;
+  const { workspace } = await (await request.get(`${context}/authoring-workspace`)).json();
+  const { result } = await (await request.post(`${context}/authoring/runs`, { data: {
+    sourceIds: [workspace.sources[0].id],
+    skillAssetIds: ["builtin.choice-from-source"],
+    languagePolicy: workspace.defaultLanguagePolicy
+  } })).json();
+  const { id, promptFormatPolicy } = result.candidates[0];
+  delete promptFormatPolicy.choice.options[1].rationale;
+  const url = `${apiBaseUrl}/authoring/candidates/${id}`;
+  const rejected = await request.patch(url, { data: { promptFormatPolicy } });
+  expect((await rejected.json()).candidate.status).toBe("rejected");
+
+  await page.goto("/");
+  await page.getByRole("button", { name: "Authoring" }).click();
+  await page.getByRole("button", { name: "Repair Draft Card" }).click();
+  const rationale = "The source gives a specific formula for the posterior.";
+  const field = page.getByLabel(/Why is this option incorrect/);
+  await expect(field).toBeVisible();
+  await field.fill(rationale);
+  const saved = page.waitForResponse(response => response.url() === url && response.request().method() === "PATCH");
+  await page.getByRole("button", { name: "Save changes" }).click();
+  const { candidate } = await (await saved).json();
+  expect(candidate.status).toBe("valid");
+  expect(candidate.promptFormatPolicy.choice.options[1].rationale).toBe(rationale);
+});
+
 test("authoring ingests source, generates candidates, and ratifies before scheduling", async ({ page }) => {
   await page.goto("/");
 
@@ -227,8 +277,11 @@ test("authoring ingests source, generates candidates, and ratifies before schedu
   await page.getByText("Developer Diagnostics").first().click();
   await expect(page.getByText("Synapse native Authoring")).toBeVisible();
 
+  await page.locator(".authoring-deck-create").getByLabel("Deck name").fill("Edited drafts");
+  await page.locator(".authoring-deck-create").getByRole("button", { name: "Create Deck" }).click();
+  await expect(page.getByText("Lecture 4 - Conditional probability")).toHaveCount(0);
   await page.getByLabel("Title").fill("Bayes pasted source");
-  await page.getByLabel("Content").fill("Posterior is proportional to likelihood times prior. Evidence normalizes it.");
+  await page.getByLabel("Content").fill("# Bayes theorem\nPosterior is proportional to likelihood times prior. Evidence normalizes it.");
   await page.getByRole("button", { name: "Add source" }).click();
   await expect(page.getByText("Bayes pasted source")).toBeVisible();
 
@@ -250,17 +303,30 @@ test("authoring ingests source, generates candidates, and ratifies before schedu
   await expect(page.getByText("3 ready")).toBeVisible();
   await expect(page.getByText("0 rejected")).toBeVisible();
 
-  await page.getByRole("button", { name: "Discard Draft Card" }).first().click();
+  const recall = page.getByRole("article").filter({ has: page.getByRole("heading", { name: "Bayes theorem", exact: true }) });
+  const prompt = "How does Bayes theorem relate the posterior to the prior?";
+  await recall.getByRole("button", { name: "Edit Draft Card" }).click();
+  await recall.getByLabel("Learner prompt").fill(prompt);
+  await page.route("**/authoring/candidates/*", route => route.abort(), { times: 1 });
+  const save = recall.getByRole("button", { name: "Save changes" });
+  await save.click();
+  await expect(recall.getByRole("alert")).toBeVisible();
+  await expect(recall.getByLabel("Learner prompt")).toHaveValue(prompt);
+  await expect(recall.getByRole("button", { name: "Approve for Review" })).toBeDisabled();
+  await save.click();
+  await expect(recall.getByText(prompt)).toBeVisible();
+
+  await page.getByRole("button", { name: "Discard Draft Card" }).last().click();
   await expect(page.getByText("2 ready")).toBeVisible();
   await expect(page.getByText("1 discarded")).toBeVisible();
 
-  await page.getByRole("button", { name: "Approve for Review" }).first().click();
+  await recall.getByRole("button", { name: "Approve for Review" }).click();
   await expect(page.getByRole("button", { name: "Ready for Review approval" })).toBeVisible();
   await page.getByRole("button", { name: "Add to Review" }).first().click();
   await expect(page.getByRole("button", { name: "Review Card ready" })).toBeVisible();
 
   await page.getByRole("button", { name: "Review", exact: true }).click();
-  await expect(page.getByText(/Write the answer from memory|Fill the missing span|Choose the best answer/)).toBeVisible();
+  await expect(page.getByRole("heading", { name: prompt })).toBeVisible();
 });
 
 test("chat tab and voice transcript routing use backend runtime seams", async ({ page }) => {

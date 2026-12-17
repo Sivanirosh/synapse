@@ -26,7 +26,8 @@ test.describe.configure({ mode: "serial" });
 let runtime: ProductionGateRuntime;
 
 test.beforeAll(async () => {
-  runtime = await ProductionGateRuntime.start();
+  runtime = new ProductionGateRuntime();
+  await runtime.start();
 });
 
 test.afterAll(async () => {
@@ -35,8 +36,6 @@ test.afterAll(async () => {
 
 test("persistent fixture-disabled runtime survives reload and restart through ratification, review, and statistics", async ({ page }) => {
   await page.goto(webBaseUrl);
-
-  await expectPersistentRuntime();
   await expect(page.getByRole("heading", { name: "Start your first Deck" })).toBeVisible();
   await expectNoForbiddenContent(page);
   await expectNoForbiddenApiContent();
@@ -98,8 +97,6 @@ test("persistent fixture-disabled runtime survives reload and restart through ra
   runtime.modelMode = "normal";
   await runtime.restartApp();
   await page.goto(webBaseUrl);
-
-  await expectPersistentRuntime();
   await page.getByRole("button", { name: "Decks", exact: true }).click();
   await expect(page.getByText("Production Gate Deck").first()).toBeVisible();
   await expect(page.getByRole("button", { name: /Production Gate Deck/ })).toContainText("1 cards - 0 due");
@@ -136,7 +133,7 @@ async function expectPersistentRuntime() {
 
   expect(health.runtime.databaseMode).toBe("persistent");
   expect(health.runtime.demoMode).toBe(false);
-  expect(health.runtime.databasePath).toContain("production-readiness-");
+  expect(health.runtime.databasePath).toBe(runtime.dbPath);
 }
 
 async function expectNoForbiddenContent(page: Page) {
@@ -228,11 +225,9 @@ class ProductionGateRuntime {
   private webProcess: ChildProcess | null = null;
   private modelServer: Server | null = null;
 
-  static async start() {
-    const runtime = new ProductionGateRuntime();
-    await runtime.startModelServer();
-    await runtime.startApp();
-    return runtime;
+  async start() {
+    await this.startModelServer();
+    await this.startApp();
   }
 
   async restartApp() {
@@ -270,7 +265,8 @@ class ProductionGateRuntime {
       stdio: "pipe"
     });
     pipeProcessOutput(this.apiProcess, "api");
-    await waitForOk(`${apiBaseUrl}/health`);
+    await waitForOk(`${apiBaseUrl}/health`, this.apiProcess);
+    await expectPersistentRuntime();
 
     this.webProcess = spawn(process.execPath, [join(process.cwd(), "node_modules/vite/bin/vite.js"), "--host", "127.0.0.1", "--port", String(webPort), "--strictPort"], {
       cwd: join(process.cwd(), "packages/web"),
@@ -283,7 +279,7 @@ class ProductionGateRuntime {
       stdio: "pipe"
     });
     pipeProcessOutput(this.webProcess, "web");
-    await waitForOk(webBaseUrl);
+    await waitForOk(webBaseUrl, this.webProcess);
   }
 
   private async startModelServer() {
@@ -358,7 +354,7 @@ class ProductionGateRuntime {
         killProcessGroup(processToStop, "SIGKILL");
         resolve();
       }, 5_000);
-      processToStop.once("exit", () => {
+      processToStop.once("close", () => {
         clearTimeout(timeout);
         resolve();
       });
@@ -591,10 +587,13 @@ async function readRequestBody(request: IncomingMessage) {
   return Buffer.concat(chunks).toString("utf8");
 }
 
-async function waitForOk(url: string) {
-  const deadline = Date.now() + 30_000;
+async function waitForOk(url: string, child: ChildProcess) {
+  const deadline = Date.now() + 20_000;
   let lastError: unknown;
   while (Date.now() < deadline) {
+    if (child.exitCode !== null || child.signalCode !== null) {
+      throw new Error(`Server exited before ${url} became ready`);
+    }
     try {
       const response = await fetch(url);
       if (response.ok) return;

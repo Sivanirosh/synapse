@@ -105,6 +105,21 @@ async fn only_the_configured_browser_origin_can_mutate_the_decks() {
 }
 
 #[tokio::test]
+async fn deck_search_matches_card_text_not_json_punctuation() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = start(&dir.path().join("study.sqlite"), true);
+    let dashboard = get(&format!("{}/dashboard", server.api)).await;
+    let deck = dashboard["primaryContextId"].as_str().unwrap();
+    let url = format!("{}/decks/{deck}/review-cards", server.api);
+    let mut counts = Vec::new();
+    for query in ["%22", "%5B", "Bayes"] {
+        let result = get(&format!("{url}?q={query}")).await;
+        counts.push(result["cards"].as_array().unwrap().len());
+    }
+    assert_eq!(counts, [0, 0, 1]);
+}
+
+#[tokio::test]
 async fn two_tabs_share_a_prompt_and_commit_only_one_outcome() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("study.sqlite");
@@ -170,6 +185,25 @@ async fn two_tabs_share_a_prompt_and_commit_only_one_outcome() {
     );
     let due = get(&format!("{}/decks/{deck}/review-cards?due=due", server.api)).await;
     assert_eq!(due["cards"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn invalid_library_configuration_does_not_seed_demo_data() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("study.sqlite");
+    drop(start(&path, false));
+    let result = command(&path)
+        .env_remove("HOME")
+        .env("SYNAPSE_DEMO_DATA", "1")
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+
+    let server = start(&path, false);
+    assert_eq!(
+        get(&format!("{}/dashboard", server.api)).await["contexts"],
+        json!([])
+    );
 }
 
 #[test]

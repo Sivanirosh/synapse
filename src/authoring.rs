@@ -851,6 +851,8 @@ mod tests {
         .unwrap();
         let key = draft["id"].as_str().unwrap();
         for patch in [
+            json!({"promptText":"Which phrase appears in the source?","promptFormatPolicy":{"primary":"choice","choice":{"options":[{"id":"a","text":"Alpha beta","isCorrect":true},{"id":"b","text":"Alpha  beta","isCorrect":false,"rationale":"Extra space"}]}}}),
+            json!({"promptFormatPolicy":{"primary":"choice","choice":{"options":[{"id":" a ","text":"Alpha","isCorrect":true},{"id":" b ","text":"Other","isCorrect":false,"rationale":"Absent"}]}}}),
             json!({"status":"valid","promptFormatPolicy":{"primary":"choice","choice":{"options":[{"id":"x","text":"Alpha","isCorrect":true},{"id":"x","text":"Other","isCorrect":false,"rationale":"Absent"}]}}}),
             json!({"promptFormatPolicy":{"primary":"cloze","cloze":{"text":"Alpha beta","spans":[{"id":"x","start":0,"end":5,"answer":"Alpha"},{"id":"x","start":6,"end":10,"answer":"beta"}]}}}),
             json!({"promptFormatPolicy":draft["promptFormatPolicy"],"sourceQuotes":[{"sourceId":source["id"],"quote":"Invented"}]}),

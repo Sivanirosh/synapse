@@ -14,12 +14,10 @@ import { classifyRecovery, errorMessage, type RecoveryKind } from "../data/recov
 import { DeckCreateForm, type CreateDeckHandler } from "./DeckCreateForm";
 
 type CandidateDraft = {
-  readonly conceptLabel: string;
   readonly promptText: string;
   readonly expectedRecall: string;
+  readonly promptFormatPolicy?: AuthoringCandidate["promptFormatPolicy"];
 };
-type CandidateDraftField = keyof CandidateDraft;
-type CandidateDrafts = Record<string, CandidateDraft>;
 type CandidateSourceQuote = NonNullable<AuthoringCandidate["sourceQuotes"]>[number];
 type AuthoringState = "configure" | "generating" | "review";
 type StepState = "done" | "active" | "todo";
@@ -46,8 +44,6 @@ export function AuthoringScreen({
   const [error, setError] = useState<string | undefined>();
   const [errorKind, setErrorKind] = useState<RecoveryKind>("unknown");
   const [loading, setLoading] = useState(true);
-  const [editing, setEditing] = useState<readonly string[]>([]);
-  const [drafts, setDrafts] = useState<CandidateDrafts>({});
   const [candidateOverrides, setCandidateOverrides] = useState<Record<string, AuthoringCandidate>>({});
   const [generationTick, setGenerationTick] = useState(0);
   const [ingestOpen, setIngestOpen] = useState(true);
@@ -197,8 +193,6 @@ export function AuthoringScreen({
       setPhase("running");
       setRunResult(undefined);
       setCandidateOverrides({});
-      setDrafts({});
-      setEditing([]);
       const result = await dataClient.startAuthoringRun(studyContextId, {
         sourceIds: selectedSourceIds,
         skillAssetIds: selectedSkillIds,
@@ -244,28 +238,6 @@ export function AuthoringScreen({
     }
   }
 
-  function toggleEdit(candidate: AuthoringCandidate) {
-    setDrafts((current) => ({
-      ...current,
-      [candidate.id]: current[candidate.id] ?? {
-        conceptLabel: candidate.conceptLabel,
-        promptText: readCandidatePromptText(candidate) ?? "",
-        expectedRecall: candidate.expectedRecall
-      }
-    }));
-    setEditing((current) =>
-      current.includes(candidate.id) ? current.filter((id) => id !== candidate.id) : [...current, candidate.id]
-    );
-  }
-
-  function updateDraft(candidateId: string, key: CandidateDraftField, value: string) {
-    setDrafts((current) => {
-      const existing = current[candidateId];
-      if (!existing) return current;
-      return { ...current, [candidateId]: { ...existing, [key]: value } };
-    });
-  }
-
   async function sendToRatification(candidateId: string) {
     try {
       const candidate = await dataClient.sendAuthoringCandidateToRatification(candidateId);
@@ -281,12 +253,6 @@ export function AuthoringScreen({
     try {
       const discarded = await dataClient.discardAuthoringCandidate(candidate.id);
       setCandidateOverrides((current) => ({ ...current, [discarded.id]: discarded }));
-      setEditing((current) => current.filter((id) => id !== discarded.id));
-      setDrafts((current) => {
-        const next = { ...current };
-        delete next[discarded.id];
-        return next;
-      });
     } catch (caught) {
       const message = errorMessage(caught, "Draft Card could not be discarded");
       setError(message);
@@ -313,25 +279,6 @@ export function AuthoringScreen({
       setError(message);
       setErrorKind(classifyRecovery({ area: "ratification", message }));
     }
-  }
-
-  function regenerateCandidate(candidate: AuthoringCandidate) {
-    const draft = drafts[candidate.id];
-    setCandidateOverrides((current) => ({
-      ...current,
-      [candidate.id]: {
-        ...candidate,
-        status: "valid",
-        statusUpdatedAt: new Date().toISOString(),
-        conceptLabel: draft?.conceptLabel ?? candidate.conceptLabel,
-        promptText: draft?.promptText.trim() ? draft.promptText : candidate.promptText,
-        expectedRecall: draft?.expectedRecall ?? candidate.expectedRecall,
-        ratificationCandidateId: undefined,
-        validationIssues: [],
-        promptFormatPolicy: addMissingChoiceRationales(candidate.promptFormatPolicy)
-      }
-    }));
-    setEditing((current) => current.filter((id) => id !== candidate.id));
   }
 
   const recovery = error ? (
@@ -507,11 +454,7 @@ export function AuthoringScreen({
                       <DraftCard
                         key={candidate.id}
                         candidate={candidate}
-                        draft={drafts[candidate.id]}
-                        editing={editing.includes(candidate.id)}
-                        onToggleEdit={() => toggleEdit(candidate)}
-                        onChangeDraft={(field, value) => updateDraft(candidate.id, field, value)}
-                        onRegenerate={() => regenerateCandidate(candidate)}
+                        onSaved={(saved) => setCandidateOverrides((current) => ({ ...current, [saved.id]: saved }))}
                         onDiscard={() => void discardCandidate(candidate)}
                         onSend={() => void sendToRatification(candidate.id)}
                         onRatify={() => void ratifyCandidate(candidate)}
@@ -687,34 +630,57 @@ export function AuthoringDeckStartScreen({ onCreateDeck }: { readonly onCreateDe
 
 function DraftCard({
   candidate,
-  draft,
-  editing,
-  onToggleEdit,
-  onChangeDraft,
-  onRegenerate,
+  onSaved,
   onDiscard,
   onSend,
   onRatify
 }: {
   readonly candidate: AuthoringCandidate;
-  readonly draft: CandidateDraft | undefined;
-  readonly editing: boolean;
-  readonly onToggleEdit: () => void;
-  readonly onChangeDraft: (key: CandidateDraftField, value: string) => void;
-  readonly onRegenerate: () => void;
+  readonly onSaved: (candidate: AuthoringCandidate) => void;
   readonly onDiscard: () => void;
   readonly onSend: () => void;
   readonly onRatify: () => void;
 }) {
   const text = useInterfaceText();
   const [flashing, setFlashing] = useState(false);
+  const [draft, setDraft] = useState<CandidateDraft>();
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string>();
+  const editing = draft !== undefined;
   const status = cardStatus(candidate.status);
   const kind = candidate.promptFormatPolicy?.primary ?? "recall";
   const promptText = draft?.promptText ?? readCandidatePromptText(candidate);
   const expectedRecall = draft?.expectedRecall ?? candidate.expectedRecall;
-  const choiceOptions = candidate.promptFormatPolicy?.choice?.options ?? [];
+  const choiceOptions = (draft?.promptFormatPolicy ?? candidate.promptFormatPolicy)?.choice?.options ?? [];
   const quote = candidateSourceQuotes(candidate)[0];
   const locked = status === "queued" || status === "ratified";
+
+  async function save() {
+    if (!draft) return;
+    setSaving(true);
+    setSaveError(undefined);
+    try {
+      const saved = await dataClient.updateAuthoringCandidate(candidate.id, draft);
+      onSaved(saved);
+      setDraft(undefined);
+    } catch (caught) {
+      setSaveError(errorMessage(caught, text.message("authoring.saveFailed")));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function toggleEdit() {
+    if (editing) void save();
+    else setDraft({ promptText: promptText ?? "", expectedRecall });
+  }
+
+  function editRationale(index: number, rationale: string) {
+    const policy = candidate.promptFormatPolicy;
+    if (!draft || !policy?.choice) return;
+    const options = choiceOptions.map((option, i) => i === index ? { ...option, rationale } : option);
+    setDraft({ ...draft, promptFormatPolicy: { ...policy, choice: { options } } });
+  }
 
   function primary(action: () => void) {
     if (status !== "ratified") {
@@ -753,13 +719,20 @@ function DraftCard({
               <input
                 value={promptText ?? ""}
                 placeholder={text.message("authoring.promptPlaceholder")}
-                onChange={(event) => onChangeDraft("promptText", event.target.value)}
+                disabled={saving}
+                onChange={(event) => setDraft({ ...draft, promptText: event.target.value })}
               />
             </label>
             <label>
               {text.message("authoring.expectedAnswer")}
-              <textarea value={expectedRecall} onChange={(event) => onChangeDraft("expectedRecall", event.target.value)} />
+              <textarea disabled={saving} value={expectedRecall} onChange={(event) => setDraft({ ...draft, expectedRecall: event.target.value })} />
             </label>
+            {kind === "choice" && choiceOptions.map((option, index) => !option.isCorrect && (
+              <label key={index}>
+                {text.message("authoring.rationale")} {option.text}
+                <textarea disabled={saving} value={option.rationale ?? ""} onChange={(event) => editRationale(index, event.target.value)} />
+              </label>
+            ))}
           </div>
         ) : (
           <div className="draft-card__display">
@@ -804,6 +777,7 @@ function DraftCard({
           </div>
         )}
 
+        {saveError && <p role="alert">{saveError}</p>}
         <div className="draft-card__actions">
           {status === "ratified" ? (
             <button type="button" className="btn btn--primary btn--sm" disabled>
@@ -821,27 +795,17 @@ function DraftCard({
                 {text.message("authoring.discardDraftCard")}
               </button>
             </>
-          ) : status === "rejected" ? (
-            <>
-              <button type="button" className="btn btn--outline btn--sm" onClick={onRegenerate}>
-                {text.message("authoring.repairDraftCard")}
-              </button>
-              <button type="button" className="btn btn--outline btn--sm" onClick={onToggleEdit}>
-                {editing ? text.message("authoring.saveChanges") : text.message("authoring.editDraftCard")}
-              </button>
-              <button type="button" className="btn btn--ghost btn--sm" onClick={onDiscard}>
-                {text.message("authoring.discardDraftCard")}
-              </button>
-            </>
           ) : (
             <>
-              <button type="button" className="btn btn--primary btn--sm" onClick={() => primary(onSend)}>
-                {text.message("authoring.approveForReview")}
+              {status !== "rejected" && (
+                <button type="button" className="btn btn--primary btn--sm" disabled={editing} onClick={() => primary(onSend)}>
+                  {text.message("authoring.approveForReview")}
+                </button>
+              )}
+              <button type="button" className="btn btn--outline btn--sm" disabled={saving} onClick={toggleEdit}>
+                {editing ? text.message("authoring.saveChanges") : status === "rejected" ? text.message("authoring.repairDraftCard") : text.message("authoring.editDraftCard")}
               </button>
-              <button type="button" className="btn btn--outline btn--sm" onClick={onToggleEdit}>
-                {editing ? text.message("authoring.saveChanges") : text.message("authoring.editDraftCard")}
-              </button>
-              <button type="button" className="btn btn--ghost btn--sm" onClick={onDiscard}>
+              <button type="button" className="btn btn--ghost btn--sm" disabled={saving} onClick={onDiscard}>
                 {text.message("authoring.discardDraftCard")}
               </button>
             </>
@@ -965,19 +929,4 @@ function formatSourceQuoteLocation(quote: CandidateSourceQuote): string {
     parts.push(`${quote.startOffset}-${quote.endOffset}`);
   }
   return parts.join(" · ");
-}
-
-function addMissingChoiceRationales(policy: AuthoringCandidate["promptFormatPolicy"]) {
-  if (!policy?.choice) return policy;
-
-  return {
-    ...policy,
-    choice: {
-      options: policy.choice.options.map((option) =>
-        option.isCorrect || option.rationale
-          ? option
-          : { ...option, rationale: "Regenerated from the selected source contrast." }
-      )
-    }
-  };
 }

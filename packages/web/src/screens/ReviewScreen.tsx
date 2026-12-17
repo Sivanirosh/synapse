@@ -284,9 +284,12 @@ export function ReviewScreen({
                 <PromptResponseControl
                   draft={draft}
                   prompt={reviewPrompt}
-                  disabled={responseSubmitted}
+                  disabled={state.submissionState === "saving"}
                   onDraftChange={commands.setDraft}
                 />
+                {state.submissionState === "failed" && (
+                  <p className="review-error" role="alert">{text.message("review.submitFailed")}</p>
+                )}
                 <div className="review-action-row">
                   <Button type="submit" className="gap-1.5" disabled={!canSubmit}>
                     {text.message("review.submitAnswer")} <Icon name="arrow-right" size={16} />

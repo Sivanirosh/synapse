@@ -31,6 +31,8 @@ struct App {
 }
 impl App {
     fn open(path: PathBuf, demo: bool) -> Result<Self> {
+        let model = model::Model::from_env()?;
+        let library = library::Library::new()?;
         let mut db = open(&path)?;
         review::interrupt_pending(&mut db)?;
         if demo {
@@ -42,8 +44,8 @@ impl App {
             db: Arc::new(Mutex::new(db)),
             path,
             demo,
-            model: Arc::new(Mutex::new(model::Model::from_env()?)),
-            library: Arc::new(tokio::sync::Mutex::new(library::Library::new()?)),
+            model: Arc::new(Mutex::new(model)),
+            library: Arc::new(tokio::sync::Mutex::new(library)),
             chat: Default::default(),
         })
     }

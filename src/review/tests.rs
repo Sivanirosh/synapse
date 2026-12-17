@@ -267,6 +267,36 @@ async fn invalid_model_verdict_leaves_manual_rating_available() {
 }
 
 #[tokio::test]
+async fn choice_response_matches_the_exact_option_id() {
+    let (_root, app) = fixture();
+    let policy = json!({"primary":"choice","promptText":"2+2?","alternates":[],"choice":{"options":[
+        {"id":" A ","text":"Four","isCorrect":true},
+        {"id":"B","text":"Five","isCorrect":false,"rationale":"Counts one extra."}
+    ]}});
+    app.db()
+        .unwrap()
+        .execute("UPDATE cards SET policy=? WHERE id='z'", [policy])
+        .unwrap();
+    let start = request(&app, START, json!({}), 201).await;
+    let session = &start["session"];
+    let path = format!(
+        "/review/sessions/{}/learner-response",
+        session["id"].as_str().unwrap()
+    );
+    let answer = |id: &Value| {
+        json!({"promptInstanceId":session["promptInstanceId"],
+        "response":{"kind":"choice","selectedOptionId":id}})
+    };
+    request(&app, &path, answer(&json!("A")), 400).await;
+    let selected = &start["card"]["promptInstance"]["choices"][0]["id"];
+    let result = request(&app, &path, answer(selected), 201).await;
+    assert_eq!(
+        result["result"]["deterministicFeedback"]["correctness"],
+        "correct"
+    );
+}
+
+#[tokio::test]
 async fn verdict_after_manual_rating_cannot_reschedule_the_card() {
     let (_root, app) = fixture();
     set_model(&app, json!({"source":"local","runtime":"deterministic"})).await;

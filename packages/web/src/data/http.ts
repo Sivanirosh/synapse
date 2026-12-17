@@ -1,4 +1,5 @@
 import type {
+  AuthoringCandidate,
   ChatDockThread,
   ChatTurnResponse,
   DeleteLocalModelRequest,
@@ -216,6 +217,9 @@ export function createHttpDataClient(baseUrl: string): DataClient {
         `${api}/contexts/${studyContextId}/authoring/runs`,
         input
       )).result;
+    },
+    async updateAuthoringCandidate(candidateId, input) {
+      return (await patchJson<{ candidate: AuthoringCandidate }>(`${api}/authoring/candidates/${candidateId}`, input)).candidate;
     },
     async discardAuthoringCandidate(candidateId) {
       return (await postJson<{ candidate: Awaited<ReturnType<DataClient["discardAuthoringCandidate"]>> }>(

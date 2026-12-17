@@ -561,6 +561,31 @@ const QUEUES: Record<string, ReviewCard[]> = {
 
 let latestAuthoringRun: AuthoringRunResult | undefined;
 
+export function editDemoCandidate(
+  candidate: AuthoringCandidate,
+  input: Parameters<DataClient["updateAuthoringCandidate"]>[1],
+  statusUpdatedAt: string
+): AuthoringCandidate {
+  if (!["valid", "draft", "rejected"].includes(candidate.status)) throw new Error("Draft Card is locked");
+  const promptText = (input.promptText ?? candidate.promptText)?.trim();
+  const expectedRecall = (input.expectedRecall ?? candidate.expectedRecall).trim();
+  if (!promptText || !expectedRecall) throw new Error("A prompt and expected answer are required");
+  const policy = input.promptFormatPolicy ?? candidate.promptFormatPolicy;
+  const validationIssues = candidate.validationIssues.filter(issue => {
+    if (issue.code === "invalid_model_output") return false;
+    if (issue.code === "choice_distractor_rationale_required") {
+      return !policy?.choice?.options.every(option => option.isCorrect || option.rationale?.trim());
+    }
+    return true;
+  });
+  return {
+    ...candidate, promptText, expectedRecall, statusUpdatedAt, validationIssues,
+    status: validationIssues.length ? "rejected" : "valid",
+    answerKey: { ...candidate.answerKey, expected: expectedRecall },
+    promptFormatPolicy: policy?.recall ? { ...policy, recall: { promptText } } : policy
+  };
+}
+
 function listAuthoringSources(studyContextId: string): readonly AuthoringSourceItem[] {
   return AUTHORING_SOURCES.filter((source) => source.studyContextId === studyContextId);
 }
@@ -1485,6 +1510,14 @@ export const fixtureDataClient: DataClient & {
   },
   startAuthoringRun(studyContextId: string, input: StartAuthoringRunRequest): AuthoringRunResult {
     return startAuthoring(studyContextId, input);
+  },
+  updateAuthoringCandidate(candidateId, input) {
+    const run = latestAuthoringRun;
+    const candidate = run?.candidates.find(item => item.id === candidateId);
+    if (!run || !candidate) throw new Error("Authoring candidate not found");
+    const saved = editDemoCandidate(candidate, input, RENDERED_AT);
+    latestAuthoringRun = { ...run, candidates: run.candidates.map(item => item.id === candidateId ? saved : item) };
+    return saved;
   },
   discardAuthoringCandidate(candidateId: string): AuthoringCandidate {
     const candidate = latestAuthoringRun?.candidates.find((item) => item.id === candidateId);

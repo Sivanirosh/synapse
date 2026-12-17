@@ -34,6 +34,7 @@ import type {
   StorageInfo,
   StorageResetRequest,
   StorageRestoreRequest,
+  UpdateAuthoringCandidateRequest,
   UpdateModelConnectionRequest
 } from "@synapse/contracts";
 import type {
@@ -192,6 +193,7 @@ export type DataClient = {
     studyContextId: string,
     input: StartAuthoringRunRequest
   ) => MaybePromise<AuthoringRunResult>;
+  readonly updateAuthoringCandidate: (candidateId: string, input: Pick<UpdateAuthoringCandidateRequest, "promptText" | "expectedRecall" | "promptFormatPolicy">) => MaybePromise<AuthoringCandidate>;
   readonly discardAuthoringCandidate: (candidateId: string) => MaybePromise<AuthoringCandidate>;
   readonly sendAuthoringCandidateToRatification: (candidateId: string) => MaybePromise<AuthoringCandidate>;
   readonly ratifyRetrievalFacet: (candidateId: string) => MaybePromise<unknown>;

@@ -68,6 +68,7 @@ function createUnavailableDataClient(): DataClient {
     listAuthoringRecipeProviders: fail,
     previewAuthoringRun: fail,
     startAuthoringRun: fail,
+    updateAuthoringCandidate: fail,
     discardAuthoringCandidate: fail,
     sendAuthoringCandidateToRatification: fail,
     ratifyRetrievalFacet: fail,

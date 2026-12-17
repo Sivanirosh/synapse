@@ -211,10 +211,10 @@ impl Library {
         }
         data
     }
-    fn commit(&self, app: &App, r: &Registry) -> Result<Value> {
+    fn commit(&self, app: &App, r: &Registry, activate: Option<&str>) -> Result<Value> {
         let mut model = app.model.lock().map_err(|_| Error::internal())?;
         let mut next = model.clone();
-        if let Some(id) = &r.selected_model_id {
+        if let Some(id) = activate {
             next.select(id, None)?;
         }
         self.save(r)?;
@@ -266,14 +266,19 @@ async fn scan(State(app): State<App>) -> Reply {
         });
     }
     let present = |p: &&Profile| lib.present(p);
+    let previous = r.selected_model_id.take();
     r.selected_model_id = r
         .models
         .iter()
-        .find(|p| Some(&p.model_id) == r.selected_model_id.as_ref() && present(p))
+        .find(|p| Some(&p.model_id) == previous.as_ref() && present(p))
         .or_else(|| r.models[before..].iter().find(present))
         .or_else(|| r.models.iter().find(present))
         .map(|p| p.model_id.clone());
-    let mut data = lib.commit(&app, &r)?;
+    let activate = r
+        .selected_model_id
+        .as_deref()
+        .filter(|id| Some(*id) != previous.as_deref());
+    let mut data = lib.commit(&app, &r, activate)?;
     data["registeredCount"] = json!(r.models.len() - before);
     data["missingCount"] = json!(r.models.len() - r.models.iter().filter(present).count());
     ok(data)
@@ -285,7 +290,7 @@ async fn select(State(app): State<App>, Path(id): Path<String>) -> Reply {
         return Err(missing());
     }
     r.selected_model_id = Some(id);
-    ok(lib.commit(&app, &r)?)
+    ok(lib.commit(&app, &r, r.selected_model_id.as_deref())?)
 }
 async fn remove(State(app): State<App>, Path(id): Path<String>, Json(body): Json<Value>) -> Reply {
     let mut lib = app.library.lock().await;
@@ -445,7 +450,7 @@ async fn import(State(app): State<App>, mut form: Multipart) -> Reply {
         imported_at: stamp.unwrap_or_else(now),
         sha256: Some(format!("{:x}", hash.finalize())),
     });
-    match lib.commit(&app, &r) {
+    match lib.commit(&app, &r, r.selected_model_id.as_deref()) {
         Ok(data) => created(data),
         Err(e) => {
             fs::remove_file(path).map_err(storage)?;
@@ -733,6 +738,47 @@ mod tests {
             status(State(app)).await.unwrap().1.0["runtime"]["managed"],
             false
         );
+    }
+
+    #[tokio::test]
+    async fn rescanning_an_unchanged_selection_preserves_the_active_connection() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = App::open(dir.path().join("test.sqlite"), false).unwrap();
+        app.library.lock().await.dir = dir.path().to_owned();
+        fs::write(dir.path().join("tiny.gguf"), b"tiny").unwrap();
+        let api = routes().merge(model::routes()).with_state(app);
+        let send = async |request: Request<Body>| {
+            let response = api.clone().oneshot(request).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let bytes = axum::body::to_bytes(response.into_body(), 65536)
+                .await
+                .unwrap();
+            serde_json::from_slice::<Value>(&bytes).unwrap()
+        };
+        let scan = || {
+            Request::post("/settings/local-models/scan")
+                .body(Body::empty())
+                .unwrap()
+        };
+        assert_eq!(send(scan()).await["modelConnection"]["model"], "tiny");
+        let patch = Request::patch("/model-connection")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({
+                    "source":"api", "runtime":"openai-compatible", "providerName":"stub",
+                    "baseUrl":"http://127.0.0.1:9000/v1", "model":"test", "apiKey":"dummy"
+                })
+                .to_string(),
+            ))
+            .unwrap();
+        let configured = send(patch).await;
+        assert_eq!(configured["modelConnection"]["apiKeyConfigured"], true);
+        let result = send(scan()).await;
+        assert_eq!(result["modelConnection"], configured["modelConnection"]);
+        let get = Request::get("/model-connection")
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(send(get).await, configured);
     }
 
     #[tokio::test]

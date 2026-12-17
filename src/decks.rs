@@ -237,14 +237,12 @@ async fn cards(
             continue;
         }
         if !text.is_empty()
-            && ![
-                "conceptLabel",
-                "expectedRecall",
-                "answerKeySummary",
-                "sourceAnchorIds",
-            ]
-            .iter()
-            .any(|k| item[*k].to_string().to_lowercase().contains(&text))
+            && !["conceptLabel", "expectedRecall", "answerKeySummary"]
+                .into_iter()
+                .map(|key| &item[key])
+                .chain(item["sourceAnchorIds"].as_array().into_iter().flatten())
+                .filter_map(Value::as_str)
+                .any(|value| value.to_lowercase().contains(&text))
         {
             continue;
         }

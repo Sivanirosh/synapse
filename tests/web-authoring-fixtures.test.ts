@@ -47,11 +47,24 @@ describe("web authoring contract fixtures", () => {
     );
     expect(JSON.stringify(result)).not.toContain("schedulerState");
 
+    const rejected = result.candidates.find(candidate => candidate.status === "rejected")!;
+    const policy = rejected.promptFormatPolicy!;
+    const repaired = dataClient.updateAuthoringCandidate(rejected.id, {
+      promptFormatPolicy: {
+        ...policy,
+        choice: { options: policy.choice!.options.map(option => option.isCorrect ? option : { ...option, rationale: "The direction is reversed." }) }
+      }
+    });
+    expect(repaired).toMatchObject({ status: "valid", validationIssues: [] });
+
     const discarded = dataClient.discardAuthoringCandidate(result.candidates[1]!.id);
     expect(discarded).toMatchObject({ status: "discarded" });
     expect(dataClient.getAuthoringWorkspace("ctx-bayes").latestRun?.candidates[1]).toEqual(discarded);
 
+    const promptText = "How does Bayes' theorem update the prior?";
+    dataClient.updateAuthoringCandidate(result.candidates[0]!.id, { promptText });
     const queued = dataClient.sendAuthoringCandidateToRatification(result.candidates[0]!.id);
+    expect(queued).toMatchObject({ promptText, promptFormatPolicy: { recall: { promptText } } });
     expect(dataClient.sendAuthoringCandidateToRatification(result.candidates[0]!.id)).toEqual(queued);
     expect(dataClient.getAuthoringWorkspace("ctx-bayes").latestRun?.candidates[0]).toEqual(queued);
   });

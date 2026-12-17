@@ -55,7 +55,7 @@ import type {
   ReviewFollowUpLaunch,
   StudyContextSummary
 } from "./model";
-import { fixtureDataClient } from "./fixtures";
+import { editDemoCandidate, fixtureDataClient } from "./fixtures";
 import type { DataClient, FeedbackJobSnapshot, InsightsView, ReviewSessionView, VoiceTranscriptRouteResult } from "./types";
 
 const STORAGE_KEY = "synapse.browser-demo.v1";
@@ -673,6 +673,9 @@ export function createBrowserDemoDataClient(options: BrowserDemoDataClientOption
         }
       }));
       return result;
+    },
+    updateAuthoringCandidate(candidateId, input) {
+      return updateCandidate(state, updateState, candidateId, candidate => editDemoCandidate(candidate, input, now()));
     },
     discardAuthoringCandidate(candidateId: string): AuthoringCandidate {
       return updateCandidate(state, updateState, candidateId, (candidate) => ({

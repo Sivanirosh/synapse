@@ -27,10 +27,11 @@ fn matches_key(prompt: &Value, payload: &Value) -> Result<bool> {
                 }))
         }
         (Some("choice"), Some("choice")) => {
-            let selected = required(payload, "selectedOptionId")?;
+            required(payload, "selectedOptionId")?;
+            let selected = &payload["selectedOptionId"];
             let choice = prompt["choices"]
                 .as_array()
-                .and_then(|options| options.iter().find(|x| x["id"] == selected))
+                .and_then(|options| options.iter().find(|x| &x["id"] == selected))
                 .ok_or_else(invalid)?;
             choice["isCorrect"].as_bool().ok_or_else(Error::internal)
         }

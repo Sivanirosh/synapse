@@ -4,7 +4,6 @@ import type { CalibrationReason, MemoryRating } from "../data/model";
 import {
   chatEventsToText,
   createFailedFeedbackScenario,
-  draftIsReady,
   draftToPayload,
   isThreadStaleError,
   reviewInteractionReducer,
@@ -231,17 +230,23 @@ export function useReviewInteractionSession({
 
   const submitResponse = useCallback(async () => {
     const prompt = state.card?.promptInstance;
-    if (!prompt || !state.sessionId || !draftIsReady(prompt, state.draft)) return;
+    if (!prompt || !state.sessionId || !view.canSubmit) return;
 
     const payload = draftToPayload(prompt, state.draft);
-    dispatch({ type: "responseSubmitted", payload });
-
-    let learnerResponseId = "missing";
+    dispatch({ type: "responseSaving" });
+    let learnerResponseId: string;
     try {
       const response = await client.submitLearnerResponse(state.sessionId, prompt.id, payload);
       learnerResponseId = response.id;
-      const job = await client.startFeedbackJob(state.sessionId, response.id);
-      dispatch({ type: "feedbackJobStarted", learnerResponseId: response.id, feedbackJobId: job.id });
+      dispatch({ type: "responseSubmitted", payload: response.payload });
+    } catch {
+      dispatch({ type: "responseFailed" });
+      return;
+    }
+
+    try {
+      const job = await client.startFeedbackJob(state.sessionId, learnerResponseId);
+      dispatch({ type: "feedbackJobStarted", learnerResponseId, feedbackJobId: job.id });
     } catch (caught) {
       dispatch({
         type: "feedbackFailed",
@@ -258,7 +263,7 @@ export function useReviewInteractionSession({
         })
       });
     }
-  }, [client, contextId, state.card, state.draft, state.sessionId]);
+  }, [client, contextId, state.card, state.draft, state.sessionId, view.canSubmit]);
 
   const toggleReveal = useCallback(() => {
     dispatch({ type: "revealedChanged", revealed: !state.revealed });

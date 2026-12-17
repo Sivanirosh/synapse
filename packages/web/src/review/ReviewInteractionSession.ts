@@ -57,6 +57,7 @@ export type ReviewInteractionState = {
   readonly submittedOutcome: SubmittedOutcome | null;
   readonly reviewedCount: number;
   readonly feedbackState: FeedbackDisplayState;
+  readonly submissionState: "idle" | "saving" | "failed";
   readonly submittedPayload: LearnerResponsePayload | null;
   readonly draft: ResponseDraft;
   readonly learnerResponseId: string | null;
@@ -108,6 +109,8 @@ export type ReviewInteractionAction =
   | { readonly type: "advanceCompleted" }
   | { readonly type: "advanceFailed"; readonly message: string }
   | { readonly type: "draftChanged"; readonly draft: ResponseDraft }
+  | { readonly type: "responseSaving" }
+  | { readonly type: "responseFailed" }
   | { readonly type: "responseSubmitted"; readonly payload: LearnerResponsePayload }
   | {
       readonly type: "feedbackJobStarted";
@@ -157,6 +160,7 @@ export function createInitialReviewInteractionState(contextId: string): ReviewIn
     submittedOutcome: null,
     reviewedCount: 0,
     feedbackState: "idle",
+    submissionState: "idle",
     submittedPayload: null,
     draft: createDraft(undefined),
     learnerResponseId: null,
@@ -235,9 +239,14 @@ export function reviewInteractionReducer(
         ...state,
         draft: action.draft
       };
+    case "responseSaving":
+      return { ...state, submissionState: "saving" };
+    case "responseFailed":
+      return { ...state, submissionState: "failed" };
     case "responseSubmitted":
       return {
         ...state,
+        submissionState: "idle",
         submittedPayload: action.payload,
         feedbackState: "pending",
         feedbackScenario: null,
@@ -426,7 +435,7 @@ export function selectReviewInteractionView(state: ReviewInteractionState): Revi
   const total = Math.max(state.totalDue, state.reviewedCount + (state.card ? 1 : 0));
   const responseSubmitted = state.submittedPayload != null;
   const validation = prompt && !responseSubmitted ? validationMessage(prompt, state.draft) : null;
-  const canSubmit = prompt ? !responseSubmitted && draftIsReady(prompt, state.draft) : false;
+  const canSubmit = prompt ? !responseSubmitted && state.submissionState !== "saving" && draftIsReady(prompt, state.draft) : false;
   const done = state.completed && !state.card;
 
   return {
@@ -553,6 +562,7 @@ function resetCardInteraction(state: ReviewInteractionState, card: ReviewCard): 
     calibration: null,
     submittedOutcome: null,
     feedbackState: "idle",
+    submissionState: "idle",
     submittedPayload: null,
     learnerResponseId: null,
     feedbackJobId: null,

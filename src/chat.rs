@@ -207,6 +207,9 @@ fn grounding(db: &Connection, deck: &str, anchor: &Value) -> Result<Value> {
                 "misconceptionTags":verdict["misconceptionTags"],"feedbackText":verdict["feedbackText"],
                 "suggestedMemoryOutcome":verdict["suggestedMemoryOutcome"]}
         });
+        if let Some(choices) = anchor["promptInstance"].get("choices") {
+            payload["reviewAnchor"]["choices"] = choices.clone();
+        }
     }
     Ok(payload)
 }
@@ -556,12 +559,18 @@ mod tests {
         assert_eq!(missing["error"]["code"], "feedback_verdict_required");
         {
             let db = app.db().unwrap();
-            let prompt = json!({"id":"p","answerKey":{"expected":"Four"},"studyContextId":"d","retrievalFacetId":"c"});
+            let prompt = json!({"id":"p","answerKey":{"expected":"Four"},"studyContextId":"d","retrievalFacetId":"c",
+            "promptKind":"choice","promptText":"2+2?","choices":[
+                {"id":"A","text":"Four","isCorrect":true},
+                {"id":"B","text":"Five","isCorrect":false,"rationale":"Counts one extra."}
+            ]});
             db.execute("INSERT INTO cards VALUES ('c','d','candidate','concept','Addition','Four','{}','{}','[]','a','{}')",[]).unwrap();
             db.execute("INSERT INTO sessions VALUES ('s','c',?,'a',NULL)", [prompt])
                 .unwrap();
             let mut data = json!({"id":"r","sessionId":"s","promptInstanceId":"p","studyContextId":"d","retrievalFacetId":"c"});
-            db.execute("INSERT INTO responses VALUES ('r','s',?)", [&data])
+            let mut response = data.clone();
+            response["payload"] = json!({"kind":"choice","selectedOptionId":"B"});
+            db.execute("INSERT INTO responses VALUES ('r','s',?)", [&response])
                 .unwrap();
             data["learnerResponseId"] = json!("r");
             data["id"] = json!("j");
@@ -571,6 +580,8 @@ mod tests {
             verdict["id"] = json!("v");
             verdict["jobId"] = json!("j");
             verdict["sourceAnchorIds"] = json!([]);
+            verdict["correctness"] = json!("incorrect");
+            verdict["feedbackText"] = json!("Incorrect.");
             db.execute(
                 "INSERT INTO jobs VALUES ('j','s',?,?)",
                 params![data, verdict],
@@ -593,5 +604,43 @@ mod tests {
         )
         .await;
         assert_eq!(follow["thread"]["anchor"]["answerKey"]["expected"], "Four");
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let provider = Router::new().route(
+            "/v1/chat/completions",
+            axum::routing::post(|Json(body): Json<Value>| async move {
+                let payload: Value =
+                    serde_json::from_str(body["messages"][1]["content"].as_str().unwrap()).unwrap();
+                let anchor = &payload["reviewAnchor"];
+                let selected = &anchor["learnerResponse"]["selectedOptionId"];
+                let text = anchor["choices"]
+                    .as_array()
+                    .and_then(|options| options.iter().find(|o| &o["id"] == selected))
+                    .map_or("unknown", |o| o["text"].as_str().unwrap());
+                Json(json!({"choices":[{"message":{"content":text}}]}))
+            }),
+        );
+        tokio::spawn(async move { axum::serve(listener, provider).await.unwrap() });
+        let config = json!({"source":"local","runtime":"llama.cpp","baseUrl":base,"apiKey":""});
+        let result = model::routes()
+            .with_state(app.clone())
+            .oneshot(
+                Request::patch("/model-connection")
+                    .header("content-type", "application/json")
+                    .body(Body::from(config.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(result.status(), 200);
+        let reply = post(
+            &app,
+            "/chat-dock-turn",
+            json!({"threadId":follow["thread"]["id"],"userTurn":"What did I select?"}),
+            200,
+        )
+        .await;
+        assert_eq!(reply["events"][0]["text"], "Five");
     }
 }

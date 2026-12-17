@@ -94,8 +94,15 @@ describe("browser demo data client", () => {
       conceptLabel: "Browser BYOK"
     });
 
+    const promptText = "Where does the demo keep the API key?";
+    const expectedRecall = "In browser storage.";
+    await client.updateAuthoringCandidate(run.candidates[0]!.id, { promptText, expectedRecall });
     const queued = await client.sendAuthoringCandidateToRatification(run.candidates[0]!.id);
     await client.ratifyRetrievalFacet(queued.ratificationCandidateId!);
+    const reopened = createBrowserDemoDataClient({ storage });
+    expect((await reopened.startReviewSession(deck.id)).card.promptInstance).toMatchObject({
+      promptText, expectedRecall, answerKey: { expected: expectedRecall }
+    });
 
     expect(await client.listDeckReviewCards(deck.id)).toMatchObject({
       cards: [
